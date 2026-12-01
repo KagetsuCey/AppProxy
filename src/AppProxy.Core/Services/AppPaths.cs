@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
 
@@ -8,6 +9,7 @@ public static class AppPaths
     public const string DataFolderName = "data";
     public const string ConfigFileName = "config.json";
     public const string ProfilesFolderName = "profiles";
+    public const string AccountsFolderName = "accounts";
     public const string LogsFolderName = "logs";
     public const string CoresFolderName = "cores";
     public const string NativeFolderName = "native";
@@ -43,6 +45,31 @@ public static class AppPaths
             : Path.GetFileNameWithoutExtension(exePath) ?? string.Empty;
         string safeFolder = SanitizeDirectoryName(seedName);
         return Path.Combine(GetProfilesDirectory(customBaseDir), safeFolder);
+    }
+
+    public static string GetBrowserAccountProfileDirectory(
+        string? appProfileRootName,
+        string? exePath,
+        string? accountFolderName,
+        string? customBaseDir = null)
+    {
+        string appProfileDir = GetAppProfileDirectory(appProfileRootName, exePath, customBaseDir);
+        string safeAccount = SanitizeDirectoryName(accountFolderName);
+        return Path.Combine(appProfileDir, AccountsFolderName, safeAccount);
+    }
+
+    public static string GetBrowserAccountProfileDirectory(
+        AppProfile app,
+        BrowserAccountProfile account,
+        string? customBaseDir = null)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(account);
+        return GetBrowserAccountProfileDirectory(
+            app.GetEffectiveProfileRootName(),
+            app.ExePath,
+            account.GetEffectiveFolderName(),
+            customBaseDir);
     }
 
     public static string GetLogsDirectory(string? customBaseDir = null) =>

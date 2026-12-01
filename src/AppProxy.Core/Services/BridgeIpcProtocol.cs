@@ -44,6 +44,18 @@ public sealed class BridgeLaunchRequest
     [JsonPropertyName("isolateProfileDir")]
     public bool IsolateProfileDir { get; set; }
 
+    [JsonPropertyName("accountId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AccountId { get; set; }
+
+    [JsonPropertyName("accountName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccountName { get; set; }
+
+    [JsonPropertyName("profileDirOverride")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileDirOverride { get; set; }
+
     [JsonPropertyName("bypassGlobalTun")]
     public bool BypassGlobalTun { get; set; } = true;
 
@@ -56,18 +68,184 @@ public sealed class BridgeLaunchRequest
     [JsonPropertyName("proxy")]
     public BridgeProxyConfig? Proxy { get; set; }
 
+    public string? ResolveEffectiveProfileDirectory(string baseDir)
+    {
+        if (!string.IsNullOrWhiteSpace(ProfileDirOverride))
+        {
+            return ProfileDirOverride.Trim();
+        }
+
+        if (IsolateProfileDir)
+        {
+            return AppPaths.GetAppProfileDirectory(AppName, ExePath, baseDir);
+        }
+
+        return null;
+    }
+
     public string BuildEffectiveArguments(string baseDir)
     {
         string rawArgs = Arguments?.Trim() ?? string.Empty;
-        if (!IsolateProfileDir ||
-            rawArgs.Contains("--user-data-dir", StringComparison.OrdinalIgnoreCase))
+        string? profileDir = ResolveEffectiveProfileDirectory(baseDir);
+        if (string.IsNullOrWhiteSpace(profileDir))
         {
             return rawArgs;
         }
 
-        string profileDir = AppPaths.GetAppProfileDirectory(AppName, ExePath, baseDir);
+        if (AppProfile.IsFirefoxBrowserExe(ExePath))
+        {
+            bool hasProfileFlag = ContainsCommandLineFlag(rawArgs, "-profile", "--profile", "-P");
+            bool hasNoRemoteFlag = ContainsCommandLineFlag(rawArgs, "-no-remote", "--no-remote");
+
+            var parts = new List<string>(3);
+            if (!string.IsNullOrEmpty(rawArgs)) parts.Add(rawArgs);
+            if (!hasProfileFlag) parts.Add($"-profile \"{profileDir}\"");
+            if (!hasNoRemoteFlag) parts.Add("-no-remote");
+            return string.Join(' ', parts);
+        }
+
+        if (rawArgs.Contains("--user-data-dir", StringComparison.OrdinalIgnoreCase))
+        {
+            return rawArgs;
+        }
+
         string userDataArg = $"--user-data-dir=\"{profileDir}\"";
         return string.IsNullOrEmpty(rawArgs) ? userDataArg : $"{rawArgs} {userDataArg}";
+    }
+
+    public static BridgeLaunchRequest FromAppProfile(
+        AppProfile app,
+        BrowserAccountProfile? account,
+        ProxyProfile? proxy,
+        bool bypassGlobalTun,
+        string? preferredOutboundInterface,
+        string? xrayCorePath,
+        string? baseDir = null)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        string appDisplayName = string.IsNullOrWhiteSpace(app.Name)
+            ? Path.GetFileName(app.ExePath)
+            : app.Name;
+
+        string workingDir = string.IsNullOrWhiteSpace(app.WorkingDirectory)
+            ? (Path.GetDirectoryName(app.ExePath) ?? string.Empty)
+            : app.WorkingDirectory;
+
+        if (account is null)
+        {
+            return new BridgeLaunchRequest
+            {
+                AppName = appDisplayName,
+                ExePath = app.ExePath,
+                Arguments = app.Arguments ?? string.Empty,
+                WorkingDirectory = workingDir,
+                RemoteDns = app.RemoteDns,
+                BypassLan = app.BypassLan,
+                InjectChildren = app.InjectChildren,
+                IgnoreSystemProxy = app.IgnoreSystemProxy,
+                MaxInstances = app.MaxInstances,
+                IsolateProfileDir = app.GetEffectiveIsolateProfileDir(),
+                AccountId = null,
+                AccountName = null,
+                ProfileDirOverride = null,
+                BypassGlobalTun = bypassGlobalTun,
+                PreferredOutboundInterface = preferredOutboundInterface,
+                XrayCorePath = xrayCorePath,
+                Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
+            };
+        }
+
+        string accountDisplayName = string.IsNullOrWhiteSpace(account.Name)
+            ? account.GetEffectiveFolderName()
+            : account.Name.Trim();
+
+        string baseArgs = app.Arguments?.Trim() ?? string.Empty;
+        string extraArgs = account.ExtraArguments?.Trim() ?? string.Empty;
+        string mergedArgs = string.IsNullOrEmpty(baseArgs)
+            ? extraArgs
+            : string.IsNullOrEmpty(extraArgs)
+                ? baseArgs
+                : $"{baseArgs} {extraArgs}";
+
+        string effectiveBaseDir = AppPaths.ResolveBaseDirectory(baseDir);
+        string accountProfileDir = AppPaths.GetBrowserAccountProfileDirectory(app, account, effectiveBaseDir);
+
+        return new BridgeLaunchRequest
+        {
+            AppName = $"{appDisplayName} · {accountDisplayName}",
+            ExePath = app.ExePath,
+            Arguments = mergedArgs,
+            WorkingDirectory = workingDir,
+            RemoteDns = app.RemoteDns,
+            BypassLan = app.BypassLan,
+            InjectChildren = app.InjectChildren,
+            IgnoreSystemProxy = app.IgnoreSystemProxy,
+            MaxInstances = 1,
+            IsolateProfileDir = true,
+            AccountId = account.Id,
+            AccountName = accountDisplayName,
+            ProfileDirOverride = accountProfileDir,
+            BypassGlobalTun = bypassGlobalTun,
+            PreferredOutboundInterface = preferredOutboundInterface,
+            XrayCorePath = xrayCorePath,
+            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
+        };
+    }
+
+    private static bool ContainsCommandLineFlag(string commandLine, params string[] flags)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine)) return false;
+
+        foreach (string token in SplitCommandLineTokens(commandLine))
+        {
+            foreach (string flag in flags)
+            {
+                if (string.Equals(token, flag, StringComparison.OrdinalIgnoreCase) ||
+                    token.StartsWith(flag + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> SplitCommandLineTokens(string commandLine)
+    {
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+        bool inQuotes = false;
+
+        for (int i = 0; i < commandLine.Length; i++)
+        {
+            char c = commandLine[i];
+            if (c == '"')
+            {
+                inQuotes = !inQuotes;
+                continue;
+            }
+
+            if (char.IsWhiteSpace(c) && !inQuotes)
+            {
+                if (current.Length > 0)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                }
+                continue;
+            }
+
+            current.Append(c);
+        }
+
+        if (current.Length > 0)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
     }
 }
 
@@ -185,6 +363,14 @@ public sealed class BridgeStatusDto
 
     [JsonPropertyName("alive")]
     public bool Alive { get; set; }
+
+    [JsonPropertyName("accountId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AccountId { get; set; }
+
+    [JsonPropertyName("accountName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccountName { get; set; }
 }
 
 public sealed class BridgeEventDto

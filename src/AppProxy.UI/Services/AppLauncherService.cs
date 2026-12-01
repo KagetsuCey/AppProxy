@@ -33,49 +33,40 @@ public sealed class AppLauncherService : IDisposable
         ProxyProfile? proxy,
         bool bypassGlobalTun = true,
         string? preferredOutboundInterface = null,
-        string? xrayCorePath = null)
+        string? xrayCorePath = null,
+        BrowserAccountProfile? account = null)
     {
         if (string.IsNullOrWhiteSpace(app.ExePath) || !File.Exists(app.ExePath))
         {
             return (false, 0, $"Executable not found: {app.ExePath}");
         }
 
-        string appDisplayName = string.IsNullOrWhiteSpace(app.Name)
-            ? Path.GetFileName(app.ExePath)
-            : app.Name;
+        string baseDir = AppPaths.ResolveBaseDirectory();
+        BridgeLaunchRequest request = BridgeLaunchRequest.FromAppProfile(
+            app,
+            account,
+            proxy,
+            bypassGlobalTun,
+            preferredOutboundInterface,
+            xrayCorePath,
+            baseDir);
 
-        var limitCheck = ProcessInstanceCounter.CheckCanLaunch(app.ExePath, app.MaxInstances, appDisplayName);
+        string? profileDirScope = account is not null ? request.ProfileDirOverride : null;
+        var limitCheck = ProcessInstanceCounter.CheckCanLaunch(
+            request.ExePath,
+            request.MaxInstances,
+            request.AppName,
+            profileDirScope);
         if (!limitCheck.Allowed)
         {
             return (false, 0, limitCheck.BlockReason!);
         }
 
-        string baseDir = AppPaths.ResolveBaseDirectory();
         string bridgeExePath = AppPaths.GetBridgeExePath(baseDir);
         if (!File.Exists(bridgeExePath))
         {
             return (false, 0, $"Background bridge executable missing at {bridgeExePath}. Please build AppProxy.Bridge.");
         }
-
-        var request = new BridgeLaunchRequest
-        {
-            AppName = appDisplayName,
-            ExePath = app.ExePath,
-            Arguments = app.Arguments ?? string.Empty,
-            WorkingDirectory = string.IsNullOrWhiteSpace(app.WorkingDirectory)
-                ? (Path.GetDirectoryName(app.ExePath) ?? string.Empty)
-                : app.WorkingDirectory,
-            RemoteDns = app.RemoteDns,
-            BypassLan = app.BypassLan,
-            InjectChildren = app.InjectChildren,
-            IgnoreSystemProxy = app.IgnoreSystemProxy,
-            MaxInstances = app.MaxInstances,
-            IsolateProfileDir = app.GetEffectiveIsolateProfileDir(),
-            BypassGlobalTun = bypassGlobalTun,
-            PreferredOutboundInterface = preferredOutboundInterface,
-            XrayCorePath = xrayCorePath,
-            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
-        };
 
         string requestJson = BridgeIpcCodec.SerializeLine(request);
         uint spawnedBridgePid;
@@ -123,7 +114,9 @@ public sealed class AppLauncherService : IDisposable
             PortV4 = handshake.PortV4,
             PortV6 = handshake.PortV6,
             ActiveConnections = 0,
-            Alive = true
+            Alive = true,
+            AccountId = request.AccountId,
+            AccountName = request.AccountName
         };
         _activeBridges[effectiveBridgePid] = initialStatus;
         BridgeStatusUpdated?.Invoke(initialStatus);

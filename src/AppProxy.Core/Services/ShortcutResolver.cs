@@ -285,6 +285,64 @@ public static class ShortcutResolver
         string safeName = SanitizeShortcutFileName(rawName);
         string shortcutPath = Path.Combine(desktopDir, $"{safeName} (AppProxy).lnk");
 
+        return WriteBridgeDesktopShortcut(
+            shortcutPath,
+            bridgeExePath,
+            $"--launch-app-id {app.Id:D}",
+            baseDir,
+            $"通过 AppProxy 代理启动 {rawName}",
+            app.ExePath);
+    }
+
+    public static string CreateBrowserAccountDesktopShortcut(
+        AppProfile app,
+        BrowserAccountProfile account,
+        string? customDesktopDir = null,
+        string? customBaseDir = null)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(account);
+
+        string desktopDir = !string.IsNullOrWhiteSpace(customDesktopDir)
+            ? customDesktopDir
+            : Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (string.IsNullOrWhiteSpace(desktopDir))
+        {
+            desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        }
+        Directory.CreateDirectory(desktopDir);
+
+        string baseDir = AppPaths.ResolveBaseDirectory(customBaseDir);
+        string bridgeExePath = AppPaths.GetBridgeExePath(baseDir);
+
+        string rawAppName = !string.IsNullOrWhiteSpace(app.Name)
+            ? app.Name
+            : Path.GetFileNameWithoutExtension(app.ExePath);
+        string rawAccountName = !string.IsNullOrWhiteSpace(account.Name)
+            ? account.Name
+            : account.GetEffectiveFolderName();
+
+        string safeAppName = SanitizeShortcutFileName(rawAppName);
+        string safeAccountName = SanitizeShortcutFileName(rawAccountName);
+        string shortcutPath = Path.Combine(desktopDir, $"{safeAppName} - {safeAccountName} (AppProxy).lnk");
+
+        return WriteBridgeDesktopShortcut(
+            shortcutPath,
+            bridgeExePath,
+            $"--launch-app-id {app.Id:D} --account-id {account.Id:D}",
+            baseDir,
+            $"通过 AppProxy 代理启动 {rawAppName} ({rawAccountName})",
+            app.ExePath);
+    }
+
+    private static string WriteBridgeDesktopShortcut(
+        string shortcutPath,
+        string bridgeExePath,
+        string arguments,
+        string workingDirectory,
+        string description,
+        string? iconExePath)
+    {
         object? comObj = null;
         try
         {
@@ -295,13 +353,13 @@ public static class ShortcutResolver
             var persist = (IPersistFile)comObj;
 
             link.SetPath(bridgeExePath);
-            link.SetArguments($"--launch-app-id {app.Id:D}");
-            link.SetWorkingDirectory(baseDir);
-            link.SetDescription($"通过 AppProxy 代理启动 {rawName}");
+            link.SetArguments(arguments);
+            link.SetWorkingDirectory(workingDirectory);
+            link.SetDescription(description);
 
-            if (!string.IsNullOrWhiteSpace(app.ExePath) && File.Exists(app.ExePath))
+            if (!string.IsNullOrWhiteSpace(iconExePath) && File.Exists(iconExePath))
             {
-                link.SetIconLocation(app.ExePath, 0);
+                link.SetIconLocation(iconExePath, 0);
             }
 
             persist.Save(shortcutPath, true);

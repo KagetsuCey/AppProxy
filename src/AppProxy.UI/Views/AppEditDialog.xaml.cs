@@ -119,7 +119,7 @@ public partial class AppEditDialog : FluentWindow
             }
             if (!_isolateToggledByUser)
             {
-                IsolateProfileToggle.IsChecked = AppProfile.IsChromiumBrowserExe(resolved.TargetExePath);
+                IsolateProfileToggle.IsChecked = AppProfile.IsSupportedBrowserExe(resolved.TargetExePath);
             }
         }
     }

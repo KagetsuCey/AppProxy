@@ -1,0 +1,117 @@
+<ui:FluentWindow x:Class="AppProxy.UI.Views.BrowserAccountEditDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="配置浏览器账户"
+                 Width="540"
+                 Height="590"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica"
+                 Icon="pack://application:,,,/Assets/AppProxy.ico">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="浏览器多账户配置" ShowMaximize="False" ShowMinimize="False" />
+
+        <ScrollViewer Grid.Row="1" Padding="20,10,20,12" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <!-- Header Banner -->
+                <Border CornerRadius="10"
+                        Padding="14,12"
+                        Margin="0,0,0,14"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource AppAccentBorderBrush}"
+                        Background="{DynamicResource AppAccentSoftBrush}">
+                    <StackPanel Orientation="Horizontal">
+                        <Border Width="36"
+                                Height="36"
+                                CornerRadius="8"
+                                Margin="0,0,12,0"
+                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                            <ui:SymbolIcon Symbol="PersonAccounts24" FontSize="18" Foreground="{DynamicResource AppAccentBrush}" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="HeaderTitleText" Text="独立浏览器账户" FontSize="14" FontWeight="SemiBold" />
+                            <TextBlock Text="每个账户拥有独立缓存/Cookie 目录，并可单独绑定代理节点与并行多开"
+                                       FontSize="11.5"
+                                       Margin="0,2,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 1: Account Identity & Proxy -->
+                <Border Style="{StaticResource SectionCardStyle}" Padding="14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="账户标识与专属代理节点"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,10"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                        <TextBlock Text="账户名称" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ui:TextBox x:Name="NameBox"
+                                    PlaceholderText="例如: 工作账号 / 美区 / 日区"
+                                    Margin="0,0,0,12"
+                                    TextChanged="OnNameTextChanged" />
+
+                        <TextBlock Text="绑定代理节点" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox x:Name="ProxyCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Id" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 2: Isolated Data Directory & Extra Args -->
+                <Border Style="{StaticResource SectionCardStyle}" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="独立数据目录与附加参数"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,10"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                        <TextBlock Text="账户目录名 (位于 accounts\ 下)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ui:TextBox x:Name="ProfileFolderBox"
+                                    PlaceholderText="自动根据账户名生成"
+                                    TextChanged="OnProfileFolderTextChanged" />
+                        <TextBlock x:Name="ProfileFolderHintText"
+                                   FontSize="11"
+                                   Margin="0,4,0,6"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="ProfilePathPreviewText"
+                                   FontFamily="Consolas"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                        <TextBlock Text="附加启动参数 (可选，将追加到应用基础参数后)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ui:TextBox x:Name="ExtraArgsBox"
+                                    PlaceholderText="例如: --lang=en-US https://example.com"
+                                    Margin="0,0,0,12" />
+
+                        <TextBlock Text="备注 (可选)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ui:TextBox x:Name="NotesBox" PlaceholderText="例如: 邮箱地址、用途或账号标签" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer Action Bar -->
+        <Border Grid.Row="2"
+                Padding="20,12,20,14"
+                Background="{DynamicResource StatusBarBackgroundBrush}"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <ui:Button Content="取消" Appearance="Secondary" Click="OnCancel" Margin="0,0,10,0" Width="92" />
+                <ui:Button Content="保存账户" Appearance="Primary" Click="OnSave" Width="104" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

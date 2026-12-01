@@ -19,6 +19,7 @@ using Wpf.Ui.Appearance;
 namespace AppProxy.UI.ViewModels;
 
 public sealed record OutboundInterfaceChoice(string Id, string DisplayName);
+public sealed record ProxyChoiceItem(Guid Id, string DisplayName);
 
 public partial class MainViewModel : ObservableObject, IDisposable
 {
@@ -41,10 +42,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _isInitializing = true;
 
     public ObservableCollection<ProxyProfile> Proxies { get; } = new();
+    public ObservableCollection<ProxyChoiceItem> ProxyChoices { get; } = new();
     public ObservableCollection<AppProfile> Apps { get; } = new();
     public ObservableCollection<ConnectionRecord> Connections { get; } = new();
     public ObservableCollection<ProcessEventRecord> ProcessEvents { get; } = new();
     public ObservableCollection<OutboundInterfaceChoice> OutboundInterfaceChoices { get; } = new();
+
+    public bool IsRefreshingProxyChoices { get; private set; }
 
     public ICollectionView FilteredApps { get; }
     public ICollectionView FilteredProxies { get; }
@@ -233,6 +237,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private int _fakeIpAppsCount;
 
     [ObservableProperty]
+    private int _totalBrowserAccountsCount;
+
+    [ObservableProperty]
     private string _appArchBreakdownText = "暂无应用";
 
     [ObservableProperty]
@@ -278,6 +285,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Proxies.Add(proxy);
         }
         Proxies.CollectionChanged += OnProxiesCollectionChanged;
+        RefreshProxyChoices();
 
         foreach (var app in _config.Apps)
         {
@@ -405,6 +413,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HasActiveBridges = bridges.Count > 0;
         ActiveConnectionsCount = totalActive;
 
+        var runningAccountIds = new HashSet<Guid>();
+        foreach (BridgeStatusDto bridge in bridges)
+        {
+            if (bridge.Alive && bridge.AccountId.HasValue)
+            {
+                runningAccountIds.Add(bridge.AccountId.Value);
+            }
+        }
+
+        foreach (AppProfile app in Apps)
+        {
+            foreach (BrowserAccountProfile account in app.BrowserAccounts)
+            {
+                account.IsRunning = runningAccountIds.Contains(account.Id);
+            }
+        }
+
         if (bridges.Count == 0)
         {
             BridgeStatusText = "独立后台桥接就绪 (按需随应用启动)";
@@ -452,11 +477,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (obj is not AppProfile app) return false;
 
-        if (string.Equals(AppBindingFilter, "Proxied", StringComparison.OrdinalIgnoreCase) && app.ProxyProfileId is null)
+        bool hasBoundProxy = app.ProxyProfileId is not null ||
+                             app.BrowserAccounts.Any(a => a.ProxyProfileId is not null);
+
+        if (string.Equals(AppBindingFilter, "Proxied", StringComparison.OrdinalIgnoreCase) && !hasBoundProxy)
         {
             return false;
         }
-        if (string.Equals(AppBindingFilter, "Direct", StringComparison.OrdinalIgnoreCase) && app.ProxyProfileId is not null)
+        if (string.Equals(AppBindingFilter, "Direct", StringComparison.OrdinalIgnoreCase) && hasBoundProxy)
         {
             return false;
         }
@@ -471,7 +499,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return app.Name.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase) ||
                app.ExePath.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase) ||
                app.BoundProxyName.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase) ||
-               app.DetectedArch.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase);
+               app.DetectedArch.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase) ||
+               app.BrowserAccounts.Any(acc =>
+                   acc.Name.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase) ||
+                   acc.Notes.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase) ||
+                   acc.BoundProxyName.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase));
     }
 
     private void ApplyAppFilter()
@@ -494,10 +526,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HasActiveAppFilter = activeFilter;
         ShowAppFilterEmptyState = total > 0 && visibleCount == 0;
 
-        int bound = all.Count(a => a.ProxyProfileId is not null);
+        int bound = all.Count(a => a.ProxyProfileId is not null || a.BrowserAccounts.Any(acc => acc.ProxyProfileId is not null));
         int direct = total - bound;
         int isolated = all.Count(a => a.EffectiveIsolateProfileDir);
         int fakeIp = all.Count(a => a.RemoteDns);
+        int browserAccounts = all.Sum(a => a.BrowserAccountCount);
         int x64Count = all.Count(a => string.Equals(a.DetectedArch, "x64", StringComparison.OrdinalIgnoreCase));
         int x86Count = all.Count(a => string.Equals(a.DetectedArch, "x86", StringComparison.OrdinalIgnoreCase));
 
@@ -505,8 +538,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         DirectAppsCount = direct;
         IsolatedAppsCount = isolated;
         FakeIpAppsCount = fakeIp;
+        TotalBrowserAccountsCount = browserAccounts;
         AppBindingSummaryText = $"{bound} 已绑定 · {direct} 直连";
-        AppPolicySummaryText = $"{fakeIp} Fake-IP · {isolated} 独立目录";
+        AppPolicySummaryText = browserAccounts > 0
+            ? $"{fakeIp} Fake-IP · {isolated} 独立目录 · {browserAccounts} 浏览器账户"
+            : $"{fakeIp} Fake-IP · {isolated} 独立目录";
 
         if (total == 0)
         {
@@ -565,7 +601,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        RefreshProxyChoices();
         RefreshProxyStatsAndSelection();
+    }
+
+    public void RefreshProxyChoices()
+    {
+        IsRefreshingProxyChoices = true;
+        try
+        {
+            ProxyChoices.Clear();
+            ProxyChoices.Add(new ProxyChoiceItem(Guid.Empty, "直连 (Direct)"));
+            foreach (ProxyProfile proxy in Proxies)
+            {
+                ProxyChoices.Add(new ProxyChoiceItem(proxy.Id, proxy.Name));
+            }
+        }
+        finally
+        {
+            IsRefreshingProxyChoices = false;
+        }
     }
 
     private void OnProxyItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -893,6 +948,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
             app.BoundProxyName = found?.Name ?? "Direct";
         }
 
+        foreach (BrowserAccountProfile account in app.BrowserAccounts)
+        {
+            if (account.ProxyProfileId is null)
+            {
+                account.BoundProxyName = "Direct";
+            }
+            else
+            {
+                var foundAcc = Proxies.FirstOrDefault(p => p.Id == account.ProxyProfileId);
+                account.BoundProxyName = foundAcc?.Name ?? "Direct";
+            }
+        }
+
         if (!_isInitializing)
         {
             RefreshAppStats();
@@ -939,7 +1007,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             InjectChildren = true,
             IgnoreSystemProxy = true,
             MaxInstances = 1,
-            IsolateProfileDir = AppProfile.IsChromiumBrowserExe(resolved.TargetExePath)
+            IsolateProfileDir = AppProfile.IsSupportedBrowserExe(resolved.TargetExePath)
         };
         AddOrUpdateApp(app);
     }
@@ -993,6 +1061,146 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public void AddOrUpdateBrowserAccount(AppProfile app, BrowserAccountProfile edited)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(edited);
+
+        app.EnsureProfileRootFolderName();
+        if (string.IsNullOrWhiteSpace(edited.ProfileFolderName))
+        {
+            edited.ProfileFolderName = app.GenerateUniqueAccountFolderName(edited.Name, edited.Id);
+        }
+
+        var existing = app.BrowserAccounts.FirstOrDefault(a => a.Id == edited.Id);
+        if (existing is not null)
+        {
+            edited.IsRunning = existing.IsRunning;
+            int idx = app.BrowserAccounts.IndexOf(existing);
+            app.BrowserAccounts[idx] = edited;
+        }
+        else
+        {
+            app.BrowserAccounts.Add(edited);
+        }
+
+        SyncAppBoundProxyName(app);
+        SaveConfiguration();
+        RefreshAppStats();
+        StatusMessage = $"已保存 {app.Name} 浏览器账户: {edited.Name}";
+    }
+
+    public void DeleteBrowserAccount(AppProfile app, BrowserAccountProfile account, bool deleteProfileData)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(account);
+
+        string profileDir = AppPaths.GetBrowserAccountProfileDirectory(app, account);
+        app.BrowserAccounts.Remove(account);
+        SaveConfiguration();
+        RefreshAppStats();
+
+        if (deleteProfileData && Directory.Exists(profileDir))
+        {
+            try
+            {
+                Directory.Delete(profileDir, recursive: true);
+                StatusMessage = $"已移除账户 {account.Name} 并清理数据目录";
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"已移除账户 {account.Name}，但数据目录删除失败（可能仍有浏览器进程占用）: {ex.Message}";
+            }
+        }
+        else
+        {
+            StatusMessage = $"已移除账户: {account.Name}";
+        }
+    }
+
+    public async Task LaunchBrowserAccountAsync(AppProfile app, BrowserAccountProfile account)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(account);
+
+        app.EnsureProfileRootFolderName();
+        SaveConfiguration();
+
+        ProxyProfile? proxy = account.ProxyProfileId is not null
+            ? Proxies.FirstOrDefault(p => p.Id == account.ProxyProfileId)
+            : null;
+
+        StatusMessage = $"正在通过独立桥接启动 {app.Name} ({account.Name})...";
+        string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+            ? null
+            : PreferredOutboundInterface;
+        var (ok, _, msg) = await _launcher.LaunchAppAsync(
+            app,
+            proxy,
+            BypassGlobalTun,
+            preferredNic,
+            XrayCorePath,
+            account);
+        RefreshBridgeSummary();
+        StatusMessage = msg;
+        if (!ok)
+        {
+            System.Windows.MessageBox.Show(msg, "AppProxy 启动提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    public void CreateBrowserAccountDesktopShortcut(AppProfile app, BrowserAccountProfile account)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(account);
+
+        try
+        {
+            app.EnsureProfileRootFolderName();
+            SaveConfiguration();
+            string shortcutPath = ShortcutResolver.CreateBrowserAccountDesktopShortcut(app, account);
+            StatusMessage = $"已在桌面创建账户快捷方式: {Path.GetFileName(shortcutPath)}";
+        }
+        catch (Exception ex)
+        {
+            string err = $"创建账户快捷方式失败: {ex.Message}";
+            StatusMessage = err;
+            System.Windows.MessageBox.Show(err, "AppProxy", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    public void OpenBrowserAccountProfileDir(AppProfile app, BrowserAccountProfile account)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(account);
+
+        try
+        {
+            app.EnsureProfileRootFolderName();
+            SaveConfiguration();
+            string dir = AppPaths.GetBrowserAccountProfileDirectory(app, account);
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{dir}\"",
+                UseShellExecute = true
+            });
+            StatusMessage = $"已打开账户数据目录: {dir}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"打开账户数据目录失败: {ex.Message}";
+        }
+    }
+
+    public void OnBrowserAccountProxySelectionChanged(AppProfile app, BrowserAccountProfile account)
+    {
+        SyncAppBoundProxyName(app);
+        SaveConfiguration();
+        StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}";
+    }
+
     public ProxyProfile CreateClonedProxyDraft(ProxyProfile source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -1021,6 +1229,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             SyncAppBoundProxyName(app);
         }
+        RefreshProxyChoices();
         SaveConfiguration();
         StatusMessage = $"Saved proxy: {edited.Name}";
     }
@@ -1076,6 +1285,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (added > 0)
         {
+            RefreshProxyChoices();
             SaveConfiguration();
         }
 
@@ -1373,12 +1583,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Proxies.Remove(proxy);
         }
 
-        foreach (AppProfile app in Apps.Where(a => a.ProxyProfileId.HasValue && removedIds.Contains(a.ProxyProfileId.Value)))
+        foreach (AppProfile app in Apps)
         {
-            app.ProxyProfileId = null;
-            SyncAppBoundProxyName(app);
+            bool changed = false;
+            if (app.ProxyProfileId.HasValue && removedIds.Contains(app.ProxyProfileId.Value))
+            {
+                app.ProxyProfileId = null;
+                changed = true;
+            }
+            foreach (BrowserAccountProfile account in app.BrowserAccounts)
+            {
+                if (account.ProxyProfileId.HasValue && removedIds.Contains(account.ProxyProfileId.Value))
+                {
+                    account.ProxyProfileId = null;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                SyncAppBoundProxyName(app);
+            }
         }
 
+        RefreshProxyChoices();
         SaveConfiguration();
         RefreshProxyStatsAndSelection();
         StatusMessage = $"已删除 {selected.Count} 个选中代理节点";
@@ -1390,11 +1617,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (proxy is null) return;
         Proxies.Remove(proxy);
-        foreach (var app in Apps.Where(a => a.ProxyProfileId == proxy.Id))
+        foreach (var app in Apps)
         {
-            app.ProxyProfileId = null;
-            SyncAppBoundProxyName(app);
+            bool changed = false;
+            if (app.ProxyProfileId == proxy.Id)
+            {
+                app.ProxyProfileId = null;
+                changed = true;
+            }
+            foreach (BrowserAccountProfile account in app.BrowserAccounts)
+            {
+                if (account.ProxyProfileId == proxy.Id)
+                {
+                    account.ProxyProfileId = null;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                SyncAppBoundProxyName(app);
+            }
         }
+        RefreshProxyChoices();
         SaveConfiguration();
         StatusMessage = $"Removed proxy: {proxy.Name}";
     }

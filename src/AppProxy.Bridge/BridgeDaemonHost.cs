@@ -201,7 +201,17 @@ internal sealed class BridgeDaemonHost : IDisposable
             ? Path.GetFileName(_request.ExePath)
             : _request.AppName;
 
-        var preCheck = ProcessInstanceCounter.CheckCanLaunch(_request.ExePath, _request.MaxInstances, _appDisplayName);
+        string baseDir = AppPaths.ResolveBaseDirectory();
+        string? effectiveProfileDir = _request.ResolveEffectiveProfileDirectory(baseDir);
+        string? profileDirScope = (_request.AccountId.HasValue || !string.IsNullOrWhiteSpace(_request.ProfileDirOverride))
+            ? effectiveProfileDir
+            : null;
+
+        var preCheck = ProcessInstanceCounter.CheckCanLaunch(
+            _request.ExePath,
+            _request.MaxInstances,
+            _appDisplayName,
+            profileDirScope);
         if (!preCheck.Allowed)
         {
             sendHandshake(new BridgeHandshakeResponse
@@ -314,10 +324,14 @@ internal sealed class BridgeDaemonHost : IDisposable
             });
         }
 
+        string sessionProcessLabel = !string.IsNullOrWhiteSpace(_request.AccountName)
+            ? $"{Path.GetFileName(_request.ExePath)} [{_request.AccountName}]"
+            : Path.GetFileName(_request.ExePath);
+
         _bridge.RegisterSession(new SessionContext
         {
             SessionId = sessionId,
-            AppName = Path.GetFileName(_request.ExePath),
+            AppName = sessionProcessLabel,
             Proxy = sessionTransportProxy,
             BypassLan = _request.BypassLan,
             RemoteDns = _request.RemoteDns,
@@ -326,7 +340,18 @@ internal sealed class BridgeDaemonHost : IDisposable
             ProtocolDisplayOverride = protocolDisplayOverride
         });
 
-        string effectiveArgs = _request.BuildEffectiveArguments(AppPaths.ResolveBaseDirectory());
+        if (!string.IsNullOrWhiteSpace(effectiveProfileDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(effectiveProfileDir);
+            }
+            catch
+            {
+            }
+        }
+
+        string effectiveArgs = _request.BuildEffectiveArguments(baseDir);
         string exeB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(_request.ExePath));
         string argsB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(effectiveArgs));
         string workDir = string.IsNullOrWhiteSpace(_request.WorkingDirectory)
@@ -360,9 +385,16 @@ internal sealed class BridgeDaemonHost : IDisposable
         int exitCode;
         string stdout;
         string stderr;
-        using (await ProcessInstanceCounter.AcquireLaunchLockAsync(_request.ExePath, ct: _cts.Token))
+        using (await ProcessInstanceCounter.AcquireLaunchLockAsync(
+                   _request.ExePath,
+                   ct: _cts.Token,
+                   profileDirScope: profileDirScope))
         {
-            var limitCheck = ProcessInstanceCounter.CheckCanLaunch(_request.ExePath, _request.MaxInstances, _appDisplayName);
+            var limitCheck = ProcessInstanceCounter.CheckCanLaunch(
+                _request.ExePath,
+                _request.MaxInstances,
+                _appDisplayName,
+                profileDirScope);
             if (!limitCheck.Allowed)
             {
                 sendHandshake(new BridgeHandshakeResponse
@@ -452,6 +484,10 @@ internal sealed class BridgeDaemonHost : IDisposable
         string launchMsg = proxyProfile is not null
             ? $"Launched via {proxyProfile.Name} ({proxyProfile.ProtocolDisplay} {proxyProfile.EndpointDisplay}) [Bridge #{_bridgePid}]"
             : $"Launched in Direct mode [Bridge #{_bridgePid}]";
+        if (!string.IsNullOrWhiteSpace(_request.AccountName))
+        {
+            launchMsg += $" [Account: {_request.AccountName}]";
+        }
         if (_effectiveBypassTun)
         {
             string tunTag = activeTunDetected ? "TUN Bypassed" : "Physical NIC";
@@ -655,7 +691,9 @@ internal sealed class BridgeDaemonHost : IDisposable
         PortV4 = _bridge.PortV4,
         PortV6 = _bridge.PortV6,
         ActiveConnections = alive ? _bridge.ActiveConnections : 0,
-        Alive = alive
+        Alive = alive,
+        AccountId = _request.AccountId,
+        AccountName = _request.AccountName
     };
 
     private async Task BroadcastLineToUiSubscribersAsync(string line, CancellationToken ct = default, int timeoutMs = 1500)

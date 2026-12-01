@@ -1,6 +1,8 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using AppProxy.Core.Models;
+using AppProxy.Core.Services;
 using Wpf.Ui.Controls;
 
 namespace AppProxy.UI.Views;
@@ -39,12 +41,107 @@ public partial class MainWindow : FluentWindow
 
     private void OnQuickProxyChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || App.ViewModel.IsRefreshingProxyChoices) return;
         if ((sender as FrameworkElement)?.DataContext is AppProfile app)
         {
             App.ViewModel.SyncAppBoundProxyName(app);
             App.ViewModel.SaveConfiguration();
         }
+    }
+
+    private static AppProfile? FindOwnerApp(BrowserAccountProfile account) =>
+        App.ViewModel.Apps.FirstOrDefault(a => a.BrowserAccounts.Contains(account));
+
+    private void OnAddBrowserAccountClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not AppProfile app) return;
+        var dlg = new BrowserAccountEditDialog(app, null, App.ViewModel.Proxies) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            App.ViewModel.AddOrUpdateBrowserAccount(app, dlg.ResultAccount);
+        }
+    }
+
+    private void OnEditBrowserAccountClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(account);
+        if (owner is null) return;
+
+        var dlg = new BrowserAccountEditDialog(owner, account, App.ViewModel.Proxies) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            App.ViewModel.AddOrUpdateBrowserAccount(owner, dlg.ResultAccount);
+        }
+    }
+
+    private void OnDeleteBrowserAccountClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(account);
+        if (owner is null) return;
+
+        if (System.Windows.MessageBox.Show(
+                this,
+                $"确定要移除「{owner.Name}」下的浏览器账户「{account.Name}」吗？",
+                "删除浏览器账户",
+                System.Windows.MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != System.Windows.MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        string profileDir = AppPaths.GetBrowserAccountProfileDirectory(owner, account);
+        bool deleteProfileData = false;
+        if (Directory.Exists(profileDir))
+        {
+            deleteProfileData = System.Windows.MessageBox.Show(
+                this,
+                $"是否同时删除该账户保存在磁盘上的独立数据目录（包含缓存、Cookie 与登录状态）？\n\n{profileDir}",
+                "清理账户数据目录",
+                System.Windows.MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+        }
+
+        App.ViewModel.DeleteBrowserAccount(owner, account, deleteProfileData);
+    }
+
+    private async void OnLaunchBrowserAccountClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(account);
+        if (owner is null) return;
+
+        await App.ViewModel.LaunchBrowserAccountAsync(owner, account);
+    }
+
+    private void OnCreateBrowserAccountShortcutClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(account);
+        if (owner is null) return;
+
+        App.ViewModel.CreateBrowserAccountDesktopShortcut(owner, account);
+    }
+
+    private void OnOpenBrowserAccountDirClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(account);
+        if (owner is null) return;
+
+        App.ViewModel.OpenBrowserAccountProfileDir(owner, account);
+    }
+
+    private void OnBrowserAccountProxyChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || App.ViewModel.IsRefreshingProxyChoices) return;
+        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(account);
+        if (owner is null) return;
+
+        App.ViewModel.OnBrowserAccountProxySelectionChanged(owner, account);
     }
 
     private void OnAddProxyClick(object sender, RoutedEventArgs e)
@@ -99,9 +196,11 @@ public partial class MainWindow : FluentWindow
 
         var selectedIds = selected.Select(p => p.Id).ToHashSet();
         int affectedApps = App.ViewModel.Apps.Count(a => a.ProxyProfileId.HasValue && selectedIds.Contains(a.ProxyProfileId.Value));
+        int affectedAccounts = App.ViewModel.Apps.Sum(a =>
+            a.BrowserAccounts.Count(acc => acc.ProxyProfileId.HasValue && selectedIds.Contains(acc.ProxyProfileId.Value)));
 
-        string prompt = affectedApps > 0
-            ? $"确定要删除选中的 {selected.Count} 个代理节点吗？\n\n其中有 {affectedApps} 个应用正在绑定这些节点，删除后将自动切换为 Direct（直连）。"
+        string prompt = (affectedApps > 0 || affectedAccounts > 0)
+            ? $"确定要删除选中的 {selected.Count} 个代理节点吗？\n\n其中有 {affectedApps} 个应用和 {affectedAccounts} 个浏览器账户正在绑定这些节点，删除后将自动切换为 Direct（直连）。"
             : $"确定要删除选中的 {selected.Count} 个代理节点吗？此操作无法撤销。";
 
         if (System.Windows.MessageBox.Show(

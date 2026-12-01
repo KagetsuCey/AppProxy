@@ -142,8 +142,8 @@
 
                         <Grid>
                             <StackPanel Margin="0,0,64,0">
-                                <TextBlock Text="独立浏览器数据目录 (--user-data-dir)" FontWeight="SemiBold" />
-                                <TextBlock Text="为 Edge/Chrome 自动分配独立目录，避免被后台常驻单实例接管"
+                                <TextBlock Text="独立浏览器数据目录 (--user-data-dir / -profile)" FontWeight="SemiBold" />
+                                <TextBlock Text="为 Edge/Chrome/Firefox 分配独立目录，避免被常驻单实例接管；多账户独立节点请在应用卡片内添加账户"
                                            FontSize="11.5"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

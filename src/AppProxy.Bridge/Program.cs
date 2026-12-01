@@ -22,6 +22,7 @@ internal static class Program
         {
             string? launchB64 = null;
             string? launchAppIdRaw = null;
+            string? launchAccountIdRaw = null;
             bool launchFromStdin = false;
 
             for (int i = 0; i < args.Length; i++)
@@ -33,6 +34,10 @@ internal static class Program
                 else if (args[i] == "--launch-app-id" && i + 1 < args.Length)
                 {
                     launchAppIdRaw = args[++i];
+                }
+                else if (args[i] == "--account-id" && i + 1 < args.Length)
+                {
+                    launchAccountIdRaw = args[++i];
                 }
                 else if (args[i] == "--launch-stdin")
                 {
@@ -61,29 +66,37 @@ internal static class Program
                     return 2;
                 }
 
-                ProxyProfile? proxy = app.ProxyProfileId.HasValue
-                    ? cfg.Proxies.FirstOrDefault(p => p.Id == app.ProxyProfileId.Value)
+                BrowserAccountProfile? account = null;
+                if (!string.IsNullOrWhiteSpace(launchAccountIdRaw))
+                {
+                    if (!Guid.TryParse(launchAccountIdRaw.Trim(), out Guid accountId))
+                    {
+                        ReportError("无效的浏览器账户快捷方式参数 (--account-id)。", directShortcutMode);
+                        return 2;
+                    }
+
+                    account = app.BrowserAccounts.FirstOrDefault(a => a.Id == accountId);
+                    if (account is null)
+                    {
+                        ReportError(
+                            $"未在应用「{app.Name}」的配置中找到对应的浏览器账户（ID: {accountId:D}）。\n请打开 AppProxy 重新创建该账户的桌面快捷方式。",
+                            directShortcutMode);
+                        return 2;
+                    }
+                }
+
+                Guid? effectiveProxyId = account is not null ? account.ProxyProfileId : app.ProxyProfileId;
+                ProxyProfile? proxy = effectiveProxyId.HasValue
+                    ? cfg.Proxies.FirstOrDefault(p => p.Id == effectiveProxyId.Value)
                     : null;
 
-                request = new BridgeLaunchRequest
-                {
-                    AppName = string.IsNullOrWhiteSpace(app.Name) ? Path.GetFileName(app.ExePath) : app.Name,
-                    ExePath = app.ExePath,
-                    Arguments = app.Arguments ?? string.Empty,
-                    WorkingDirectory = string.IsNullOrWhiteSpace(app.WorkingDirectory)
-                        ? (Path.GetDirectoryName(app.ExePath) ?? string.Empty)
-                        : app.WorkingDirectory,
-                    RemoteDns = app.RemoteDns,
-                    BypassLan = app.BypassLan,
-                    InjectChildren = app.InjectChildren,
-                    IgnoreSystemProxy = app.IgnoreSystemProxy,
-                    MaxInstances = app.MaxInstances,
-                    IsolateProfileDir = app.GetEffectiveIsolateProfileDir(),
-                    BypassGlobalTun = cfg.BypassGlobalTun,
-                    PreferredOutboundInterface = cfg.PreferredOutboundInterface,
-                    XrayCorePath = cfg.XrayCorePath,
-                    Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
-                };
+                request = BridgeLaunchRequest.FromAppProfile(
+                    app,
+                    account,
+                    proxy,
+                    cfg.BypassGlobalTun,
+                    cfg.PreferredOutboundInterface,
+                    cfg.XrayCorePath);
             }
             else if (launchFromStdin)
             {

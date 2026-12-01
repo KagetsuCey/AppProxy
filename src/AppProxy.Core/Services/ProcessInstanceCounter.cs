@@ -129,10 +129,19 @@ public static class ProcessInstanceCounter
         }
     }
 
-    internal static string BuildLaunchMutexName(string exePath, string? customBaseDir = null)
+    internal static string BuildLaunchMutexName(
+        string exePath,
+        string? customBaseDir = null,
+        string? profileDirScope = null)
     {
         string targetKey = (TryGetFinalFilePath(NormalizePath(exePath)) ?? NormalizePath(exePath)).ToUpperInvariant();
         string scopeKey = AppPaths.GetDataDirectory(customBaseDir).ToUpperInvariant() + "|" + targetKey;
+        if (!string.IsNullOrWhiteSpace(profileDirScope))
+        {
+            string normalizedProfile = NormalizePath(profileDirScope);
+            string profileKey = (TryGetFinalFilePath(normalizedProfile) ?? normalizedProfile).ToUpperInvariant();
+            scopeKey += "|PROFILE:" + profileKey;
+        }
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(scopeKey));
         return $"Local\\AppProxy_Launch_{Convert.ToHexString(hash)[..24]}";
     }
@@ -141,7 +150,8 @@ public static class ProcessInstanceCounter
         string exePath,
         string? customBaseDir = null,
         TimeSpan? timeout = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? profileDirScope = null)
     {
         if (string.IsNullOrWhiteSpace(exePath))
         {
@@ -158,7 +168,7 @@ public static class ProcessInstanceCounter
             _ = Task.Run(() => CleanupLegacyLockFiles());
         }
 
-        string mutexName = BuildLaunchMutexName(exePath, customBaseDir);
+        string mutexName = BuildLaunchMutexName(exePath, customBaseDir, profileDirScope);
         int timeoutMs = Math.Max(0, (int)(timeout ?? TimeSpan.FromSeconds(5)).TotalMilliseconds);
         var acquiredTcs = new TaskCompletionSource<IDisposable?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -290,10 +300,91 @@ public static class ProcessInstanceCounter
         return deleted;
     }
 
+    public static string? TryExtractBrowserProfileDirectory(string? commandLine)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine)) return null;
+
+        List<string> tokens = SplitCommandLineTokens(commandLine);
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            string token = tokens[i];
+            if (TryExtractFlagValue(token, "--user-data-dir=", out string? value) ||
+                TryExtractFlagValue(token, "-profile=", out value) ||
+                TryExtractFlagValue(token, "--profile=", out value))
+            {
+                return value;
+            }
+
+            if ((string.Equals(token, "--user-data-dir", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(token, "-profile", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(token, "--profile", StringComparison.OrdinalIgnoreCase)) &&
+                i + 1 < tokens.Count)
+            {
+                string next = tokens[i + 1].Trim().Trim('"');
+                return string.IsNullOrWhiteSpace(next) ? null : next;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryExtractFlagValue(string token, string prefix, out string? value)
+    {
+        if (token.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string raw = token[prefix.Length..].Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                value = raw;
+                return true;
+            }
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static List<string> SplitCommandLineTokens(string commandLine)
+    {
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+        bool inQuotes = false;
+
+        for (int i = 0; i < commandLine.Length; i++)
+        {
+            char c = commandLine[i];
+            if (c == '"')
+            {
+                inQuotes = !inQuotes;
+                continue;
+            }
+
+            if (char.IsWhiteSpace(c) && !inQuotes)
+            {
+                if (current.Length > 0)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                }
+                continue;
+            }
+
+            current.Append(c);
+        }
+
+        if (current.Length > 0)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
+    }
+
     public static InstanceLimitCheckResult CheckCanLaunch(
         string? exePath,
         int maxInstances,
-        string? appDisplayName = null)
+        string? appDisplayName = null,
+        string? profileDirScope = null)
     {
         int effectiveMax = ClampMaxInstances(maxInstances);
         if (string.IsNullOrWhiteSpace(exePath))
@@ -301,23 +392,25 @@ public static class ProcessInstanceCounter
             return new InstanceLimitCheckResult(true, 0, effectiveMax, null);
         }
 
-        int runningCount = CountRunningInstances(exePath);
+        int runningCount = CountRunningInstances(exePath, profileDirScope: profileDirScope);
         int projectedCount = runningCount + 1;
         if (projectedCount > effectiveMax)
         {
             string displayName = !string.IsNullOrWhiteSpace(appDisplayName)
                 ? appDisplayName.Trim()
                 : Path.GetFileName(exePath);
-            string reason =
-                $"无法启动「{displayName}」：当前已有 {runningCount} 个实例正在运行（无论是否通过代理启动均计入），" +
-                $"启动后实例数 ({projectedCount}) 将超过配置的最大实例数 ({effectiveMax})，已取消启动。";
+            string reason = !string.IsNullOrWhiteSpace(profileDirScope)
+                ? $"无法启动「{displayName}」：该账户数据目录当前已有 {runningCount} 个实例正在运行，" +
+                  $"启动后实例数 ({projectedCount}) 将超过上限 ({effectiveMax})，已取消启动。"
+                : $"无法启动「{displayName}」：当前已有 {runningCount} 个实例正在运行（无论是否通过代理启动均计入），" +
+                  $"启动后实例数 ({projectedCount}) 将超过配置的最大实例数 ({effectiveMax})，已取消启动。";
             return new InstanceLimitCheckResult(false, runningCount, effectiveMax, reason);
         }
 
         return new InstanceLimitCheckResult(true, runningCount, effectiveMax, null);
     }
 
-    public static int CountRunningInstances(string exePath, uint? excludePid = null)
+    public static int CountRunningInstances(string exePath, uint? excludePid = null, string? profileDirScope = null)
     {
         if (string.IsNullOrWhiteSpace(exePath)) return 0;
 
@@ -328,6 +421,13 @@ public static class ProcessInstanceCounter
         string? canonicalTarget = TryGetFinalFilePath(normalizedTarget);
         string? canonicalFileName = !string.IsNullOrEmpty(canonicalTarget)
             ? Path.GetFileName(canonicalTarget)
+            : null;
+
+        string? normalizedProfile = !string.IsNullOrWhiteSpace(profileDirScope)
+            ? NormalizePath(profileDirScope)
+            : null;
+        string? canonicalProfile = !string.IsNullOrEmpty(normalizedProfile)
+            ? TryGetFinalFilePath(normalizedProfile)
             : null;
 
         uint selfPid = excludePid ?? (uint)Environment.ProcessId;
@@ -393,6 +493,16 @@ public static class ProcessInstanceCounter
                 if (ProcessInspectionHelper.IsNonPrimaryHelperProcess(pid, procFileName, commandLine))
                 {
                     continue;
+                }
+
+                if (!string.IsNullOrEmpty(normalizedProfile))
+                {
+                    string? extractedProfile = TryExtractBrowserProfileDirectory(commandLine);
+                    if (string.IsNullOrWhiteSpace(extractedProfile) ||
+                        !PathsMatch(extractedProfile, normalizedProfile, canonicalProfile))
+                    {
+                        continue;
+                    }
                 }
 
                 matchingEntries.Add(new RunningProcessEntry(
