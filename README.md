@@ -31,7 +31,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - UI 遥测命名管道（`AppProxy_Ui_<pid>`）通过 `PipeSecurity` ACL 限制仅当前登录用户可连接，防止同机其他用户窃听连接目标与事件日志。
   - UI 监控面板采用有序 FIFO 队列在 UI 线程统一批量刷盘连接更新与桥接断开事件，避免高并发下的跨线程竞争。
 - **C# .NET 8 WPF Fluent UI**：
-  - 应用管理：支持拖放 `.exe` 或应用快捷方式（`.lnk`，自动解析 Squirrel/Electron `Update.exe` 目标）自动提取图标、启动参数、工作目录与 PE 架构识别；顶部提供**4 栏运行时概览卡片**（应用数与 x64/x86 分布、代理绑定汇总、DNS/隔离策略、实时活跃桥接联动）及**按绑定策略 / PE 架构组合筛选与搜索**；支持**最大运行实例数上限**配置、**浏览器多账户独立 Profile 与专属代理绑定**（支持 Chrome / Edge / Brave / Vivaldi / Opera / Chromium 的 `--user-data-dir` 与 Firefox / LibreWolf / Waterfox / Floorp / Zen 的 `-profile -no-remote`，每个账户独立数据目录 `data\profiles\<Browser>\accounts\<Account>`、独立绑定代理节点并支持同时并行多开）与**一键生成应用或账户桌面快捷方式**（免打开 UI 双击直启代理）。
+  - 应用管理：支持拖放 `.exe` 或应用快捷方式（`.lnk`，自动解析 Squirrel/Electron `Update.exe` 目标）自动提取图标、启动参数、工作目录与 PE 架构识别；顶部提供**4 栏运行时概览卡片**（应用数与 x64/x86 分布、代理绑定汇总、DNS/隔离策略、实时活跃桥接联动）及**按绑定策略 / PE 架构组合筛选与搜索**；支持**最大运行实例数上限**配置、**浏览器强制多账户独立 Profile 与专属代理绑定**（支持 Chrome / Edge / Brave / Vivaldi / Opera / Chromium 的 `--user-data-dir` 与 Firefox / LibreWolf / Waterfox / Floorp / Zen 的 `-profile -no-remote`，浏览器不再支持直接启动，每个账户拥有独立数据目录 `data\profiles\<Browser>\accounts\<Account>`、独立绑定代理节点并支持同时并行多开，旧版单目录配置启动时自动迁移至 `account1`）与**一键生成应用或账户桌面快捷方式**（免打开 UI 双击直启代理）。
   - 代理节点管理：支持 SOCKS5（含 RFC 1929 认证）、HTTP / HTTPS CONNECT（含 Basic 认证），配置 `xray-core` 后额外开放 **VLESS**（REALITY / TLS / Vision / TCP / WS / gRPC / HTTPUpgrade / XHTTP）；顶部展示**4 栏概览条与 Xray-core 就绪快捷状态徽章**，工具栏支持**全选、关键字搜索、按协议筛选与按默认/延迟/名称排序**，勾选节点后自动展开**上下文批量操作栏**（导出选中、测速选中、查出口选中、删除选中）。支持**添加/编辑弹窗顶部粘贴单条链接快速填充**（`ProxyEditDialog` 直接粘贴 `socks5://` / `http(s)://` / `vless://` / `host:port:user:pass` 等自动解析填表）、**多格式批量导入 / 双栏勾选导出**（`ProxyBatchExportDialog` 支持左侧清单勾选/搜索/全选反选 + 右侧 URI / JSON 实时预览与保存）、**节点落地出口 IP / 国家地区与运营商检测**（经代理隧道直连并绕过全局 TUN，点击出口徽章就地复制且优先采用 Win32 原生剪贴板 API 避免卡顿），以及节点卡片右侧**一键复制单节点链接**与**一键克隆已有节点**。
   - **可选托管 `xray-core` 内核（VLESS / REALITY / TLS）**：
     - 未配置 `xray.exe` 时保持轻量并仅开放原生 `SOCKS5 / HTTP / HTTPS`；在「系统设置」顶部提供**3 栏运行态概览卡**与语义配色状态横幅（醒目展示 `Xray-core` 就绪版本号、内核路径与全局 TUN 隔离状态），可手动浏览指定本地 `xray.exe`，或一键从 GitHub `XTLS/Xray-core` 最新 Release 自动下载解压至 `data\cores\xray.exe` 并校验版本。
@@ -77,9 +77,9 @@ AppProxy.sln
    - **绕过局域网（`BypassLan`）**：私网与回环地址直连，避免内网访问失败（Fake-IP 网段永远不会被绕过）。
    - **注入子进程（`InjectChildren`）**：自动向应用派生的所有子进程（含跨位数子进程）继承代理拦截。
    - **最大运行实例数（`MaxInstances`，默认 `1`）**：防止单实例应用在已有后台进程运行时重复启动导致接管失效；无论实例是否通过代理启动均计入总数，超限时阻止启动并提示。
-   - **浏览器数据目录隔离（`IsolateProfileDir`）与多账户独立节点绑定**：对 Chromium 系（Edge / Chrome / Brave / Vivaldi / Opera / Chromium）与 Firefox 系（Firefox / LibreWolf / Waterfox / Floorp / Zen）默认开启，避免与普通未代理浏览器进程合并；在浏览器应用卡片上可添加多个独立账户，每个账户分配独立的 `data\profiles\<Browser>\accounts\<Account>` 目录并绑定专属代理节点，支持同款浏览器多账户同时并行运行且互不干扰。
+   - **浏览器数据目录隔离（`IsolateProfileDir`）与多账户独立节点绑定**：对 Chromium 系（Edge / Chrome / Brave / Vivaldi / Opera / Chromium）与 Firefox 系（Firefox / LibreWolf / Waterfox / Floorp / Zen）默认强制开启数据目录隔离且不再支持直接启动，必须在浏览器应用卡片中添加至少一个独立账户后方可通过账户启动；每个账户分配独立的 `data\profiles\<Browser>\accounts\<Account>` 目录并绑定专属代理节点，支持同款浏览器多账户同时并行运行且互不干扰（旧版已有浏览器配置与数据目录在升级后会自动迁移至 `account1`）。
 4. **免 UI 桌面快捷方式启动**：
-   - 在应用卡片点击「创建桌面快捷方式」，会在桌面生成 `<应用名> (AppProxy).lnk`，其目标指向 `AppProxy.Bridge.exe --launch-app-id <AppGuid>`；在浏览器账户行点击快捷方式按钮可生成 `<应用名> - <账户名> (AppProxy).lnk`（`--launch-app-id <AppGuid> --account-id <AccountGuid>`）。
+   - 在普通应用卡片点击「创建桌面快捷方式」，会在桌面生成 `<应用名> (AppProxy).lnk`，其目标指向 `AppProxy.Bridge.exe --launch-app-id <AppGuid>`；浏览器应用请直接在对应账户行点击快捷方式按钮生成 `<应用名> - <账户名> (AppProxy).lnk`（`--launch-app-id <AppGuid> --account-id <AccountGuid>`）。
    - 双击该快捷方式无需打开 `AppProxy.UI.exe`，即可直接读取 `data\config.json` 最新配置并拉起独立代理桥接；后续随时打开 `AppProxy.UI.exe` 也会自动发现并接管监控。
 5. **独立后台运行与热重连**：
    - 启动应用后可直接关闭 `AppProxy.UI.exe`，后台 `AppProxy.Bridge.exe` 继续维持代理转发；当目标应用及其子进程树全部关闭后，对应桥接进程自动退出并释放资源。
@@ -89,7 +89,7 @@ AppProxy.sln
 `AppProxy.Bridge.exe` 支持三种启动入口：
 
 - `--launch-stdin`（**UI 默认模式，推荐**）：由父进程通过匿名 Stdin 管道写入单行 UTF-8 `BridgeLaunchRequest` JSON 并关闭写端，Stdout 返回单行 `BridgeHandshakeResponse` JSON；避免代理账号密码出现在进程命令行中。
-- `--launch-app-id <Guid>`（**桌面快捷方式模式**）：从程序同级 `data\config.json` 读取指定 `AppProfile` 与绑定代理配置启动，失败时弹出桌面错误提示框。
+- `--launch-app-id <Guid> [--account-id <AccountGuid>]`（**桌面快捷方式模式**）：从程序同级 `data\config.json` 读取指定 `AppProfile`（以及可选的 `BrowserAccountProfile`）与绑定代理配置启动，失败时弹出桌面错误提示框；浏览器应用必须携带 `--account-id`（旧版不带账户参数的浏览器快捷方式会自动触发配置迁移至 `account1`，并提示重新创建账户快捷方式）。
 - `--launch-b64 <Base64Json>`（**兼容/脚本模式**）：保留用于自动化测试或脚本兼容（注意：该方式会将配置编码放在命令行参数中，不建议在包含代理密码的生产场景使用）。
 
 ### 3. 数据备份、迁移与卸载清理
@@ -170,10 +170,10 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `AppProxy_Ui_<pid>` 遥测管道保持当前登录用户 ACL（`NamedPipeServerStreamAcl`）；**切勿**对 `AppProxy_Log_<pid>` 施加拒绝低完整性/AppContainer 令牌的窄 ACL，以免阻断 Chromium/Edge/Electron 沙盒渲染/网络子进程日志上报。
    - `MainViewModel` 中 `_connectionIndex` 与 WPF 绑定属性仅允许在 UI 线程访问，后台管道回调统一经 `_pendingConnectionOps` FIFO 队列入队并在 `OnFlushTimerTick` 刷盘。
 5. **桥接启动兼容与打包数据注意**：
-   - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid>`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
+   - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **87 项**自动化测试（覆盖核心单元、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器多账户隔离与分账户实例计数、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析与端到端 HTTP 测速探测（`XrayCoreTests`）、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **93 项**自动化测试（覆盖核心单元、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析与端到端 HTTP 测速探测（`XrayCoreTests`）、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## 已知限制
 

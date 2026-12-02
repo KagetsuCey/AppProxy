@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using AppProxy.UI.Services;
 using Xunit;
 
 namespace AppProxy.Tests;
@@ -222,6 +223,334 @@ public class BrowserMultiAccountTests
     }
 
     [Fact]
+    public void BridgeLaunchRequest_PreservesRootFolderAcrossAppRename_AndResolvesUserSuppliedProfileScope()
+    {
+        string baseDir = @"D:\Portable\AppProxy";
+        var proxy = new ProxyProfile { Name = "HK", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 };
+
+        var chromeApp = new AppProfile
+        {
+            Name = "Chrome",
+            ExePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            ProfileRootFolderName = "Chrome"
+        };
+
+        // Rename display name after ProfileRootFolderName has already been locked
+        chromeApp.Name = "Chrome Work Renamed";
+
+        // Browsers do not allow direct launch without an account
+        Assert.Throws<InvalidOperationException>(() =>
+            BridgeLaunchRequest.FromAppProfile(
+                chromeApp,
+                account: null,
+                proxy,
+                bypassGlobalTun: true,
+                preferredOutboundInterface: null,
+                xrayCorePath: null,
+                baseDir: baseDir));
+
+        // Non-browser isolated app preserves ProfileRootFolderName across display name renames
+        var isolatedApp = new AppProfile
+        {
+            Name = "MyElectron",
+            ExePath = @"C:\Apps\MyElectronApp\my-electron.exe",
+            IsolateProfileDir = true,
+            ProfileRootFolderName = "MyElectron"
+        };
+        isolatedApp.Name = "MyElectron Renamed";
+
+        BridgeLaunchRequest defaultReq = BridgeLaunchRequest.FromAppProfile(
+            isolatedApp,
+            account: null,
+            proxy,
+            bypassGlobalTun: true,
+            preferredOutboundInterface: null,
+            xrayCorePath: null,
+            baseDir: baseDir);
+
+        Assert.Equal("MyElectron", defaultReq.ProfileRootFolderName);
+        Assert.Equal(@"D:\Portable\AppProxy\data\profiles\MyElectron", defaultReq.ResolveEffectiveProfileDirectory(baseDir));
+        Assert.Equal(@"D:\Portable\AppProxy\data\profiles\MyElectron\accounts", defaultReq.ResolveExcludedProfileSubtree(baseDir));
+        Assert.Null(defaultReq.ResolveInstanceProfileScope(baseDir));
+
+        // Account with user-supplied --user-data-dir in ExtraArguments must scope instance counting to that custom dir
+        var customChromeAcc = new BrowserAccountProfile
+        {
+            Name = "CustomDir",
+            ProfileFolderName = "CustomDir",
+            ProxyProfileId = proxy.Id,
+            ExtraArguments = @"--user-data-dir=""D:\CustomChromeData\User1"""
+        };
+
+        BridgeLaunchRequest customChromeReq = BridgeLaunchRequest.FromAppProfile(
+            chromeApp,
+            customChromeAcc,
+            proxy,
+            bypassGlobalTun: true,
+            preferredOutboundInterface: null,
+            xrayCorePath: null,
+            baseDir: baseDir);
+
+        Assert.Equal(@"D:\CustomChromeData\User1", customChromeReq.ResolveInstanceProfileScope(baseDir));
+        Assert.Null(customChromeReq.ResolveExcludedProfileSubtree(baseDir));
+
+        // Firefox account with user-supplied -profile in Arguments
+        var firefoxApp = new AppProfile
+        {
+            Name = "Firefox",
+            ExePath = @"C:\Program Files\Mozilla Firefox\firefox.exe",
+            ProfileRootFolderName = "Firefox"
+        };
+        var customFfAcc = new BrowserAccountProfile
+        {
+            Name = "CustomFF",
+            ProfileFolderName = "CustomFF",
+            ProxyProfileId = proxy.Id,
+            ExtraArguments = @"-profile ""D:\CustomFFData\Prof1"""
+        };
+        BridgeLaunchRequest customFfReq = BridgeLaunchRequest.FromAppProfile(
+            firefoxApp,
+            customFfAcc,
+            proxy,
+            bypassGlobalTun: true,
+            preferredOutboundInterface: null,
+            xrayCorePath: null,
+            baseDir: baseDir);
+
+        Assert.Equal(@"D:\CustomFFData\Prof1", customFfReq.ResolveInstanceProfileScope(baseDir));
+    }
+
+    [Fact]
+    public void BrowserAccountMigrationService_MigratesLegacyBrowserAndDiskDataToAccount1_Idempotently()
+    {
+        string tempBase = Path.Combine(Path.GetTempPath(), "AppProxyLegacyMigrate_" + Guid.NewGuid().ToString("N"));
+        string legacyDir = Path.Combine(tempBase, "data", "profiles", "Chrome");
+        string defaultSubdir = Path.Combine(legacyDir, "Default");
+        Directory.CreateDirectory(defaultSubdir);
+        File.WriteAllText(Path.Combine(legacyDir, "Local State"), "{\"os_crypt\":true}");
+        File.WriteAllText(Path.Combine(defaultSubdir, "Preferences"), "{\"profile\":\"legacy\"}");
+
+        try
+        {
+            var proxy = new ProxyProfile { Name = "HK", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 };
+            var chromeApp = new AppProfile
+            {
+                Name = "Chrome",
+                ExePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                ProxyProfileId = proxy.Id,
+                IsolateProfileDir = null,
+                LegacyProfileMigrated = false
+            };
+
+            var config = new AppConfig
+            {
+                Proxies = [proxy],
+                Apps = [chromeApp]
+            };
+
+            BrowserAccountMigrationResult first = BrowserAccountMigrationService.MigrateIfNeeded(config, tempBase);
+            Assert.True(first.ConfigModified);
+            Assert.Equal(1, first.MigratedAppsCount);
+            Assert.Equal(2, first.MovedEntriesCount);
+            Assert.Empty(first.Warnings);
+
+            Assert.True(chromeApp.LegacyProfileMigrated);
+            Assert.True(chromeApp.IsolateProfileDir);
+            Assert.Null(chromeApp.ProxyProfileId);
+            Assert.Equal("Chrome", chromeApp.ProfileRootFolderName);
+            BrowserAccountProfile migratedAcc = Assert.Single(chromeApp.BrowserAccounts);
+            Assert.Equal("account1", migratedAcc.Name);
+            Assert.Equal("account1", migratedAcc.ProfileFolderName);
+            Assert.Equal(proxy.Id, migratedAcc.ProxyProfileId);
+
+            string account1Dir = AppPaths.GetBrowserAccountProfileDirectory(chromeApp, migratedAcc, tempBase);
+            Assert.True(File.Exists(Path.Combine(account1Dir, "Local State")));
+            Assert.True(File.Exists(Path.Combine(account1Dir, "Default", "Preferences")));
+            Assert.False(File.Exists(Path.Combine(legacyDir, "Local State")));
+            Assert.False(Directory.Exists(defaultSubdir));
+
+            // Re-running migration is a strict no-op
+            BrowserAccountMigrationResult second = BrowserAccountMigrationService.MigrateIfNeeded(config, tempBase);
+            Assert.False(second.ConfigModified);
+            Assert.Equal(0, second.MigratedAppsCount);
+            Assert.Equal(0, second.MovedEntriesCount);
+            Assert.Single(chromeApp.BrowserAccounts);
+
+            // Deleting account1 and re-running migration must NOT resurrect account1
+            chromeApp.BrowserAccounts.Clear();
+            BrowserAccountMigrationResult third = BrowserAccountMigrationService.MigrateIfNeeded(config, tempBase);
+            Assert.False(third.ConfigModified);
+            Assert.Empty(chromeApp.BrowserAccounts);
+        }
+        finally
+        {
+            if (Directory.Exists(tempBase))
+            {
+                Directory.Delete(tempBase, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void BrowserAccountMigrationService_PreservesExistingAccounts_WhenMigratingRemainingLegacyDiskData()
+    {
+        string tempBase = Path.Combine(Path.GetTempPath(), "AppProxyMixedMigrate_" + Guid.NewGuid().ToString("N"));
+        string legacyDir = Path.Combine(tempBase, "data", "profiles", "Edge");
+        string workDir = Path.Combine(legacyDir, "accounts", "Work");
+        Directory.CreateDirectory(workDir);
+        File.WriteAllText(Path.Combine(workDir, "WorkCookie"), "keep");
+        File.WriteAllText(Path.Combine(legacyDir, "Local State"), "legacy-root-state");
+
+        try
+        {
+            var proxy1 = new ProxyProfile { Name = "US", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1081 };
+            var proxy2 = new ProxyProfile { Name = "JP", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1082 };
+
+            var edgeWithLegacyDisk = new AppProfile
+            {
+                Name = "Edge",
+                ExePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                ProxyProfileId = proxy1.Id,
+                ProfileRootFolderName = "Edge",
+                LegacyProfileMigrated = false
+            };
+            edgeWithLegacyDisk.BrowserAccounts.Add(new BrowserAccountProfile
+            {
+                Name = "Work",
+                ProfileFolderName = "Work",
+                ProxyProfileId = proxy2.Id
+            });
+
+            // Browser that already has accounts and NO legacy disk files should NOT get an empty account1
+            var firefoxClean = new AppProfile
+            {
+                Name = "Firefox",
+                ExePath = @"C:\Program Files\Mozilla Firefox\firefox.exe",
+                ProxyProfileId = proxy1.Id,
+                ProfileRootFolderName = "Firefox",
+                LegacyProfileMigrated = false
+            };
+            firefoxClean.BrowserAccounts.Add(new BrowserAccountProfile
+            {
+                Name = "Personal",
+                ProfileFolderName = "Personal",
+                ProxyProfileId = proxy2.Id
+            });
+
+            var config = new AppConfig
+            {
+                Proxies = [proxy1, proxy2],
+                Apps = [edgeWithLegacyDisk, firefoxClean]
+            };
+
+            BrowserAccountMigrationResult result = BrowserAccountMigrationService.MigrateIfNeeded(config, tempBase);
+            Assert.True(result.ConfigModified);
+            Assert.Equal(1, result.MigratedAppsCount);
+            Assert.Equal(1, result.MovedEntriesCount);
+
+            Assert.Equal(2, edgeWithLegacyDisk.BrowserAccounts.Count);
+            Assert.Equal("account1", edgeWithLegacyDisk.BrowserAccounts[0].Name);
+            Assert.Equal(proxy1.Id, edgeWithLegacyDisk.BrowserAccounts[0].ProxyProfileId);
+            Assert.Equal("Work", edgeWithLegacyDisk.BrowserAccounts[1].Name);
+            Assert.Null(edgeWithLegacyDisk.ProxyProfileId);
+            Assert.True(File.Exists(Path.Combine(legacyDir, "accounts", "account1", "Local State")));
+            Assert.True(File.Exists(Path.Combine(workDir, "WorkCookie")));
+
+            Assert.Single(firefoxClean.BrowserAccounts);
+            Assert.Equal("Personal", firefoxClean.BrowserAccounts[0].Name);
+            Assert.Null(firefoxClean.ProxyProfileId);
+            Assert.True(firefoxClean.LegacyProfileMigrated);
+        }
+        finally
+        {
+            if (Directory.Exists(tempBase))
+            {
+                Directory.Delete(tempBase, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task BrowserApp_RejectsDirectLaunchWithoutAccount_AcrossLauncherAndProtocol()
+    {
+        string cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        string tempDir = Path.Combine(Path.GetTempPath(), "AppProxyBrowserReject_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string fakeChromeExe = Path.Combine(tempDir, "chrome.exe");
+        File.Copy(cmdExe, fakeChromeExe);
+
+        try
+        {
+            var proxy = new ProxyProfile { Name = "HK", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 };
+            var chromeApp = new AppProfile
+            {
+                Name = "Chrome",
+                ExePath = fakeChromeExe
+            };
+            Assert.True(chromeApp.RequiresBrowserAccount);
+            Assert.False(chromeApp.CanDirectLaunch);
+            Assert.True(chromeApp.ShowBrowserAccountsPanel);
+            Assert.True(chromeApp.ShowBrowserEmptyAccountPrompt);
+
+            using var launcher = new AppLauncherService();
+            var (ok, pid, message) = await launcher.LaunchAppAsync(chromeApp, proxy, account: null);
+            Assert.False(ok);
+            Assert.Equal(0u, pid);
+            Assert.Contains("不支持直接启动", message);
+            Assert.Contains("账户", message);
+
+            var firefoxApp = new AppProfile
+            {
+                Name = "Firefox",
+                ExePath = @"C:\Program Files\Mozilla Firefox\firefox.exe"
+            };
+            Assert.Throws<InvalidOperationException>(() =>
+                BridgeLaunchRequest.FromAppProfile(
+                    firefoxApp,
+                    account: null,
+                    proxy,
+                    bypassGlobalTun: true,
+                    preferredOutboundInterface: null,
+                    xrayCorePath: null));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void IsPathUnderDirectory_MatchesNestedPathsAndRejectsSiblingPrefixes()
+    {
+        string root = ProcessInstanceCounter.NormalizePath(@"D:\Portable\AppProxy\data\profiles\Chrome\accounts");
+
+        Assert.True(ProcessInstanceCounter.IsPathUnderDirectory(
+            @"D:\Portable\AppProxy\data\profiles\Chrome\accounts",
+            root,
+            null));
+        Assert.True(ProcessInstanceCounter.IsPathUnderDirectory(
+            @"D:\Portable\AppProxy\data\profiles\Chrome\accounts\Work",
+            root,
+            null));
+        Assert.True(ProcessInstanceCounter.IsPathUnderDirectory(
+            @"d:\portable\appproxy\data\profiles\chrome\accounts\Work\Sub",
+            root,
+            null));
+
+        Assert.False(ProcessInstanceCounter.IsPathUnderDirectory(
+            @"D:\Portable\AppProxy\data\profiles\Chrome\accounts_backup\Work",
+            root,
+            null));
+        Assert.False(ProcessInstanceCounter.IsPathUnderDirectory(
+            @"D:\Portable\AppProxy\data\profiles\Chrome",
+            root,
+            null));
+    }
+
+    [Fact]
     public async Task TryExtractBrowserProfileDirectory_AndMutexIsolation_WorkAcrossChromiumAndFirefox()
     {
         Assert.Equal(
@@ -294,16 +623,20 @@ public class BrowserMultiAccountTests
         }
 
         string tempRoot = Path.Combine(Path.GetTempPath(), "AppProxyBrowserAcctScope_" + Guid.NewGuid().ToString("N"));
-        string profileA = Path.Combine(tempRoot, "profiles", "Browser", "accounts", "AccA");
-        string profileB = Path.Combine(tempRoot, "profiles", "Browser", "accounts", "AccB");
+        string defaultProfile = Path.Combine(tempRoot, "profiles", "Browser");
+        string accountsRoot = Path.Combine(defaultProfile, "accounts");
+        string profileA = Path.Combine(accountsRoot, "AccA");
+        string profileB = Path.Combine(accountsRoot, "AccB");
         Directory.CreateDirectory(profileA);
         Directory.CreateDirectory(profileB);
 
         string csPath = Path.Combine(tempRoot, "DummyBrowser.cs");
         string exePath = Path.Combine(tempRoot, "DummyBrowser.exe");
         string readyFile = Path.Combine(tempRoot, "ready.txt");
+        string unproxiedReadyFile = Path.Combine(tempRoot, "ready_unproxied.txt");
 
         Process? procA = null;
+        Process? procUnproxied = null;
         try
         {
             File.WriteAllText(csPath, BuildDummyBrowserSource(), Encoding.UTF8);
@@ -336,23 +669,60 @@ public class BrowserMultiAccountTests
 
             InstanceLimitCheckResult checkB = ProcessInstanceCounter.CheckCanLaunch(exePath, 1, "Browser · AccB", profileB);
             Assert.True(checkB.Allowed);
+
+            // Default app entry excluding accounts subtree ignores AccA and allows launching default entry
+            InstanceLimitCheckResult checkDefaultWhileAccARunning = ProcessInstanceCounter.CheckCanLaunch(
+                exePath,
+                1,
+                "Browser",
+                profileDirScope: null,
+                excludeProfileSubtree: accountsRoot);
+            Assert.True(checkDefaultWhileAccARunning.Allowed);
+            Assert.Equal(0, checkDefaultWhileAccARunning.RunningCount);
+
+            // An unproxied browser instance (no --user-data-dir flag) MUST still be counted and blocked by default app check
+            procUnproxied = Process.Start(new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = $"--ready-file \"{unproxiedReadyFile}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            Assert.NotNull(procUnproxied);
+
+            DateTime unproxiedDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (!File.Exists(unproxiedReadyFile) && DateTime.UtcNow < unproxiedDeadline)
+            {
+                await Task.Delay(30);
+            }
+            Assert.True(File.Exists(unproxiedReadyFile));
+
+            InstanceLimitCheckResult checkDefaultWithUnproxied = ProcessInstanceCounter.CheckCanLaunch(
+                exePath,
+                1,
+                "Browser",
+                profileDirScope: null,
+                excludeProfileSubtree: accountsRoot);
+            Assert.False(checkDefaultWithUnproxied.Allowed);
+            Assert.Equal(1, checkDefaultWithUnproxied.RunningCount);
         }
         finally
         {
-            if (procA is not null)
+            foreach (Process? p in new[] { procA, procUnproxied })
             {
+                if (p is null) continue;
                 try
                 {
-                    if (!procA.HasExited)
+                    if (!p.HasExited)
                     {
-                        procA.Kill(entireProcessTree: true);
-                        procA.WaitForExit(3000);
+                        p.Kill(entireProcessTree: true);
+                        p.WaitForExit(3000);
                     }
                 }
                 catch
                 {
                 }
-                procA.Dispose();
+                p.Dispose();
             }
 
             try

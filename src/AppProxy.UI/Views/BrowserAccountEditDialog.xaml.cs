@@ -26,9 +26,11 @@ public partial class BrowserAccountEditDialog : FluentWindow
 
         _ownerApp = ownerApp ?? throw new ArgumentNullException(nameof(ownerApp));
         _isEditMode = existing is not null;
+        Guid? inheritedProxyId = ownerApp.ProxyProfileId
+            ?? ownerApp.BrowserAccounts.FirstOrDefault(a => a.ProxyProfileId.HasValue)?.ProxyProfileId;
         ResultAccount = existing?.Clone() ?? new BrowserAccountProfile
         {
-            ProxyProfileId = ownerApp.ProxyProfileId
+            ProxyProfileId = inheritedProxyId
         };
 
         string appTitle = string.IsNullOrWhiteSpace(ownerApp.Name)

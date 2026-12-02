@@ -11,6 +11,7 @@ namespace AppProxy.UI.Views;
 public partial class AppEditDialog : FluentWindow
 {
     private sealed record ProxyChoice(Guid? Id, string DisplayName);
+    private readonly bool _isEditMode;
     private bool _isolateToggledByUser;
 
     public AppProfile ResultApp { get; private set; }
@@ -19,8 +20,9 @@ public partial class AppEditDialog : FluentWindow
     {
         InitializeComponent();
 
+        _isEditMode = existing is not null;
         ResultApp = existing?.Clone() ?? new AppProfile();
-        _isolateToggledByUser = existing is not null;
+        _isolateToggledByUser = _isEditMode;
 
         var choices = new List<ProxyChoice> { new(null, "直连 (Direct - 不走代理)") };
         choices.AddRange(proxies.Select(p => new ProxyChoice(p.Id, $"{p.Name} ({p.ProtocolDisplay} {p.EndpointDisplay})")));
@@ -28,6 +30,7 @@ public partial class AppEditDialog : FluentWindow
 
         NameBox.Text = ResultApp.Name;
         ExePathBox.Text = ResultApp.ExePath;
+        ExePathBox.TextChanged += (_, _) => UpdateBrowserModeUi();
         ArgsBox.Text = ResultApp.Arguments;
         WorkDirBox.Text = ResultApp.WorkingDirectory;
         ProxyCombo.SelectedValue = ResultApp.ProxyProfileId;
@@ -43,6 +46,21 @@ public partial class AppEditDialog : FluentWindow
         IsolateProfileToggle.IsChecked = ResultApp.GetEffectiveIsolateProfileDir();
         MaxInstancesBox.Text = ResultApp.MaxInstances.ToString();
         UpdateStepperButtonState();
+        UpdateBrowserModeUi();
+    }
+
+    private void UpdateBrowserModeUi()
+    {
+        if (!IsInitialized || AppProxySection is null)
+        {
+            return;
+        }
+
+        bool isBrowser = AppProfile.IsSupportedBrowserExe(ExePathBox.Text.Trim());
+        AppProxySection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
+        BrowserAccountHintBanner.Visibility = isBrowser ? Visibility.Visible : Visibility.Collapsed;
+        IsolateProfileSection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
+        MaxInstancesSection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnDecrementMaxInstances(object sender, RoutedEventArgs e)
@@ -133,7 +151,9 @@ public partial class AppEditDialog : FluentWindow
             return;
         }
 
-        if (!int.TryParse(MaxInstancesBox.Text.Trim(), out int maxInstances) || maxInstances < 1)
+        bool isBrowser = AppProfile.IsSupportedBrowserExe(exePath);
+        int maxInstances = 1;
+        if (!isBrowser && (!int.TryParse(MaxInstancesBox.Text.Trim(), out maxInstances) || maxInstances < 1))
         {
             System.Windows.MessageBox.Show(this, "最大运行实例数必须为不小于 1 的整数。", "提示", System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
             MaxInstancesBox.Focus();
@@ -146,13 +166,21 @@ public partial class AppEditDialog : FluentWindow
         ResultApp.ExePath = exePath;
         ResultApp.Arguments = ArgsBox.Text.Trim();
         ResultApp.WorkingDirectory = WorkDirBox.Text.Trim();
-        ResultApp.ProxyProfileId = (ProxyCombo.SelectedItem as ProxyChoice)?.Id;
+        ResultApp.ProxyProfileId = isBrowser ? null : (ProxyCombo.SelectedItem as ProxyChoice)?.Id;
         ResultApp.RemoteDns = RemoteDnsToggle.IsChecked == true;
         ResultApp.BypassLan = BypassLanToggle.IsChecked == true;
         ResultApp.InjectChildren = InjectChildrenToggle.IsChecked == true;
         ResultApp.IgnoreSystemProxy = IgnoreSystemProxyToggle.IsChecked == true;
         ResultApp.MaxInstances = maxInstances;
-        ResultApp.IsolateProfileDir = IsolateProfileToggle.IsChecked == true;
+        ResultApp.IsolateProfileDir = isBrowser || IsolateProfileToggle.IsChecked == true;
+        if (isBrowser)
+        {
+            ResultApp.EnsureProfileRootFolderName();
+            if (!_isEditMode)
+            {
+                ResultApp.LegacyProfileMigrated = true;
+            }
+        }
 
         DialogResult = true;
         Close();

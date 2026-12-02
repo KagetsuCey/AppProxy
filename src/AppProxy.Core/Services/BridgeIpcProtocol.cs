@@ -56,6 +56,10 @@ public sealed class BridgeLaunchRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ProfileDirOverride { get; set; }
 
+    [JsonPropertyName("profileRootFolderName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileRootFolderName { get; set; }
+
     [JsonPropertyName("bypassGlobalTun")]
     public bool BypassGlobalTun { get; set; } = true;
 
@@ -77,10 +81,41 @@ public sealed class BridgeLaunchRequest
 
         if (IsolateProfileDir)
         {
-            return AppPaths.GetAppProfileDirectory(AppName, ExePath, baseDir);
+            string rootName = !string.IsNullOrWhiteSpace(ProfileRootFolderName)
+                ? ProfileRootFolderName.Trim()
+                : AppName;
+            return AppPaths.GetAppProfileDirectory(rootName, ExePath, baseDir);
         }
 
         return null;
+    }
+
+    public string? ResolveInstanceProfileScope(string baseDir)
+    {
+        if (!AccountId.HasValue && string.IsNullOrWhiteSpace(ProfileDirOverride))
+        {
+            return null;
+        }
+
+        string effectiveArgs = BuildEffectiveArguments(baseDir);
+        string? fromArgs = ProcessInstanceCounter.TryExtractBrowserProfileDirectory(effectiveArgs);
+        return !string.IsNullOrWhiteSpace(fromArgs)
+            ? fromArgs
+            : ResolveEffectiveProfileDirectory(baseDir);
+    }
+
+    public string? ResolveExcludedProfileSubtree(string baseDir)
+    {
+        if (AccountId.HasValue || !string.IsNullOrWhiteSpace(ProfileDirOverride))
+        {
+            return null;
+        }
+
+        string rootName = !string.IsNullOrWhiteSpace(ProfileRootFolderName)
+            ? ProfileRootFolderName.Trim()
+            : AppName;
+        string appProfileDir = AppPaths.GetAppProfileDirectory(rootName, ExePath, baseDir);
+        return Path.Combine(appProfileDir, AppPaths.AccountsFolderName);
     }
 
     public string BuildEffectiveArguments(string baseDir)
@@ -132,8 +167,18 @@ public sealed class BridgeLaunchRequest
             ? (Path.GetDirectoryName(app.ExePath) ?? string.Empty)
             : app.WorkingDirectory;
 
+        string? rootFolder = string.IsNullOrWhiteSpace(app.ProfileRootFolderName)
+            ? null
+            : app.ProfileRootFolderName.Trim();
+
         if (account is null)
         {
+            if (app.RequiresBrowserAccount)
+            {
+                throw new InvalidOperationException(
+                    $"浏览器应用「{appDisplayName}」不支持直接启动，请先添加并选择独立浏览器账户后启动。");
+            }
+
             return new BridgeLaunchRequest
             {
                 AppName = appDisplayName,
@@ -149,6 +194,7 @@ public sealed class BridgeLaunchRequest
                 AccountId = null,
                 AccountName = null,
                 ProfileDirOverride = null,
+                ProfileRootFolderName = rootFolder,
                 BypassGlobalTun = bypassGlobalTun,
                 PreferredOutboundInterface = preferredOutboundInterface,
                 XrayCorePath = xrayCorePath,
@@ -186,6 +232,7 @@ public sealed class BridgeLaunchRequest
             AccountId = account.Id,
             AccountName = accountDisplayName,
             ProfileDirOverride = accountProfileDir,
+            ProfileRootFolderName = rootFolder,
             BypassGlobalTun = bypassGlobalTun,
             PreferredOutboundInterface = preferredOutboundInterface,
             XrayCorePath = xrayCorePath,

@@ -844,6 +844,9 @@
                                                                             <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
                                                                             <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
                                                                         </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                        </DataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </Border.Style>
@@ -934,6 +937,27 @@
                                                                        Foreground="{DynamicResource AppAccentBrush}" />
                                                         </Border>
 
+                                                        <!-- Browser Empty-Account Warning Pill -->
+                                                        <Border Margin="0,0,6,2"
+                                                                Background="{DynamicResource SemanticWarningBgBrush}"
+                                                                BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                                                ToolTip="浏览器需添加至少一个独立账户后方可启动">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="待添加账户"
+                                                                       FontSize="10.5"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource SemanticWarningBrush}" />
+                                                        </Border>
+
                                                         <!-- Non-isolated System Proxy Indicator -->
                                                         <Border Margin="0,0,6,2"
                                                                 Background="{DynamicResource SemanticWarningBgBrush}"
@@ -984,6 +1008,9 @@
                                                                             <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
                                                                             <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
                                                                         </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                        </DataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </Border.Style>
@@ -1012,25 +1039,53 @@
                                                               SelectedValuePath="Id"
                                                               SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
                                                               SelectionChanged="OnQuickProxyChanged"
-                                                              ToolTip="快速切换应用默认代理节点" />
+                                                              ToolTip="快速切换应用默认代理节点">
+                                                        <ComboBox.Style>
+                                                            <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ComboBox.Style>
+                                                    </ComboBox>
                                                     <ui:Button Content="启动代理"
                                                                Icon="{ui:SymbolIcon Play24}"
                                                                Appearance="Primary"
                                                                Padding="10,6"
                                                                Command="{Binding DataContext.LaunchAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                               CommandParameter="{Binding}" />
-                                                    <ui:Button Content="账户"
-                                                               Icon="{ui:SymbolIcon Add24}"
-                                                               Appearance="Secondary"
+                                                               CommandParameter="{Binding}">
+                                                        <ui:Button.Style>
+                                                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ui:Button.Style>
+                                                    </ui:Button>
+                                                    <ui:Button Icon="{ui:SymbolIcon Add24}"
                                                                Padding="9,6"
-                                                               Margin="6,0,0,0"
                                                                ToolTip="添加独立浏览器账户并绑定专属代理节点"
                                                                Click="OnAddBrowserAccountClick">
                                                         <ui:Button.Style>
                                                             <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
                                                                 <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Setter Property="Content" Value="账户" />
+                                                                <Setter Property="Appearance" Value="Secondary" />
+                                                                <Setter Property="Margin" Value="6,0,0,0" />
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding SupportsBrowserAccounts}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                                        <Setter Property="Content" Value="添加账户" />
+                                                                        <Setter Property="Appearance" Value="Primary" />
+                                                                        <Setter Property="Margin" Value="0" />
                                                                         <Setter Property="Visibility" Value="Visible" />
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
@@ -1044,7 +1099,18 @@
                                                                Margin="0,0,4,0"
                                                                ToolTip="创建桌面快捷方式（双击无需打开 UI 即可代理启动）"
                                                                Command="{Binding DataContext.CreateDesktopShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                               CommandParameter="{Binding}" />
+                                                               CommandParameter="{Binding}">
+                                                        <ui:Button.Style>
+                                                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ui:Button.Style>
+                                                    </ui:Button>
                                                     <ui:Button Icon="{ui:SymbolIcon Edit24}"
                                                                Appearance="Secondary"
                                                                Padding="8,6"
@@ -1071,7 +1137,7 @@
                                                     <Style TargetType="Border">
                                                         <Setter Property="Visibility" Value="Collapsed" />
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasBrowserAccounts}" Value="True">
+                                                            <DataTrigger Binding="{Binding ShowBrowserAccountsPanel}" Value="True">
                                                                 <Setter Property="Visibility" Value="Visible" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -1097,6 +1163,44 @@
                                                                    HorizontalAlignment="Right"
                                                                    Click="OnAddBrowserAccountClick" />
                                                     </Grid>
+
+                                                    <!-- Empty Browser Account Guidance -->
+                                                    <Border Margin="0,0,0,6"
+                                                            Padding="10,8"
+                                                            CornerRadius="7"
+                                                            BorderThickness="1"
+                                                            BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                                            Background="{DynamicResource SemanticWarningBgBrush}">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="浏览器需通过独立账户启动，暂未配置账户。点击「添加账户」创建独立数据目录并绑定代理节点。"
+                                                                       FontSize="11.5"
+                                                                       TextWrapping="Wrap"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="0,0,10,0"
+                                                                       Foreground="{DynamicResource SemanticWarningBrush}" />
+                                                            <ui:Button Grid.Column="1"
+                                                                       Content="添加账户"
+                                                                       Icon="{ui:SymbolIcon Add24}"
+                                                                       Appearance="Primary"
+                                                                       Padding="10,5"
+                                                                       Click="OnAddBrowserAccountClick" />
+                                                        </Grid>
+                                                    </Border>
 
                                                     <ItemsControl ItemsSource="{Binding BrowserAccounts}">
                                                         <ItemsControl.ItemTemplate>

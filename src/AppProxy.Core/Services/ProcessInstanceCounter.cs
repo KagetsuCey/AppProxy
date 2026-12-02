@@ -384,7 +384,8 @@ public static class ProcessInstanceCounter
         string? exePath,
         int maxInstances,
         string? appDisplayName = null,
-        string? profileDirScope = null)
+        string? profileDirScope = null,
+        string? excludeProfileSubtree = null)
     {
         int effectiveMax = ClampMaxInstances(maxInstances);
         if (string.IsNullOrWhiteSpace(exePath))
@@ -392,7 +393,10 @@ public static class ProcessInstanceCounter
             return new InstanceLimitCheckResult(true, 0, effectiveMax, null);
         }
 
-        int runningCount = CountRunningInstances(exePath, profileDirScope: profileDirScope);
+        int runningCount = CountRunningInstances(
+            exePath,
+            profileDirScope: profileDirScope,
+            excludeProfileSubtree: excludeProfileSubtree);
         int projectedCount = runningCount + 1;
         if (projectedCount > effectiveMax)
         {
@@ -410,7 +414,11 @@ public static class ProcessInstanceCounter
         return new InstanceLimitCheckResult(true, runningCount, effectiveMax, null);
     }
 
-    public static int CountRunningInstances(string exePath, uint? excludePid = null, string? profileDirScope = null)
+    public static int CountRunningInstances(
+        string exePath,
+        uint? excludePid = null,
+        string? profileDirScope = null,
+        string? excludeProfileSubtree = null)
     {
         if (string.IsNullOrWhiteSpace(exePath)) return 0;
 
@@ -428,6 +436,14 @@ public static class ProcessInstanceCounter
             : null;
         string? canonicalProfile = !string.IsNullOrEmpty(normalizedProfile)
             ? TryGetFinalFilePath(normalizedProfile)
+            : null;
+
+        string? normalizedExcludedSubtree = string.IsNullOrEmpty(normalizedProfile) &&
+                                            !string.IsNullOrWhiteSpace(excludeProfileSubtree)
+            ? NormalizePath(excludeProfileSubtree)
+            : null;
+        string? canonicalExcludedSubtree = !string.IsNullOrEmpty(normalizedExcludedSubtree)
+            ? TryGetFinalFilePath(normalizedExcludedSubtree)
             : null;
 
         uint selfPid = excludePid ?? (uint)Environment.ProcessId;
@@ -500,6 +516,15 @@ public static class ProcessInstanceCounter
                     string? extractedProfile = TryExtractBrowserProfileDirectory(commandLine);
                     if (string.IsNullOrWhiteSpace(extractedProfile) ||
                         !PathsMatch(extractedProfile, normalizedProfile, canonicalProfile))
+                    {
+                        continue;
+                    }
+                }
+                else if (!string.IsNullOrEmpty(normalizedExcludedSubtree))
+                {
+                    string? extractedProfile = TryExtractBrowserProfileDirectory(commandLine);
+                    if (!string.IsNullOrWhiteSpace(extractedProfile) &&
+                        IsPathUnderDirectory(extractedProfile, normalizedExcludedSubtree, canonicalExcludedSubtree))
                     {
                         continue;
                     }
@@ -718,6 +743,44 @@ public static class ProcessInstanceCounter
             string? canonicalCandidate = TryGetFinalFilePath(normalizedCandidate);
             if (!string.IsNullOrEmpty(canonicalCandidate) &&
                 string.Equals(canonicalCandidate, canonicalTarget, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsPathUnderDirectory(string candidatePath, string normalizedRoot, string? canonicalRoot)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath) || string.IsNullOrWhiteSpace(normalizedRoot))
+        {
+            return false;
+        }
+
+        static bool MatchesRoot(string candidate, string root) =>
+            string.Equals(candidate, root, StringComparison.OrdinalIgnoreCase) ||
+            (candidate.Length > root.Length &&
+             candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
+             (candidate[root.Length] == Path.DirectorySeparatorChar ||
+              candidate[root.Length] == Path.AltDirectorySeparatorChar));
+
+        string normalizedCandidate = NormalizePath(candidatePath);
+        if (MatchesRoot(normalizedCandidate, normalizedRoot))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(canonicalRoot))
+        {
+            if (MatchesRoot(normalizedCandidate, canonicalRoot))
+            {
+                return true;
+            }
+
+            string? canonicalCandidate = TryGetFinalFilePath(normalizedCandidate);
+            if (!string.IsNullOrEmpty(canonicalCandidate) &&
+                MatchesRoot(canonicalCandidate, canonicalRoot))
             {
                 return true;
             }

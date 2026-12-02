@@ -40,7 +40,14 @@ public partial class AppProfile : ObservableObject
     private string _name = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(EffectiveIsolateProfileDir), nameof(IsBrowserApp), nameof(SupportsBrowserAccounts))]
+    [NotifyPropertyChangedFor(
+        nameof(EffectiveIsolateProfileDir),
+        nameof(IsBrowserApp),
+        nameof(SupportsBrowserAccounts),
+        nameof(RequiresBrowserAccount),
+        nameof(CanDirectLaunch),
+        nameof(ShowBrowserAccountsPanel),
+        nameof(ShowBrowserEmptyAccountPrompt))]
     private string _exePath = string.Empty;
 
     [ObservableProperty]
@@ -90,6 +97,10 @@ public partial class AppProfile : ObservableObject
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     private string? _profileRootFolderName;
 
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    private bool _legacyProfileMigrated;
+
     private ObservableCollection<BrowserAccountProfile> _browserAccounts = new();
 
     public ObservableCollection<BrowserAccountProfile> BrowserAccounts
@@ -128,6 +139,8 @@ public partial class AppProfile : ObservableObject
         OnPropertyChanged(nameof(BrowserAccountCount));
         OnPropertyChanged(nameof(BrowserAccountCountDisplay));
         OnPropertyChanged(nameof(SupportsBrowserAccounts));
+        OnPropertyChanged(nameof(ShowBrowserAccountsPanel));
+        OnPropertyChanged(nameof(ShowBrowserEmptyAccountPrompt));
     }
 
     public static bool IsChromiumBrowserExe(string? exePath)
@@ -212,10 +225,22 @@ public partial class AppProfile : ObservableObject
     public bool IsBrowserApp => IsSupportedBrowserExe(ExePath);
 
     [JsonIgnore]
+    public bool RequiresBrowserAccount => IsBrowserApp;
+
+    [JsonIgnore]
+    public bool CanDirectLaunch => !RequiresBrowserAccount;
+
+    [JsonIgnore]
     public bool SupportsBrowserAccounts => IsBrowserApp || EffectiveIsolateProfileDir || BrowserAccounts.Count > 0;
 
     [JsonIgnore]
     public bool HasBrowserAccounts => BrowserAccounts.Count > 0;
+
+    [JsonIgnore]
+    public bool ShowBrowserAccountsPanel => HasBrowserAccounts || RequiresBrowserAccount;
+
+    [JsonIgnore]
+    public bool ShowBrowserEmptyAccountPrompt => RequiresBrowserAccount && !HasBrowserAccounts;
 
     [JsonIgnore]
     public int BrowserAccountCount => BrowserAccounts.Count;
@@ -249,6 +274,7 @@ public partial class AppProfile : ObservableObject
             MaxInstances = MaxInstances,
             IsolateProfileDir = IsolateProfileDir,
             ProfileRootFolderName = ProfileRootFolderName,
+            LegacyProfileMigrated = LegacyProfileMigrated,
             DetectedArch = DetectedArch,
             Icon = Icon,
             BoundProxyName = BoundProxyName

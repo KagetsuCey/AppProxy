@@ -41,6 +41,12 @@ public sealed class AppLauncherService : IDisposable
             return (false, 0, $"Executable not found: {app.ExePath}");
         }
 
+        if (account is null && app.RequiresBrowserAccount)
+        {
+            string appName = string.IsNullOrWhiteSpace(app.Name) ? Path.GetFileName(app.ExePath) : app.Name;
+            return (false, 0, $"浏览器应用「{appName}」不支持直接启动，请先添加并选择独立浏览器账户后启动。");
+        }
+
         string baseDir = AppPaths.ResolveBaseDirectory();
         BridgeLaunchRequest request = BridgeLaunchRequest.FromAppProfile(
             app,
@@ -51,12 +57,14 @@ public sealed class AppLauncherService : IDisposable
             xrayCorePath,
             baseDir);
 
-        string? profileDirScope = account is not null ? request.ProfileDirOverride : null;
+        string? profileDirScope = request.ResolveInstanceProfileScope(baseDir);
+        string? excludeProfileSubtree = request.ResolveExcludedProfileSubtree(baseDir);
         var limitCheck = ProcessInstanceCounter.CheckCanLaunch(
             request.ExePath,
             request.MaxInstances,
             request.AppName,
-            profileDirScope);
+            profileDirScope,
+            excludeProfileSubtree);
         if (!limitCheck.Allowed)
         {
             return (false, 0, limitCheck.BlockReason!);

@@ -96,8 +96,31 @@
                                    Margin="0,0,0,10"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 
-                        <TextBlock Text="绑定代理节点" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ComboBox x:Name="ProxyCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Id" Margin="0,0,0,14" />
+                        <StackPanel x:Name="AppProxySection">
+                            <TextBlock Text="绑定代理节点" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ComboBox x:Name="ProxyCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Id" Margin="0,0,0,14" />
+                        </StackPanel>
+
+                        <Border x:Name="BrowserAccountHintBanner"
+                                Visibility="Collapsed"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                Margin="0,0,0,14"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource AppAccentBorderBrush}"
+                                Background="{DynamicResource AppAccentSoftBrush}">
+                            <StackPanel>
+                                <TextBlock Text="浏览器采用多账户独立代理模式"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AppAccentBrush}" />
+                                <TextBlock Text="浏览器不再直接启动或共用单一节点。保存后请在应用卡片中点击「添加账户」，为每个账户分配独立数据目录并绑定专属代理节点。"
+                                           FontSize="11.5"
+                                           Margin="0,4,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
 
                         <Border Height="1" Margin="0,0,0,12" Background="{DynamicResource SubtleDividerBrush}" />
 
@@ -138,18 +161,20 @@
                             <ui:ToggleSwitch x:Name="InjectChildrenToggle" HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
 
-                        <Border Height="1" Margin="0,0,0,10" Background="{DynamicResource SubtleDividerBrush}" />
+                        <StackPanel x:Name="IsolateProfileSection">
+                            <Border Height="1" Margin="0,0,0,10" Background="{DynamicResource SubtleDividerBrush}" />
 
-                        <Grid>
-                            <StackPanel Margin="0,0,64,0">
-                                <TextBlock Text="独立浏览器数据目录 (--user-data-dir / -profile)" FontWeight="SemiBold" />
-                                <TextBlock Text="为 Edge/Chrome/Firefox 分配独立目录，避免被常驻单实例接管；多账户独立节点请在应用卡片内添加账户"
-                                           FontSize="11.5"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <ui:ToggleSwitch x:Name="IsolateProfileToggle" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnIsolateProfileClick" />
-                        </Grid>
+                            <Grid>
+                                <StackPanel Margin="0,0,64,0">
+                                    <TextBlock Text="独立浏览器数据目录 (--user-data-dir / -profile)" FontWeight="SemiBold" />
+                                    <TextBlock Text="为 Edge/Chrome/Firefox 分配独立目录，避免被常驻单实例接管；多账户独立节点请在应用卡片内添加账户"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch x:Name="IsolateProfileToggle" HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnIsolateProfileClick" />
+                            </Grid>
+                        </StackPanel>
 
                         <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SubtleDividerBrush}" />
 
@@ -164,41 +189,43 @@
                             <ui:ToggleSwitch x:Name="IgnoreSystemProxyToggle" HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
 
-                        <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SubtleDividerBrush}" />
+                        <StackPanel x:Name="MaxInstancesSection">
+                            <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SubtleDividerBrush}" />
 
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Text="最大运行实例数 (最低为 1)" FontWeight="SemiBold" />
-                                <TextBlock Text="无论是否通过代理启动均计数；启动后实例数超过上限时将提示且不启动"
-                                           FontSize="11.5"
-                                           TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:Button x:Name="DecrementMaxInstancesBtn"
-                                           Content="-"
-                                           Appearance="Secondary"
-                                           Width="34"
-                                           Padding="0,6"
-                                           Click="OnDecrementMaxInstances" />
-                                <ui:TextBox x:Name="MaxInstancesBox"
-                                            Width="58"
-                                            Margin="6,0"
-                                            TextAlignment="Center"
-                                            PlaceholderText="1"
-                                            TextChanged="OnMaxInstancesTextChanged" />
-                                <ui:Button x:Name="IncrementMaxInstancesBtn"
-                                           Content="+"
-                                           Appearance="Secondary"
-                                           Width="34"
-                                           Padding="0,6"
-                                           Click="OnIncrementMaxInstances" />
-                            </StackPanel>
-                        </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="最大运行实例数 (最低为 1)" FontWeight="SemiBold" />
+                                    <TextBlock Text="无论是否通过代理启动均计数；启动后实例数超过上限时将提示且不启动"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:Button x:Name="DecrementMaxInstancesBtn"
+                                               Content="-"
+                                               Appearance="Secondary"
+                                               Width="34"
+                                               Padding="0,6"
+                                               Click="OnDecrementMaxInstances" />
+                                    <ui:TextBox x:Name="MaxInstancesBox"
+                                                Width="58"
+                                                Margin="6,0"
+                                                TextAlignment="Center"
+                                                PlaceholderText="1"
+                                                TextChanged="OnMaxInstancesTextChanged" />
+                                    <ui:Button x:Name="IncrementMaxInstancesBtn"
+                                               Content="+"
+                                               Appearance="Secondary"
+                                               Width="34"
+                                               Padding="0,6"
+                                               Click="OnIncrementMaxInstances" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </StackPanel>

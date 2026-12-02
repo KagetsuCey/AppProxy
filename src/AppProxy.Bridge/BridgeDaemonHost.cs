@@ -197,21 +197,34 @@ internal sealed class BridgeDaemonHost : IDisposable
             return 1;
         }
 
+        if (AppProfile.IsSupportedBrowserExe(_request.ExePath) &&
+            !_request.AccountId.HasValue &&
+            string.IsNullOrWhiteSpace(_request.ProfileDirOverride))
+        {
+            sendHandshake(new BridgeHandshakeResponse
+            {
+                Ok = false,
+                BridgePid = _bridgePid,
+                Error = $"浏览器应用「{Path.GetFileName(_request.ExePath)}」不支持直接启动，请通过独立浏览器账户启动。"
+            });
+            return 1;
+        }
+
         _appDisplayName = string.IsNullOrWhiteSpace(_request.AppName)
             ? Path.GetFileName(_request.ExePath)
             : _request.AppName;
 
         string baseDir = AppPaths.ResolveBaseDirectory();
         string? effectiveProfileDir = _request.ResolveEffectiveProfileDirectory(baseDir);
-        string? profileDirScope = (_request.AccountId.HasValue || !string.IsNullOrWhiteSpace(_request.ProfileDirOverride))
-            ? effectiveProfileDir
-            : null;
+        string? profileDirScope = _request.ResolveInstanceProfileScope(baseDir);
+        string? excludeProfileSubtree = _request.ResolveExcludedProfileSubtree(baseDir);
 
         var preCheck = ProcessInstanceCounter.CheckCanLaunch(
             _request.ExePath,
             _request.MaxInstances,
             _appDisplayName,
-            profileDirScope);
+            profileDirScope,
+            excludeProfileSubtree);
         if (!preCheck.Allowed)
         {
             sendHandshake(new BridgeHandshakeResponse
@@ -340,11 +353,12 @@ internal sealed class BridgeDaemonHost : IDisposable
             ProtocolDisplayOverride = protocolDisplayOverride
         });
 
-        if (!string.IsNullOrWhiteSpace(effectiveProfileDir))
+        string? dirToCreate = profileDirScope ?? effectiveProfileDir;
+        if (!string.IsNullOrWhiteSpace(dirToCreate))
         {
             try
             {
-                Directory.CreateDirectory(effectiveProfileDir);
+                Directory.CreateDirectory(dirToCreate);
             }
             catch
             {
@@ -394,7 +408,8 @@ internal sealed class BridgeDaemonHost : IDisposable
                 _request.ExePath,
                 _request.MaxInstances,
                 _appDisplayName,
-                profileDirScope);
+                profileDirScope,
+                excludeProfileSubtree);
             if (!limitCheck.Allowed)
             {
                 sendHandshake(new BridgeHandshakeResponse

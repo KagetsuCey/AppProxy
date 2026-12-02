@@ -57,6 +57,12 @@ internal static class Program
 
                 var configService = new ConfigService();
                 AppConfig cfg = configService.Load();
+                BrowserAccountMigrationResult migration = BrowserAccountMigrationService.MigrateIfNeeded(cfg);
+                if (migration.ConfigModified)
+                {
+                    configService.Save(cfg);
+                }
+
                 AppProfile? app = cfg.Apps.FirstOrDefault(a => a.Id == appId);
                 if (app is null)
                 {
@@ -83,6 +89,19 @@ internal static class Program
                             directShortcutMode);
                         return 2;
                     }
+                }
+                else if (app.RequiresBrowserAccount)
+                {
+                    bool hasMigratedAccount1 = app.BrowserAccounts.Any(a =>
+                        string.Equals(
+                            a.GetEffectiveFolderName(),
+                            BrowserAccountMigrationService.DefaultMigratedAccountName,
+                            StringComparison.OrdinalIgnoreCase));
+                    string msg = hasMigratedAccount1
+                        ? $"浏览器应用「{app.Name}」已不再支持直接启动（原配置已迁移至账户「{BrowserAccountMigrationService.DefaultMigratedAccountName}」）。\n请打开 AppProxy 为目标账户重新创建桌面快捷方式。"
+                        : $"浏览器应用「{app.Name}」不支持直接启动，请先在 AppProxy 中添加浏览器账户并为其创建桌面快捷方式。";
+                    ReportError(msg, directShortcutMode);
+                    return 2;
                 }
 
                 Guid? effectiveProxyId = account is not null ? account.ProxyProfileId : app.ProxyProfileId;
