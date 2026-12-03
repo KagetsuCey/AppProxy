@@ -16,6 +16,7 @@ std::mutex g_shmMutex;
 HANDLE g_hMapFile = nullptr;
 HANDLE g_hNamedMutex = nullptr;
 IPC::SharedState* g_shared = nullptr;
+bool g_abiMismatchLogged = false;
 
 std::mutex g_fakeCacheMutex;
 std::unordered_map<std::string, uint32_t> g_fakeIpCache;
@@ -40,7 +41,7 @@ std::string NormalizeDomain(const char* domain) {
 
 DWORD WINAPI LogWorkerProc(LPVOID) {
     wchar_t pipeName[128]{};
-    swprintf_s(pipeName, L"\\\\.\\pipe\\AppProxy_Log_%u", g_config.bridgePid);
+    swprintf_s(pipeName, L"\\\\.\\pipe\\%s%u", IPC::kNativeLogPipePrefixW, g_config.bridgePid);
 
     HANDLE hPipe = INVALID_HANDLE_VALUE;
     while (!g_shuttingDown.load(std::memory_order_acquire)) {
@@ -113,45 +114,88 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
 
 bool SharedBridgeClient::EnsureConnected() {
     if (g_config.bridgePid == 0) return false;
-    std::lock_guard<std::mutex> lock(g_shmMutex);
-    if (g_shared && g_shared->magic == IPC::kSharedMagic) {
-        return true;
-    }
+    std::string abiError;
+    {
+        std::lock_guard<std::mutex> lock(g_shmMutex);
+        if (g_shared &&
+            g_shared->magic == IPC::kSharedMagic &&
+            g_shared->version == IPC::kSharedVersion &&
+            g_shared->layoutHash == IPC::kSharedLayoutHash &&
+            g_shared->totalSharedBytes == sizeof(IPC::SharedState)) {
+            return true;
+        }
 
-    if (!g_hMapFile) {
-        wchar_t mapName[128]{};
-        swprintf_s(mapName, L"Local\\AppProxy_Shared_%u", g_config.bridgePid);
-        g_hMapFile = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, mapName);
         if (!g_hMapFile) {
-            return false;
+            wchar_t mapName[128]{};
+            swprintf_s(mapName, L"%s%u", IPC::kSharedMemoryPrefixW, g_config.bridgePid);
+            g_hMapFile = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, mapName);
+            if (!g_hMapFile) {
+                return false;
+            }
         }
-    }
 
-    if (!g_shared) {
-        g_shared = static_cast<IPC::SharedState*>(
-            MapViewOfFile(g_hMapFile, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(IPC::SharedState)));
         if (!g_shared) {
-            CloseHandle(g_hMapFile);
-            g_hMapFile = nullptr;
-            return false;
+            g_shared = static_cast<IPC::SharedState*>(
+                MapViewOfFile(g_hMapFile, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(IPC::SharedState)));
+            if (!g_shared) {
+                DWORD err = GetLastError();
+                CloseHandle(g_hMapFile);
+                g_hMapFile = nullptr;
+                if (!g_abiMismatchLogged) {
+                    g_abiMismatchLogged = true;
+                    char buf[220]{};
+                    std::snprintf(
+                        buf,
+                        sizeof(buf),
+                        "Shared memory ABI mismatch or MapViewOfFile failed (expectedBytes=%zu, win32Error=%lu)",
+                        sizeof(IPC::SharedState),
+                        err);
+                    abiError = buf;
+                }
+            }
+        }
+
+        if (g_shared) {
+            if (g_shared->magic != IPC::kSharedMagic ||
+                g_shared->version != IPC::kSharedVersion ||
+                g_shared->layoutHash != IPC::kSharedLayoutHash ||
+                g_shared->totalSharedBytes != sizeof(IPC::SharedState)) {
+                if (!g_abiMismatchLogged) {
+                    g_abiMismatchLogged = true;
+                    char buf[320]{};
+                    std::snprintf(
+                        buf,
+                        sizeof(buf),
+                        "Shared memory ABI mismatch: expected(magic=0x%08X,ver=%u,hash=0x%016llX,bytes=%zu) actual(magic=0x%08X,ver=%u,hash=0x%016llX,bytes=%u)",
+                        IPC::kSharedMagic,
+                        IPC::kSharedVersion,
+                        static_cast<unsigned long long>(IPC::kSharedLayoutHash),
+                        sizeof(IPC::SharedState),
+                        g_shared->magic,
+                        g_shared->version,
+                        static_cast<unsigned long long>(g_shared->layoutHash),
+                        g_shared->totalSharedBytes);
+                    abiError = buf;
+                }
+                UnmapViewOfFile(g_shared);
+                g_shared = nullptr;
+                CloseHandle(g_hMapFile);
+                g_hMapFile = nullptr;
+            } else {
+                if (!g_hNamedMutex) {
+                    wchar_t mutexName[128]{};
+                    swprintf_s(mutexName, L"%s%u", IPC::kMutexPrefixW, g_config.bridgePid);
+                    g_hNamedMutex = OpenMutexW(SYNCHRONIZE, FALSE, mutexName);
+                }
+                return true;
+            }
         }
     }
 
-    if (g_shared->magic != IPC::kSharedMagic || g_shared->version != IPC::kSharedVersion) {
-        UnmapViewOfFile(g_shared);
-        g_shared = nullptr;
-        CloseHandle(g_hMapFile);
-        g_hMapFile = nullptr;
-        return false;
+    if (!abiError.empty()) {
+        EmitLogEvent("Error", abiError);
     }
-
-    if (!g_hNamedMutex) {
-        wchar_t mutexName[128]{};
-        swprintf_s(mutexName, L"Local\\AppProxy_Mutex_%u", g_config.bridgePid);
-        g_hNamedMutex = OpenMutexW(SYNCHRONIZE, FALSE, mutexName);
-    }
-
-    return true;
+    return false;
 }
 
 bool SharedBridgeClient::GetBridgePorts(uint16_t& outPortV4, uint16_t& outPortV6) {

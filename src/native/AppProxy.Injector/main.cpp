@@ -1,5 +1,6 @@
 #include "OepInjector.h"
 #include "LogProtocol.h"
+#include "SharedLayout.h"
 
 #include <windows.h>
 #include <cstddef>
@@ -76,6 +77,115 @@ void PrintJsonSuccess(DWORD pid, const char* arch) {
 
 void PrintJsonError(const std::string& err) {
     std::printf("{\"ok\":false,\"error\":\"%s\"}\n", AppProxy::IPC::EscapeJsonString(err).c_str());
+}
+
+void PrintAbiDump() {
+    using namespace AppProxy::IPC;
+#if defined(_WIN64)
+    const char* arch = "x64";
+#else
+    const char* arch = "x86";
+#endif
+    std::printf(
+        "{"
+        "\"arch\":\"%s\","
+        "\"constants\":{"
+            "\"sharedMagic\":%u,"
+            "\"sharedVersion\":%u,"
+            "\"sharedLayoutHash\":\"0x%016llX\","
+            "\"maxSessions\":%u,"
+            "\"maxFakeIps\":%u,"
+            "\"maxNatSlots\":%u,"
+            "\"fakeIpBase\":%u,"
+            "\"fakeIpMaskPrefix\":%u,"
+            "\"fakeIpMask\":%u,"
+            "\"fakeIpDomainMaxBytes\":%u,"
+            "\"natTargetAddrBytes\":%u,"
+            "\"totalSharedBytes\":%zu"
+        "},"
+        "\"ipcNames\":{"
+            "\"sharedMemoryPrefix\":\"%s\","
+            "\"mutexPrefix\":\"%s\","
+            "\"nativeLogPipePrefix\":\"%s\""
+        "},"
+        "\"sizes\":{"
+            "\"SharedHeader\":%zu,"
+            "\"SessionEntry\":%zu,"
+            "\"FakeIpEntry\":%zu,"
+            "\"NatEntry\":%zu,"
+            "\"SharedState\":%zu"
+        "},"
+        "\"offsets\":{"
+            "\"SharedHeader\":{"
+                "\"magic\":%zu,\"version\":%zu,\"layoutHash\":%zu,\"totalSharedBytes\":%zu,"
+                "\"bridgePid\":%zu,\"bridgePortV4\":%zu,\"bridgePortV6\":%zu,"
+                "\"nextFakeIpOffset\":%zu,\"nextNatSlot\":%zu"
+            "},"
+            "\"SessionEntry\":{"
+                "\"sessionId\":%zu,\"flags\":%zu,\"active\":%zu,\"reserved\":%zu"
+            "},"
+            "\"FakeIpEntry\":{"
+                "\"fakeIpHostOrder\":%zu,\"lastUsedTick\":%zu,\"domain\":%zu"
+            "},"
+            "\"NatEntry\":{"
+                "\"localPortHostOrder\":%zu,\"ipFamily\":%zu,\"targetType\":%zu,"
+                "\"sessionId\":%zu,\"pid\":%zu,\"targetPortHostOrder\":%zu,"
+                "\"reserved\":%zu,\"targetAddr\":%zu,\"timestampMs\":%zu"
+            "},"
+            "\"SharedState\":{"
+                "\"sessions\":%zu,\"fakeIps\":%zu,\"natTable\":%zu"
+            "}"
+        "}"
+        "}\n",
+        arch,
+        kSharedMagic,
+        kSharedVersion,
+        static_cast<unsigned long long>(kSharedLayoutHash),
+        kMaxSessions,
+        kMaxFakeIps,
+        kMaxNatSlots,
+        kFakeIpBase,
+        kFakeIpMaskPrefix,
+        kFakeIpMask,
+        kFakeIpDomainMaxBytes,
+        kNatTargetAddrBytes,
+        sizeof(SharedState),
+        EscapeJsonString(kSharedMemoryPrefix).c_str(),
+        EscapeJsonString(kMutexPrefix).c_str(),
+        EscapeJsonString(kNativeLogPipePrefix).c_str(),
+        sizeof(SharedHeader),
+        sizeof(SessionEntry),
+        sizeof(FakeIpEntry),
+        sizeof(NatEntry),
+        sizeof(SharedState),
+        offsetof(SharedHeader, magic),
+        offsetof(SharedHeader, version),
+        offsetof(SharedHeader, layoutHash),
+        offsetof(SharedHeader, totalSharedBytes),
+        offsetof(SharedHeader, bridgePid),
+        offsetof(SharedHeader, bridgePortV4),
+        offsetof(SharedHeader, bridgePortV6),
+        offsetof(SharedHeader, nextFakeIpOffset),
+        offsetof(SharedHeader, nextNatSlot),
+        offsetof(SessionEntry, sessionId),
+        offsetof(SessionEntry, flags),
+        offsetof(SessionEntry, active),
+        offsetof(SessionEntry, reserved),
+        offsetof(FakeIpEntry, fakeIpHostOrder),
+        offsetof(FakeIpEntry, lastUsedTick),
+        offsetof(FakeIpEntry, domain),
+        offsetof(NatEntry, localPortHostOrder),
+        offsetof(NatEntry, ipFamily),
+        offsetof(NatEntry, targetType),
+        offsetof(NatEntry, sessionId),
+        offsetof(NatEntry, pid),
+        offsetof(NatEntry, targetPortHostOrder),
+        offsetof(NatEntry, reserved),
+        offsetof(NatEntry, targetAddr),
+        offsetof(NatEntry, timestampMs),
+        offsetof(SharedState, sessions),
+        offsetof(SharedState, fakeIps),
+        offsetof(SharedState, natTable));
 }
 
 bool IsConsoleSubsystemPe(const std::wstring& exePath) {
@@ -235,7 +345,11 @@ int wmain(int argc, wchar_t* argv[]) {
 
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
-        if (a == L"--launch") modeLaunch = true;
+        if (a == L"--dump-abi") {
+            PrintAbiDump();
+            return 0;
+        }
+        else if (a == L"--launch") modeLaunch = true;
         else if (a == L"--attach-suspended") modeAttach = true;
         else if (a == L"--no-resume") noResume = true;
         else if (a == L"--detach-console") detachConsole = true;

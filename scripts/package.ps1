@@ -170,6 +170,10 @@ Write-Host "========================================" -ForegroundColor Cyan
 Write-Host " AppProxy Release Packaging (v$AppVersion win-x64)" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 
+Write-Host "`n[0/6] Generating Native & Managed Shared Layout ABI..." -ForegroundColor Yellow
+& (Join-Path $PSScriptRoot "generate_shared_layout.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Shared layout code generation failed." }
+
 # 1. Build Native Hook & Injector (x86 + x64 Release)
 if (-not $SkipNative) {
     $msbuild = Resolve-MsBuildPath

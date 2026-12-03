@@ -30,6 +30,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - UI 启动后台桥接进程时通过**一次性匿名 Stdin 管道 (`--launch-stdin`)** 传递启动配置，代理用户名与密码不出现在常驻进程命令行中。
   - UI 遥测命名管道（`AppProxy_Ui_<pid>`）通过 `PipeSecurity` ACL 限制仅当前登录用户可连接，防止同机其他用户窃听连接目标与事件日志。
   - UI 监控面板采用有序 FIFO 队列在 UI 线程统一批量刷盘连接更新与桥接断开事件，避免高并发下的跨线程竞争。
+  - 跨进程共享内存布局由 `src/protocol/shared_layout.json` 单一真相源自动生成 C++（`SharedLayout.g.h`）与 C#（`SharedLayout.g.cs`），并在连接阶段校验 `magic`、`version`、64 位 `LayoutHash` 与结构体总字节数，ABI 不匹配时立即报错并安全降级。
 - **C# .NET 8 WPF Fluent UI**：
   - 应用管理：支持拖放 `.exe` 或应用快捷方式（`.lnk`，自动解析 Squirrel/Electron `Update.exe` 目标）自动提取图标、启动参数、工作目录与 PE 架构识别；顶部提供**4 栏运行时概览卡片**（应用数与 x64/x86 分布、代理绑定汇总、DNS/隔离策略、实时活跃桥接联动）及**按绑定策略 / PE 架构组合筛选与搜索**；支持**最大运行实例数上限**配置、**浏览器强制多账户独立 Profile 与专属代理绑定**（支持 Chrome / Edge / Brave / Vivaldi / Opera / Chromium 的 `--user-data-dir` 与 Firefox / LibreWolf / Waterfox / Floorp / Zen 的 `-profile -no-remote`，浏览器不再支持直接启动，每个账户拥有独立数据目录 `data\profiles\<Browser>\accounts\<Account>`、独立绑定代理节点并支持同时并行多开，旧版单目录配置启动时自动迁移至 `account1`）与**一键生成应用或账户桌面快捷方式**（免打开 UI 双击直启代理）。
   - 代理节点管理：支持 SOCKS5（含 RFC 1929 认证）、HTTP / HTTPS CONNECT（含 Basic 认证），配置 `xray-core` 后额外开放 **VLESS**（REALITY / TLS / Vision / TCP / WS / gRPC / HTTPUpgrade / XHTTP）；顶部展示**4 栏概览条与 Xray-core 就绪快捷状态徽章**，工具栏支持**全选、关键字搜索、按协议筛选与按默认/延迟/名称排序**，勾选节点后自动展开**上下文批量操作栏**（导出选中、测速选中、查出口选中、删除选中）。支持**添加/编辑弹窗顶部粘贴单条链接快速填充**（`ProxyEditDialog` 直接粘贴 `socks5://` / `http(s)://` / `vless://` / `host:port:user:pass` 等自动解析填表）、**多格式批量导入 / 双栏勾选导出**（`ProxyBatchExportDialog` 支持左侧清单勾选/搜索/全选反选 + 右侧 URI / JSON 实时预览与保存）、**节点落地出口 IP / 国家地区与运营商检测**（经代理隧道直连并绕过全局 TUN，点击出口徽章就地复制且优先采用 Win32 原生剪贴板 API 避免卡顿），以及节点卡片右侧**一键复制单节点链接**与**一键克隆已有节点**。
@@ -45,18 +46,21 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
 AppProxy.sln
 ├── src/
 │   ├── native/
-│   │   ├── AppProxy.Common/      # 跨进程 Shared Memory 与 Named Pipe 日志协议头文件
+│   │   ├── AppProxy.Common/      # 跨进程 Shared Memory（由 shared_layout.json 生成 SharedLayout.g.h）与 Named Pipe 日志协议头文件
 │   │   ├── AppProxy.Hook/        # x86/x64 注入 Hook DLL (MinHook + /MT 静态运行时)
-│   │   └── AppProxy.Injector/    # x86/x64 挂起 APC 注入器与跨架构委派入口
-│   ├── AppProxy.Core/            # 共享模型、AppPaths、隧道客户端、共享内存、实例计数与 Job Object 生命周期跟踪
+│   │   └── AppProxy.Injector/    # x86/x64 挂起 APC 注入器、跨架构委派入口与 --dump-abi 契约探测
+│   ├── protocol/
+│   │   └── shared_layout.json    # C++/C# 共享内存二进制布局与 IPC 命名单一真相源
+│   ├── AppProxy.Core/            # 共享模型、AppPaths、隧道客户端、强类型共享内存（SharedLayout.g.cs）、实例计数与 Job Object 跟踪
 │   ├── AppProxy.Bridge/          # 独立无窗口后台代理桥接进程 (BridgeDaemonHost / BridgeUiTelemetryServer / NativeLogPipeReceiver)
 │   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面界面（Views/Pages/*PageView 与按领域拆分的 MainViewModel.*.cs）
 ├── installer/
 │   └── AppProxy.iss              # Inno Setup 7 安装包脚本（原生 x64 安装器、免 UAC 用户安装 + 系统级目录权限）
 ├── tests/
-│   └── AppProxy.Tests/           # xUnit 单元测试与端到端 Bridge / Job Object / 系统代理隔离 / 稳定性安全集成测试
+│   └── AppProxy.Tests/           # xUnit 单元测试与端到端 Bridge / Job Object / 系统代理隔离 / 三端 ABI 契约测试
 └── scripts/
-    ├── build.bat                 # 一键构建 x86/x64 原生模块、Bridge、UI 与运行全部自动化测试
+    ├── generate_shared_layout.ps1 # 从 shared_layout.json 同步生成 C++/C# 共享内存布局与 LayoutHash
+    ├── build.bat                 # 一键生成布局契约、构建 x86/x64 原生模块、Bridge、UI 与运行全部自动化测试
     ├── package.bat               # 一键自包含打包（便携版 ZIP + Inno Setup 安装包 .exe）
     └── package.ps1               # Release 打包、校验与 SHA-256 生成主脚本
 ```
@@ -165,7 +169,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - 系统代理由四层协同完成：环境变量清除（`BridgeDaemonHost` / `HooksSystemProxy.cpp` / `HooksProcess.cpp`）、`kernelbase` 注册表 Hook（`Internet Settings` & `DefaultConnectionSettings`）、WinINet Hook 与 WinHTTP Hook（`HooksWinHttp.cpp`）。
    - 全局 TUN 绕过由 `PhysicalNetworkSelector` / `PhysicalDnsResolver` / `OutboundSocketConnector` 协同完成：仅按网卡索引设置 `IP_UNICAST_IF`（大端序）与 `IPV6_UNICAST_IF`（主机序），**切勿** `Bind` 缓存的本地 IP（避免 DHCP 改 IP 失败），也**绝不**对回环地址（`127.0.0.0/8` / `::1` / `localhost`）施加接口绑定；公网域名代理节点优先经物理网卡 **DoH over IP:443** 解析以绕开 `strict_route` 53 端口 WFP 封锁与 Fake-IP 污染，并随 `NetworkEpoch` 自动失效缓存；托管 `xray-core` Sidecar 通过 `PhysicalDirectSocksProxy`（`dialerProxy`）统一走该物理出口链路。任何涉及启动流程、网络出口或 Hook 的改动后必须确保 `SystemProxyIsolationTests` 与 `TunBypassTests` 全部通过。
 3. **跨进程二进制布局与扩展 DNS 结构体**：
-   - `src/native/AppProxy.Common/SharedLayout.h` 与 `src/AppProxy.Core/Services/SharedMemoryService.cs` 共享内存二进制偏移必须严格一一对应；修改原生代码后必须同时重编 `Win32` 与 `x64`（`scripts\build.bat`）。
+   - `src/protocol/shared_layout.json` 是跨进程共享内存布局、枚举、常量与 IPC 命名的单一真相源；修改后必须运行 `scripts/generate_shared_layout.ps1`（`scripts/build.bat` 与 `scripts/package.ps1` 会自动触发）同步生成 `src/native/AppProxy.Common/SharedLayout.g.h` 与 `src/AppProxy.Core/Services/SharedLayout.g.cs`，并同时重编 `Win32` 与 `x64`。严禁手改 `.g.h` / `.g.cs` 或在 `SharedMemoryService.cs` 中回退到硬编码裸偏移；Hook 端会在连接时校验 `magic`、`version`、`layoutHash` 与 `totalSharedBytes`，任何不一致都会立即报错降级，且由 `SharedLayoutAbiTests` 守卫 C# ↔ x64 ↔ x86 三端偏移一致。
    - `HooksDns.cpp` 的 `HookedGetAddrInfoExW` 必须通过 `FakeAddrInfoExNode` 覆盖 `ADDRINFOEXW` ~ `ADDRINFOEX7`（切勿退回仅分配基础 `ADDRINFOEXW`，否则会导致 `webio.dll` 越界读 `ai_fqdn` 触发 `0xC0000409` 崩溃，例如 Steam 登录闪退）。
 4. **管道权限与 UI 线程安全**：
    - `AppProxy_Ui_<pid>` 遥测管道（`BridgeUiTelemetryServer.cs`）保持当前登录用户 ACL（`NamedPipeServerStreamAcl`）；**切勿**对 `AppProxy_Log_<pid>`（`NativeLogPipeReceiver.cs`）施加拒绝低完整性/AppContainer 令牌的窄 ACL，以免阻断 Chromium/Edge/Electron 沙盒渲染/网络子进程日志上报。
@@ -174,7 +178,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **93 项**自动化测试（覆盖核心单元、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析与端到端 HTTP 测速探测（`XrayCoreTests`）、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **99 项**自动化测试（覆盖核心单元、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析与端到端 HTTP 测速探测（`XrayCoreTests`）、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## 已知限制
 

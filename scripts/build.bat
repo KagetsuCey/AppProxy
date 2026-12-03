@@ -22,6 +22,10 @@ if "%MSBUILD%"=="" (
 echo Using MSBuild: "%MSBUILD%"
 
 echo.
+echo [0/4] Generating Native ^& Managed Shared Layout ABI...
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\generate_shared_layout.ps1 || exit /b 1
+
+echo.
 echo [1/4] Building Native Hook ^& Injector (x86)...
 "%MSBUILD%" src\native\AppProxy.Hook\AppProxy.Hook.vcxproj /p:Configuration=Release /p:Platform=Win32 /m || exit /b 1
 "%MSBUILD%" src\native\AppProxy.Injector\AppProxy.Injector.vcxproj /p:Configuration=Release /p:Platform=Win32 /m || exit /b 1

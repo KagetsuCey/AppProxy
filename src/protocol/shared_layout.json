@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "constants": [
+    { "name": "SharedMagic", "cppName": "kSharedMagic", "type": "uint32", "value": "0x41505831", "comment": "\"APX1\"" },
+    { "name": "SharedVersion", "cppName": "kSharedVersion", "type": "uint32", "value": 2, "comment": "Header includes layoutHash + totalSharedBytes" },
+    { "name": "MaxSessions", "cppName": "kMaxSessions", "type": "uint32", "value": 256 },
+    { "name": "MaxFakeIps", "cppName": "kMaxFakeIps", "type": "uint32", "value": 16384, "comment": "198.18.0.1 .. 198.18.64.0 (within 198.18.0.0/15)" },
+    { "name": "MaxNatSlots", "cppName": "kMaxNatSlots", "type": "uint32", "value": 4096 },
+    { "name": "FakeIpBase", "cppName": "kFakeIpBase", "type": "uint32", "value": "0xC6120001", "comment": "198.18.0.1 in host byte order" },
+    { "name": "FakeIpMaskPrefix", "cppName": "kFakeIpMaskPrefix", "type": "uint32", "value": "0xC6120000", "comment": "198.18.0.0/15 prefix" },
+    { "name": "FakeIpMask", "cppName": "kFakeIpMask", "type": "uint32", "value": "0xFFFE0000", "comment": "198.18.0.0/15 mask" },
+    { "name": "FakeIpDomainMaxBytes", "cppName": "kFakeIpDomainMaxBytes", "type": "uint32", "value": 256 },
+    { "name": "NatTargetAddrBytes", "cppName": "kNatTargetAddrBytes", "type": "uint32", "value": 16 }
+  ],
+  "fakeIpv6Prefix": [253, 152, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0],
+  "ipcNames": {
+    "SharedMemoryPrefix": "Local\\AppProxy_Shared_",
+    "MutexPrefix": "Local\\AppProxy_Mutex_",
+    "NativeLogPipePrefix": "AppProxy_Log_"
+  },
+  "enums": [
+    {
+      "name": "SessionFlags",
+      "cppName": "SessionFlags",
+      "csName": "NativeSessionFlags",
+      "underlying": "uint32",
+      "flags": true,
+      "members": [
+        { "name": "None", "cppName": "FLAG_NONE", "value": 0 },
+        { "name": "RemoteDns", "cppName": "FLAG_REMOTE_DNS", "bit": 0 },
+        { "name": "BypassLan", "cppName": "FLAG_BYPASS_LAN", "bit": 1 },
+        { "name": "InjectChildren", "cppName": "FLAG_INJECT_CHILDREN", "bit": 2 },
+        { "name": "DirectMode", "cppName": "FLAG_DIRECT_MODE", "bit": 3 },
+        { "name": "IgnoreSystemProxy", "cppName": "FLAG_IGNORE_SYSTEM_PROXY", "bit": 4 }
+      ]
+    },
+    {
+      "name": "TargetAddrType",
+      "cppName": "TargetAddrType",
+      "csName": "NativeTargetAddrType",
+      "underlying": "uint8",
+      "flags": false,
+      "members": [
+        { "name": "Ipv4", "cppName": "ADDR_IPV4", "value": 1 },
+        { "name": "Ipv6", "cppName": "ADDR_IPV6", "value": 2 },
+        { "name": "FakeIp", "cppName": "ADDR_FAKEIP", "value": 3 }
+      ]
+    }
+  ],
+  "structs": {
+    "SharedHeader": {
+      "cppName": "SharedHeader",
+      "csName": "NativeSharedHeader",
+      "fields": [
+        { "name": "magic", "csName": "Magic", "type": "uint32" },
+        { "name": "version", "csName": "Version", "type": "uint32" },
+        { "name": "layoutHash", "csName": "LayoutHash", "type": "uint64" },
+        { "name": "totalSharedBytes", "csName": "TotalSharedBytes", "type": "uint32" },
+        { "name": "bridgePid", "csName": "BridgePid", "type": "uint32" },
+        { "name": "bridgePortV4", "csName": "BridgePortV4", "type": "uint16" },
+        { "name": "bridgePortV6", "csName": "BridgePortV6", "type": "uint16" },
+        { "name": "nextFakeIpOffset", "csName": "NextFakeIpOffset", "type": "uint32" },
+        { "name": "nextNatSlot", "csName": "NextNatSlot", "type": "uint32" }
+      ]
+    },
+    "SessionEntry": {
+      "cppName": "SessionEntry",
+      "csName": "NativeSessionEntry",
+      "fields": [
+        { "name": "sessionId", "csName": "SessionId", "type": "uint32" },
+        { "name": "flags", "csName": "Flags", "type": "uint32" },
+        { "name": "active", "csName": "Active", "type": "uint8" },
+        { "name": "reserved", "csName": "Reserved", "type": "uint8", "count": 3 }
+      ]
+    },
+    "FakeIpEntry": {
+      "cppName": "FakeIpEntry",
+      "csName": "NativeFakeIpEntry",
+      "fields": [
+        { "name": "fakeIpHostOrder", "csName": "FakeIpHostOrder", "type": "uint32" },
+        { "name": "lastUsedTick", "csName": "LastUsedTick", "type": "uint32" },
+        { "name": "domain", "csName": "Domain", "type": "char", "countConst": "FakeIpDomainMaxBytes" }
+      ]
+    },
+    "NatEntry": {
+      "cppName": "NatEntry",
+      "csName": "NativeNatEntry",
+      "fields": [
+        { "name": "localPortHostOrder", "csName": "LocalPortHostOrder", "type": "uint16" },
+        { "name": "ipFamily", "csName": "IpFamily", "type": "uint8" },
+        { "name": "targetType", "csName": "TargetType", "type": "uint8" },
+        { "name": "sessionId", "csName": "SessionId", "type": "uint32" },
+        { "name": "pid", "csName": "Pid", "type": "uint32" },
+        { "name": "targetPortHostOrder", "csName": "TargetPortHostOrder", "type": "uint16" },
+        { "name": "reserved", "csName": "Reserved", "type": "uint16" },
+        { "name": "targetAddr", "csName": "TargetAddr", "type": "uint8", "countConst": "NatTargetAddrBytes" },
+        { "name": "timestampMs", "csName": "TimestampMs", "type": "uint64" }
+      ]
+    }
+  },
+  "sharedStateArrays": [
+    { "name": "sessions", "csOffsetConst": "SessionsOffset", "elementStruct": "SessionEntry", "countConst": "MaxSessions" },
+    { "name": "fakeIps", "csOffsetConst": "FakeIpsOffset", "elementStruct": "FakeIpEntry", "countConst": "MaxFakeIps" },
+    { "name": "natTable", "csOffsetConst": "NatTableOffset", "elementStruct": "NatEntry", "countConst": "MaxNatSlots" }
+  ]
+}

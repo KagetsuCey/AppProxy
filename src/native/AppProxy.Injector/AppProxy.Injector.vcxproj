@@ -78,6 +78,8 @@
   <ItemGroup>
     <ClInclude Include="OepInjector.h" />
     <ClInclude Include="..\AppProxy.Common\LogProtocol.h" />
+    <ClInclude Include="..\AppProxy.Common\SharedLayout.h" />
+    <ClInclude Include="..\AppProxy.Common\SharedLayout.g.h" />
   </ItemGroup>
 
   <ItemGroup>

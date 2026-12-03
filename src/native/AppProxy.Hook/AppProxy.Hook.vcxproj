@@ -99,6 +99,7 @@
     <ClInclude Include="HookContext.h" />
     <ClInclude Include="SharedBridgeClient.h" />
     <ClInclude Include="..\AppProxy.Common\SharedLayout.h" />
+    <ClInclude Include="..\AppProxy.Common\SharedLayout.g.h" />
     <ClInclude Include="..\AppProxy.Common\LogProtocol.h" />
   </ItemGroup>
 

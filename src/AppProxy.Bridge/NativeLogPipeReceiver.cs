@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AppProxy.Core.Models;
+using AppProxy.Core.Services;
 
 namespace AppProxy.Bridge;
 
@@ -52,7 +53,7 @@ internal sealed class NativeLogPipeReceiver
 
     public void Start(CancellationToken ct)
     {
-        string pipeName = $"AppProxy_Log_{_bridgePid}";
+        string pipeName = $"{SharedLayoutConstants.NativeLogPipePrefix}{_bridgePid}";
         _ = Task.Run(async () =>
         {
             while (!ct.IsCancellationRequested)

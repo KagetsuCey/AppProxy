@@ -1,26 +1,9 @@
 using System.IO.MemoryMappedFiles;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace AppProxy.Core.Services;
-
-[Flags]
-public enum NativeSessionFlags : uint
-{
-    None = 0,
-    RemoteDns = 1u << 0,
-    BypassLan = 1u << 1,
-    InjectChildren = 1u << 2,
-    DirectMode = 1u << 3,
-    IgnoreSystemProxy = 1u << 4
-}
-
-public enum NativeTargetAddrType : byte
-{
-    Ipv4 = 1,
-    Ipv6 = 2,
-    FakeIp = 3
-}
 
 public sealed record NatLookupResult(
     uint SessionId,
@@ -34,22 +17,14 @@ public sealed record NatLookupResult(
 
 public sealed class SharedMemoryService : IDisposable
 {
-    public const uint SharedMagic = 0x41505831; // "APX1"
-    public const uint SharedVersion = 1;
-    public const int MaxSessions = 256;
-    public const int MaxFakeIps = 16384;
-    public const int MaxNatSlots = 4096;
-    public const uint FakeIpBase = 0xC6120001u; // 198.18.0.1
-
-    private const int HeaderSize = 24;
-    private const int SessionEntrySize = 12;
-    private const int FakeIpEntrySize = 264;
-    private const int NatEntrySize = 40;
-
-    private const int SessionsOffset = HeaderSize;
-    private const int FakeIpsOffset = SessionsOffset + (MaxSessions * SessionEntrySize);
-    private const int NatTableOffset = FakeIpsOffset + (MaxFakeIps * FakeIpEntrySize);
-    public const int TotalSharedBytes = NatTableOffset + (MaxNatSlots * NatEntrySize);
+    public const uint SharedMagic = SharedLayoutConstants.SharedMagic;
+    public const uint SharedVersion = SharedLayoutConstants.SharedVersion;
+    public const ulong SharedLayoutHash = SharedLayoutConstants.SharedLayoutHash;
+    public const int MaxSessions = SharedLayoutConstants.MaxSessions;
+    public const int MaxFakeIps = SharedLayoutConstants.MaxFakeIps;
+    public const int MaxNatSlots = SharedLayoutConstants.MaxNatSlots;
+    public const uint FakeIpBase = SharedLayoutConstants.FakeIpBase;
+    public const int TotalSharedBytes = SharedLayoutConstants.TotalSharedBytes;
 
     private readonly uint _bridgeId;
     private readonly MemoryMappedFile _mmf;
@@ -62,8 +37,8 @@ public sealed class SharedMemoryService : IDisposable
     public SharedMemoryService(uint? bridgeIdOverride = null)
     {
         _bridgeId = bridgeIdOverride ?? (uint)Environment.ProcessId;
-        _mutex = new Mutex(false, $"Local\\AppProxy_Mutex_{_bridgeId}");
-        _mmf = MemoryMappedFile.CreateNew($"Local\\AppProxy_Shared_{_bridgeId}", TotalSharedBytes);
+        _mutex = new Mutex(false, $"{SharedLayoutConstants.MutexPrefix}{_bridgeId}");
+        _mmf = MemoryMappedFile.CreateNew($"{SharedLayoutConstants.SharedMemoryPrefix}{_bridgeId}", TotalSharedBytes);
         _view = _mmf.CreateViewAccessor(0, TotalSharedBytes, MemoryMappedFileAccess.ReadWrite);
 
         InitializeHeader();
@@ -73,13 +48,36 @@ public sealed class SharedMemoryService : IDisposable
     {
         WithMutex(() =>
         {
-            _view.Write(0, SharedMagic);
-            _view.Write(4, SharedVersion);
-            _view.Write(8, _bridgeId);
-            _view.Write(12, (ushort)0);
-            _view.Write(14, (ushort)0);
-            _view.Write(16, (uint)0);
-            _view.Write(20, (uint)0);
+            var header = new NativeSharedHeader
+            {
+                Magic = SharedMagic,
+                Version = SharedVersion,
+                LayoutHash = SharedLayoutHash,
+                TotalSharedBytes = TotalSharedBytes,
+                BridgePid = _bridgeId,
+                BridgePortV4 = 0,
+                BridgePortV6 = 0,
+                NextFakeIpOffset = 0,
+                NextNatSlot = 0
+            };
+            WriteStruct(0, ref header);
+        });
+    }
+
+    public NativeSharedHeader ReadHeaderForTest()
+    {
+        NativeSharedHeader header = default;
+        WithMutex(() => header = ReadStruct<NativeSharedHeader>(0));
+        return header;
+    }
+
+    public void CorruptLayoutHashForTest(ulong bogusHash)
+    {
+        WithMutex(() =>
+        {
+            NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
+            header.LayoutHash = bogusHash;
+            WriteStruct(0, ref header);
         });
     }
 
@@ -87,8 +85,10 @@ public sealed class SharedMemoryService : IDisposable
     {
         WithMutex(() =>
         {
-            _view.Write(12, portV4);
-            _view.Write(14, portV6);
+            NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
+            header.BridgePortV4 = portV4;
+            header.BridgePortV6 = portV6;
+            WriteStruct(0, ref header);
         });
     }
 
@@ -99,25 +99,28 @@ public sealed class SharedMemoryService : IDisposable
             int freeSlot = -1;
             for (int i = 0; i < MaxSessions; i++)
             {
-                int off = SessionsOffset + (i * SessionEntrySize);
-                byte active = _view.ReadByte(off + 8);
-                uint existingId = _view.ReadUInt32(off);
-                if (active != 0 && existingId == sessionId)
+                long off = SessionOffset(i);
+                NativeSessionEntry entry = ReadStruct<NativeSessionEntry>(off);
+                if (entry.Active != 0 && entry.SessionId == sessionId)
                 {
-                    _view.Write(off + 4, (uint)flags);
+                    entry.Flags = (uint)flags;
+                    WriteStruct(off, ref entry);
                     return;
                 }
-                if (active == 0 && freeSlot == -1)
+                if (entry.Active == 0 && freeSlot == -1)
                 {
                     freeSlot = i;
                 }
             }
 
             int slot = freeSlot >= 0 ? freeSlot : (int)(sessionId % MaxSessions);
-            int targetOff = SessionsOffset + (slot * SessionEntrySize);
-            _view.Write(targetOff, sessionId);
-            _view.Write(targetOff + 4, (uint)flags);
-            _view.Write(targetOff + 8, (byte)1);
+            var target = new NativeSessionEntry
+            {
+                SessionId = sessionId,
+                Flags = (uint)flags,
+                Active = 1
+            };
+            WriteStruct(SessionOffset(slot), ref target);
         });
     }
 
@@ -127,10 +130,12 @@ public sealed class SharedMemoryService : IDisposable
         {
             for (int i = 0; i < MaxSessions; i++)
             {
-                int off = SessionsOffset + (i * SessionEntrySize);
-                if (_view.ReadByte(off + 8) != 0 && _view.ReadUInt32(off) == sessionId)
+                long off = SessionOffset(i);
+                NativeSessionEntry entry = ReadStruct<NativeSessionEntry>(off);
+                if (entry.Active != 0 && entry.SessionId == sessionId)
                 {
-                    _view.Write(off + 8, (byte)0);
+                    entry.Active = 0;
+                    WriteStruct(off, ref entry);
                     return;
                 }
             }
@@ -143,16 +148,13 @@ public sealed class SharedMemoryService : IDisposable
         byte[] domainBytes = Encoding.UTF8.GetBytes(domain.TrimEnd('.').ToLowerInvariant());
         WithMutex(() =>
         {
-            uint offset = _view.ReadUInt32(16) % MaxFakeIps;
-            _view.Write(16, (offset + 1) % MaxFakeIps);
-            assigned = FakeIpBase + offset;
+            NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
+            uint offset = header.NextFakeIpOffset % MaxFakeIps;
+            header.NextFakeIpOffset = (offset + 1) % MaxFakeIps;
+            WriteStruct(0, ref header);
 
-            int entryOff = FakeIpsOffset + ((int)offset * FakeIpEntrySize);
-            _view.Write(entryOff, assigned);
-            _view.Write(entryOff + 4, (uint)Environment.TickCount);
-            byte[] buf = new byte[256];
-            Array.Copy(domainBytes, buf, Math.Min(domainBytes.Length, 255));
-            _view.WriteArray(entryOff + 8, buf, 0, 256);
+            assigned = FakeIpBase + offset;
+            WriteFakeIpSlotUnlocked(offset, assigned, domainBytes);
         });
         return assigned;
     }
@@ -164,47 +166,34 @@ public sealed class SharedMemoryService : IDisposable
         if (slot >= MaxFakeIps) throw new ArgumentOutOfRangeException(nameof(fakeIpHostOrder));
 
         byte[] domainBytes = Encoding.UTF8.GetBytes(newDomain.TrimEnd('.').ToLowerInvariant());
-        WithMutex(() =>
-        {
-            int entryOff = FakeIpsOffset + ((int)slot * FakeIpEntrySize);
-            _view.Write(entryOff, fakeIpHostOrder);
-            _view.Write(entryOff + 4, (uint)Environment.TickCount);
-            byte[] buf = new byte[256];
-            Array.Copy(domainBytes, buf, Math.Min(domainBytes.Length, 255));
-            _view.WriteArray(entryOff + 8, buf, 0, 256);
-        });
+        WithMutex(() => WriteFakeIpSlotUnlocked(slot, fakeIpHostOrder, domainBytes));
     }
 
     public string? LookupFakeDomainForTest(uint fakeIpHostOrder)
     {
         string? domain = null;
-        WithMutex(() =>
-        {
-            domain = LookupFakeDomainUnlocked(fakeIpHostOrder);
-        });
+        WithMutex(() => domain = LookupFakeDomainUnlocked(fakeIpHostOrder));
         return domain;
     }
 
-    public void WriteNatEntryForTest(ushort localPort, byte ipFamily, NativeTargetAddrType targetType, uint sessionId, uint pid, byte[] addrBytes, ushort targetPort)
+    public void WriteNatEntryForTest(
+        ushort localPort,
+        byte ipFamily,
+        NativeTargetAddrType targetType,
+        uint sessionId,
+        uint pid,
+        byte[] addrBytes,
+        ushort targetPort)
     {
         WithMutex(() =>
         {
-            uint slot = _view.ReadUInt32(20) % MaxNatSlots;
-            _view.Write(20, (slot + 1) % MaxNatSlots);
-            int off = NatTableOffset + ((int)slot * NatEntrySize);
+            NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
+            uint slot = header.NextNatSlot % MaxNatSlots;
+            header.NextNatSlot = (slot + 1) % MaxNatSlots;
+            WriteStruct(0, ref header);
 
-            _view.Write(off + 0, localPort);
-            _view.Write(off + 2, ipFamily);
-            _view.Write(off + 3, (byte)targetType);
-            _view.Write(off + 4, sessionId);
-            _view.Write(off + 8, pid);
-            _view.Write(off + 12, targetPort);
-            _view.Write(off + 14, (ushort)0);
-
-            byte[] padded = new byte[16];
-            Array.Copy(addrBytes, padded, Math.Min(addrBytes.Length, 16));
-            _view.WriteArray(off + 16, padded, 0, 16);
-            _view.Write(off + 32, (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var entry = BuildNatEntry(localPort, ipFamily, targetType, sessionId, pid, addrBytes, targetPort);
+            WriteStruct(NatOffset(slot), ref entry);
         });
     }
 
@@ -215,29 +204,25 @@ public sealed class SharedMemoryService : IDisposable
 
         WithMutex(() =>
         {
-            uint head = _view.ReadUInt32(20) % MaxNatSlots;
+            NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
+            uint head = header.NextNatSlot % MaxNatSlots;
             for (int i = 1; i <= MaxNatSlots; i++)
             {
                 int idx = (int)((head + MaxNatSlots - (uint)i) % MaxNatSlots);
-                int off = NatTableOffset + (idx * NatEntrySize);
+                NativeNatEntry entry = ReadStruct<NativeNatEntry>(NatOffset(idx));
 
-                ushort entryPort = _view.ReadUInt16(off);
-                if (entryPort == 0) break;
+                if (entry.LocalPortHostOrder == 0) break;
+                if (entry.LocalPortHostOrder != localPort || entry.IpFamily != ipFamily) continue;
+                if (nowMs > entry.TimestampMs && (nowMs - entry.TimestampMs) > 60_000) continue;
 
-                byte entryFamily = _view.ReadByte(off + 2);
-                if (entryPort != localPort || entryFamily != ipFamily) continue;
-
-                ulong ts = _view.ReadUInt64(off + 32);
-                if (nowMs > ts && (nowMs - ts) > 60_000) continue;
-
-                var targetType = (NativeTargetAddrType)_view.ReadByte(off + 3);
-                uint sessionId = _view.ReadUInt32(off + 4);
-                uint pid = _view.ReadUInt32(off + 8);
-                ushort targetPort = _view.ReadUInt16(off + 12);
-                byte[] addrBytes = new byte[16];
-                _view.ReadArray(off + 16, addrBytes, 0, 16);
-
-                result = ResolveTarget(sessionId, pid, ipFamily, targetType, addrBytes, targetPort);
+                byte[] addrBytes = ExtractNatTargetAddr(entry);
+                result = ResolveTarget(
+                    entry.SessionId,
+                    entry.Pid,
+                    ipFamily,
+                    (NativeTargetAddrType)entry.TargetType,
+                    addrBytes,
+                    entry.TargetPortHostOrder);
                 return;
             }
         });
@@ -291,15 +276,95 @@ public sealed class SharedMemoryService : IDisposable
         uint slot = fakeIpHostOrder - FakeIpBase;
         if (slot >= MaxFakeIps) return null;
 
-        int entryOff = FakeIpsOffset + ((int)slot * FakeIpEntrySize);
-        uint storedIp = _view.ReadUInt32(entryOff);
-        if (storedIp != fakeIpHostOrder) return null;
+        NativeFakeIpEntry entry = ReadStruct<NativeFakeIpEntry>(FakeIpOffset(slot));
+        if (entry.FakeIpHostOrder != fakeIpHostOrder) return null;
 
-        byte[] buf = new byte[256];
-        _view.ReadArray(entryOff + 8, buf, 0, 256);
+        return ExtractFakeIpDomain(entry);
+    }
+
+    private unsafe void WriteFakeIpSlotUnlocked(uint slot, uint fakeIpHostOrder, byte[] domainBytes)
+    {
+        var entry = new NativeFakeIpEntry
+        {
+            FakeIpHostOrder = fakeIpHostOrder,
+            LastUsedTick = (uint)Environment.TickCount
+        };
+        int copyLen = Math.Min(domainBytes.Length, SharedLayoutConstants.FakeIpDomainMaxBytes - 1);
+        for (int i = 0; i < copyLen; i++)
+        {
+            entry.Domain[i] = domainBytes[i];
+        }
+        WriteStruct(FakeIpOffset(slot), ref entry);
+    }
+
+    private static unsafe NativeNatEntry BuildNatEntry(
+        ushort localPort,
+        byte ipFamily,
+        NativeTargetAddrType targetType,
+        uint sessionId,
+        uint pid,
+        byte[] addrBytes,
+        ushort targetPort)
+    {
+        var entry = new NativeNatEntry
+        {
+            LocalPortHostOrder = localPort,
+            IpFamily = ipFamily,
+            TargetType = (byte)targetType,
+            SessionId = sessionId,
+            Pid = pid,
+            TargetPortHostOrder = targetPort,
+            Reserved = 0,
+            TimestampMs = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        };
+        int copyLen = Math.Min(addrBytes.Length, SharedLayoutConstants.NatTargetAddrBytes);
+        for (int i = 0; i < copyLen; i++)
+        {
+            entry.TargetAddr[i] = addrBytes[i];
+        }
+        return entry;
+    }
+
+    private static unsafe byte[] ExtractNatTargetAddr(in NativeNatEntry entry)
+    {
+        byte[] addrBytes = new byte[SharedLayoutConstants.NatTargetAddrBytes];
+        fixed (byte* src = entry.TargetAddr)
+        {
+            Marshal.Copy((IntPtr)src, addrBytes, 0, SharedLayoutConstants.NatTargetAddrBytes);
+        }
+        return addrBytes;
+    }
+
+    private static unsafe string? ExtractFakeIpDomain(in NativeFakeIpEntry entry)
+    {
+        byte[] buf = new byte[SharedLayoutConstants.FakeIpDomainMaxBytes];
+        fixed (byte* src = entry.Domain)
+        {
+            Marshal.Copy((IntPtr)src, buf, 0, SharedLayoutConstants.FakeIpDomainMaxBytes);
+        }
         int len = Array.IndexOf(buf, (byte)0);
-        if (len < 0) len = 256;
+        if (len < 0) len = SharedLayoutConstants.FakeIpDomainMaxBytes;
         return len == 0 ? null : Encoding.UTF8.GetString(buf, 0, len);
+    }
+
+    private static long SessionOffset(int index) =>
+        SharedLayoutConstants.SessionsOffset + ((long)index * SharedLayoutConstants.SessionEntrySize);
+
+    private static long FakeIpOffset(uint slot) =>
+        SharedLayoutConstants.FakeIpsOffset + ((long)slot * SharedLayoutConstants.FakeIpEntrySize);
+
+    private static long NatOffset(long slot) =>
+        SharedLayoutConstants.NatTableOffset + (slot * SharedLayoutConstants.NatEntrySize);
+
+    private T ReadStruct<T>(long offset) where T : struct
+    {
+        _view.Read(offset, out T value);
+        return value;
+    }
+
+    private void WriteStruct<T>(long offset, ref T value) where T : struct
+    {
+        _view.Write(offset, ref value);
     }
 
     private void WithMutex(Action action)
