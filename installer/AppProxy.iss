@@ -3,7 +3,7 @@
 ; Users can customize the install folder or switch to all-users installation via the setup mode dialog.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 
 #ifndef SourceDir
@@ -73,9 +73,11 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{app}\data"; Check: not IsAdminInstallMode
 Name: "{app}\data\profiles"; Check: not IsAdminInstallMode
 Name: "{app}\data\logs"; Check: not IsAdminInstallMode
+Name: "{app}\data\cores"; Check: not IsAdminInstallMode
 Name: "{app}\data"; Permissions: users-modify; Check: IsAdminInstallMode
 Name: "{app}\data\profiles"; Permissions: users-modify; Check: IsAdminInstallMode
 Name: "{app}\data\logs"; Permissions: users-modify; Check: IsAdminInstallMode
+Name: "{app}\data\cores"; Permissions: users-modify; Check: IsAdminInstallMode
 
 [Icons]
 Name: "{autoprograms}\AppProxy"; Filename: "{app}\AppProxy.UI.exe"
