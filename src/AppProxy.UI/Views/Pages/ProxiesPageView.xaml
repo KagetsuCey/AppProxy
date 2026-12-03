@@ -1,0 +1,1010 @@
+<UserControl x:Class="AppProxy.UI.Views.Pages.ProxiesPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <Grid>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header Bar -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="代理节点" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
+                    <Button Padding="0"
+                            Margin="10,0,0,0"
+                            BorderThickness="0"
+                            Background="Transparent"
+                            Cursor="Hand"
+                            VerticalAlignment="Center"
+                            ToolTip="点击前往「系统设置 → Xray-core 托管内核」配置或更新"
+                            Command="{Binding OpenSettingsPageCommand}">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="PillHost" Background="Transparent">
+                                    <ContentPresenter />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="PillHost" Property="Opacity" Value="0.85" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <Border Padding="8,2.5" CornerRadius="6" BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="6.5" Height="6.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock FontSize="11" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="Xray 未配置（仅原生代理）" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                    <Setter Property="Text" Value="{Binding XrayCoreBadgeText, StringFormat='Xray {0}'}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                    <Setter Property="Text" Value="Xray 内核异常（点击检查）" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </Button>
+                </StackPanel>
+                <TextBlock Text="{Binding ProxyPageSubtitle}"
+                           Style="{StaticResource PageSubtitleTextStyle}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:Button Content="批量导入"
+                           Icon="{ui:SymbolIcon ArrowDownload24}"
+                           Appearance="Secondary"
+                           Margin="0,0,8,0"
+                           Click="OnBatchImportProxiesClick" />
+                <ui:Button Content="添加节点"
+                           Icon="{ui:SymbolIcon Add24}"
+                           Appearance="Primary"
+                           Click="OnAddProxyClick" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Row 1: Compact 4-Column Proxy Overview Strip -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Proxies.Count}" Value="0">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- KPI 1: Total & Protocol Breakdown -->
+            <Border Grid.Column="0"
+                    CornerRadius="10"
+                    Padding="12,9"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                <StackPanel>
+                    <TextBlock Text="节点总数" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding Proxies.Count, StringFormat='{}{0} 个节点'}" FontSize="14" FontWeight="Bold" Margin="0,3,0,2" />
+                    <TextBlock FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="{Binding ProxyProtocolBreakdownText}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasActiveProxyFilter}" Value="True">
+                                        <Setter Property="Text" Value="{Binding FilteredProxyCount, StringFormat='当前筛选显示 {0} 个'}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <!-- KPI 2: Connectivity & Fastest Latency -->
+            <Border Grid.Column="2" CornerRadius="10" Padding="12,9" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding AvailableProxyCount}" Value="0">
+                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <TextBlock Text="连通测速" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding ProxyLatencySummaryText}"
+                               FontSize="14"
+                               FontWeight="Bold"
+                               Margin="0,3,0,2"
+                               TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding AvailableProxyCount}" Value="0">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding TestProbeHost, StringFormat='探测目标: {0}'}"
+                               FontSize="10.5"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <!-- KPI 3: Exit IP Detection -->
+            <Border Grid.Column="4" CornerRadius="10" Padding="12,9" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ExitDetectedProxyCount}" Value="0">
+                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <TextBlock Text="落地出口" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding ExitDetectedProxyCount, StringFormat='{}{0} 个已识别'}"
+                               FontSize="14"
+                               FontWeight="Bold"
+                               Margin="0,3,0,2">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ExitDetectedProxyCount}" Value="0">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="点击卡片出口徽章可快速复制 IP"
+                               FontSize="10.5"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <!-- KPI 4: Xray-core Runtime (Clickable to Settings) -->
+            <Button Grid.Column="6"
+                    Padding="0"
+                    BorderThickness="0"
+                    Background="Transparent"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch"
+                    Cursor="Hand"
+                    ToolTip="前往系统设置管理 Xray-core 内核"
+                    Command="{Binding OpenSettingsPageCommand}">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="TileHost" CornerRadius="10" Padding="12,9" BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TileHost" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+                <StackPanel>
+                    <TextBlock Text="Xray-core 内核" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding XrayCoreBadgeText}" FontSize="14" FontWeight="Bold" Margin="0,3,0,2" TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                        <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="点击前往设置配置 / 下载" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsXrayCoreAvailable}" Value="True">
+                                        <Setter Property="Text" Value="支持 VLESS / REALITY / TLS" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Row 2: Unified Proxy Select, Filter, Sort & Action Toolbar -->
+        <Border Grid.Row="2" Style="{StaticResource ToolbarStripStyle}" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Grid.Column="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="145" MaxWidth="250" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <CheckBox Grid.Column="0"
+                              IsChecked="{Binding AreAllVisibleProxiesSelected, Mode=TwoWay}"
+                              VerticalAlignment="Center"
+                              Margin="2,0,10,0"
+                              Padding="4,0,0,0"
+                              Content="全选"
+                              FontSize="12"
+                              ToolTip="全选或取消全选当前列表中的节点" />
+
+                    <ui:TextBox Grid.Column="1"
+                                Text="{Binding ProxySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="搜索名称、地址、IP 或地区..."
+                                Icon="{ui:SymbolIcon Search24}"
+                                VerticalAlignment="Center" />
+
+                    <ComboBox Grid.Column="2"
+                              Width="124"
+                              Margin="8,0,0,0"
+                              VerticalAlignment="Center"
+                              SelectedValuePath="Tag"
+                              SelectedValue="{Binding ProxyProtocolFilter, Mode=TwoWay}"
+                              ToolTip="按协议筛选">
+                        <ComboBoxItem Content="全部协议" Tag="All" />
+                        <ComboBoxItem Content="SOCKS5" Tag="Socks5" />
+                        <ComboBoxItem Content="HTTP" Tag="Http" />
+                        <ComboBoxItem Content="HTTPS" Tag="Https" />
+                        <ComboBoxItem Content="VLESS" Tag="Vless" />
+                    </ComboBox>
+
+                    <ComboBox Grid.Column="3"
+                              Width="128"
+                              Margin="6,0,0,0"
+                              VerticalAlignment="Center"
+                              SelectedValuePath="Tag"
+                              SelectedValue="{Binding ProxySortMode, Mode=TwoWay}"
+                              ToolTip="节点排序方式">
+                        <ComboBoxItem Content="默认顺序" Tag="Default" />
+                        <ComboBoxItem Content="延迟优先" Tag="Latency" />
+                        <ComboBoxItem Content="名称排序" Tag="Name" />
+                    </ComboBox>
+                </Grid>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <ui:Button Content="全部测速"
+                               Icon="{ui:SymbolIcon ArrowSync24}"
+                               Appearance="Secondary"
+                               Margin="0,0,6,0"
+                               Command="{Binding TestAllProxiesCommand}" />
+                    <ui:Button Content="全部查出口"
+                               Icon="{ui:SymbolIcon Globe24}"
+                               Appearance="Secondary"
+                               Command="{Binding DetectAllProxiesExitIpCommand}" />
+                    <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
+                    <ui:Button Content="{Binding ExportProxyButtonText}"
+                               Icon="{ui:SymbolIcon ArrowUpload24}"
+                               ToolTip="打开导出向导（支持勾选节点、URI 列表与 JSON 格式）"
+                               Click="OnExportProxiesClick">
+                        <ui:Button.Style>
+                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                <Setter Property="Appearance" Value="Secondary" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasSelectedProxies}" Value="True">
+                                        <Setter Property="Appearance" Value="Primary" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ui:Button.Style>
+                    </ui:Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 3: Contextual Multi-Select Action Bar -->
+        <Border Grid.Row="3"
+                CornerRadius="9"
+                Padding="12,7"
+                Margin="0,0,0,10"
+                BorderThickness="1"
+                BorderBrush="{DynamicResource AppAccentBorderBrush}"
+                Background="{DynamicResource AppAccentSoftBrush}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasSelectedProxies}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource AppAccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center">
+                        <Run Text="已选中 " />
+                        <Run Text="{Binding SelectedProxyCount, Mode=OneWay}" Foreground="{DynamicResource AppAccentBrush}" />
+                        <Run Text=" 个代理节点" />
+                    </TextBlock>
+                    <ui:Button Content="取消选择"
+                               Icon="{ui:SymbolIcon Dismiss24}"
+                               Appearance="Transparent"
+                               FontSize="11.5"
+                               Padding="8,3"
+                               Margin="8,0,0,0"
+                               Command="{Binding ClearProxySelectionCommand}" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <ui:Button Content="导出选中"
+                               Icon="{ui:SymbolIcon ArrowUpload24}"
+                               Appearance="Primary"
+                               Padding="10,5"
+                               Margin="0,0,6,0"
+                               Click="OnExportProxiesClick" />
+                    <ui:Button Content="测速选中"
+                               Icon="{ui:SymbolIcon ArrowSync24}"
+                               Appearance="Secondary"
+                               Padding="10,5"
+                               Margin="0,0,6,0"
+                               Command="{Binding TestSelectedProxiesCommand}" />
+                    <ui:Button Content="查出口选中"
+                               Icon="{ui:SymbolIcon Globe24}"
+                               Appearance="Secondary"
+                               Padding="10,5"
+                               Margin="0,0,6,0"
+                               Command="{Binding DetectSelectedProxiesExitIpCommand}" />
+                    <ui:Button Content="删除选中"
+                               Icon="{ui:SymbolIcon Delete24}"
+                               Appearance="Secondary"
+                               Padding="10,5"
+                               Click="OnDeleteSelectedProxiesClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 4: Empty Proxy State -->
+        <Border Grid.Row="4"
+                Margin="0,8,0,12"
+                CornerRadius="12"
+                Padding="28,32"
+                BorderThickness="1"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Proxies.Count}" Value="0">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <StackPanel HorizontalAlignment="Center" MaxWidth="460">
+                <Border Width="52"
+                        Height="52"
+                        CornerRadius="12"
+                        HorizontalAlignment="Center"
+                        Background="{DynamicResource SemanticInfoBgBrush}"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource SemanticInfoBorderBrush}">
+                    <ui:SymbolIcon Symbol="Globe24" FontSize="24" Foreground="{DynamicResource SemanticInfoBrush}" />
+                </Border>
+                <TextBlock Text="暂无可用代理节点"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center"
+                           Margin="0,14,0,6" />
+                <TextBlock Text="点击“添加节点”可直接粘贴单条 socks5://、http(s)://、vless:// 或 host:port:user:pass 链接快速填充，也可通过“批量导入”一次添加多个节点。"
+                           FontSize="12.5"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+                    <ui:Button Content="添加代理节点"
+                               Icon="{ui:SymbolIcon Add24}"
+                               Appearance="Primary"
+                               Margin="0,0,8,0"
+                               Click="OnAddProxyClick" />
+                    <ui:Button Content="批量导入"
+                               Icon="{ui:SymbolIcon ArrowDownload24}"
+                               Appearance="Secondary"
+                               Click="OnBatchImportProxiesClick" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Row 5: Empty Filter Result State -->
+        <Border Grid.Row="5"
+                Margin="0,8,0,12"
+                CornerRadius="12"
+                Padding="24,28"
+                BorderThickness="1"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowProxyFilterEmptyState}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <StackPanel HorizontalAlignment="Center" MaxWidth="420">
+                <TextBlock Text="没有符合筛选条件的代理节点"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center"
+                           Margin="0,0,0,6" />
+                <TextBlock Text="请尝试调整搜索关键词或切换协议筛选条件。"
+                           FontSize="12"
+                           TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <ui:Button Content="重置筛选条件"
+                           Icon="{ui:SymbolIcon Broom24}"
+                           Appearance="Secondary"
+                           HorizontalAlignment="Center"
+                           Margin="0,14,0,0"
+                           Command="{Binding ResetProxyFiltersCommand}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Row 6: Proxy Cards List -->
+        <ScrollViewer Grid.Row="6" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0">
+            <ItemsControl ItemsSource="{Binding FilteredProxies}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Padding="14,12">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Selection CheckBox -->
+                                <CheckBox Grid.Column="0"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,10,0"
+                                          ToolTip="选中节点以进行批量导出、测速或管理" />
+
+                                <!-- Protocol Icon Badge -->
+                                <Border Grid.Column="1"
+                                        Width="42"
+                                        Height="42"
+                                        CornerRadius="10"
+                                        Margin="0,0,12,0"
+                                        VerticalAlignment="Center"
+                                        BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <ui:SymbolIcon FontSize="19">
+                                        <ui:SymbolIcon.Style>
+                                            <Style TargetType="ui:SymbolIcon">
+                                                <Setter Property="Symbol" Value="Globe24" />
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                        <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                        <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </ui:SymbolIcon.Style>
+                                    </ui:SymbolIcon>
+                                </Border>
+
+                                <!-- Node Info -->
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="280"
+                                                   VerticalAlignment="Center" />
+
+                                        <!-- Protocol Pill -->
+                                        <Border Margin="8,0,0,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                            <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding ProtocolDisplay}" FontSize="10.5" FontWeight="SemiBold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+
+                                        <!-- Security Pill (REALITY / TLS for VLESS) -->
+                                        <Border Margin="6,0,0,0"
+                                                Background="{DynamicResource SemanticPurpleBgBrush}"
+                                                BorderBrush="{DynamicResource SemanticPurpleBorderBrush}">
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasSecurityBadge}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding SecurityBadgeText}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SemanticPurpleBrush}" />
+                                        </Border>
+
+                                        <!-- Auth Pill -->
+                                        <Border Margin="6,0,0,0"
+                                                Background="{DynamicResource SemanticWarningBgBrush}"
+                                                BorderBrush="{DynamicResource SemanticWarningBorderBrush}">
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasAuth}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="认证"
+                                                       FontSize="10.5"
+                                                       FontWeight="Medium"
+                                                       Foreground="{DynamicResource SemanticWarningBrush}" />
+                                        </Border>
+
+                                        <!-- Missing Xray-core Warning Pill -->
+                                        <Border Margin="6,0,0,0"
+                                                Background="{DynamicResource SemanticWarningBgBrush}"
+                                                BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                                ToolTip="当前未就绪 Xray-core 内核，请前往系统设置配置 xray.exe">
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding RequiresXrayCore}" Value="True" />
+                                                                <Condition Binding="{Binding DataContext.IsXrayCoreAvailable, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="缺少 Xray"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SemanticWarningBrush}" />
+                                        </Border>
+                                    </WrapPanel>
+
+                                    <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <Border Style="{StaticResource CompactPillBadgeStyle}"
+                                                Margin="0,0,6,2"
+                                                Padding="7,2">
+                                            <TextBlock Text="{Binding EndpointDisplay}"
+                                                       FontFamily="Consolas"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+
+                                        <!-- VLESS Transport / SNI Summary Pill -->
+                                        <Border Margin="0,0,6,2"
+                                                Padding="7,2"
+                                                ToolTip="{Binding VlessSummaryText}">
+                                            <Border.Style>
+                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasVlessSummary}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding VlessSummaryText}"
+                                                       FontFamily="Consolas"
+                                                       FontSize="11"
+                                                       MaxWidth="220"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+
+                                        <!-- Exit IP & Region Pill -->
+                                        <Button Padding="0"
+                                                Margin="0,0,6,2"
+                                                BorderThickness="0"
+                                                Background="Transparent"
+                                                VerticalAlignment="Center"
+                                                ToolTip="{Binding ExitTooltipText}"
+                                                Click="OnCopyProxyExitIpClick">
+                                            <Button.Style>
+                                                <Style TargetType="Button">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Setter Property="Cursor" Value="Arrow" />
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="PillHost" Background="Transparent">
+                                                                    <ContentPresenter />
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="PillHost" Property="Opacity" Value="0.86" />
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsPressed" Value="True">
+                                                                        <Setter TargetName="PillHost" Property="Opacity" Value="0.7" />
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasExitInfo}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
+                                                            <Setter Property="Cursor" Value="Hand" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                            <Setter Property="Cursor" Value="Hand" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <Border Padding="7,2" CornerRadius="5" BorderThickness="1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
+                                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
+                                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding ExitBadgeText}" FontSize="11" FontWeight="Medium">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <ui:SymbolIcon Symbol="Copy24"
+                                                                   FontSize="11"
+                                                                   Margin="5,0,0,0"
+                                                                   VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource SemanticTealBrush}">
+                                                        <ui:SymbolIcon.Style>
+                                                            <Style TargetType="ui:SymbolIcon">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ui:SymbolIcon.Style>
+                                                    </ui:SymbolIcon>
+                                                </StackPanel>
+                                            </Border>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <!-- Color-Graded Latency Pill + Actions -->
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <Border MinWidth="76"
+                                            Padding="9,4"
+                                            CornerRadius="12"
+                                            BorderThickness="1"
+                                            Margin="0,0,8,0">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                                <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                                <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                                <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                                <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding LatencyDisplay}" FontSize="12" FontWeight="SemiBold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <ui:Button Content="测速"
+                                               Icon="{ui:SymbolIcon ArrowSync24}"
+                                               Appearance="Secondary"
+                                               Padding="9,6"
+                                               Command="{Binding DataContext.TestProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               CommandParameter="{Binding}" />
+                                    <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
+                                    <ui:Button Icon="{ui:SymbolIcon Globe24}"
+                                               Appearance="Secondary"
+                                               Padding="8,6"
+                                               Margin="0,0,4,0"
+                                               ToolTip="检测落地出口 IP 与归属地"
+                                               Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               CommandParameter="{Binding}" />
+                                    <ui:Button Icon="{ui:SymbolIcon Link24}"
+                                               Appearance="Secondary"
+                                               Padding="8,6"
+                                               Margin="0,0,4,0"
+                                               ToolTip="复制节点链接 (URI)"
+                                               Command="{Binding DataContext.CopySingleProxyUriCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               CommandParameter="{Binding}" />
+                                    <ui:Button Icon="{ui:SymbolIcon DocumentCopy24}"
+                                               Appearance="Secondary"
+                                               Padding="8,6"
+                                               Margin="0,0,4,0"
+                                               ToolTip="克隆代理节点"
+                                               Click="OnCloneProxyClick" />
+                                    <ui:Button Icon="{ui:SymbolIcon Edit24}"
+                                               Appearance="Secondary"
+                                               Padding="8,6"
+                                               Margin="0,0,4,0"
+                                               ToolTip="编辑代理节点"
+                                               Click="OnEditProxyClick" />
+                                    <ui:Button Icon="{ui:SymbolIcon Delete24}"
+                                               Appearance="Secondary"
+                                               Padding="8,6"
+                                               ToolTip="删除代理节点"
+                                               Command="{Binding DataContext.DeleteProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               CommandParameter="{Binding}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

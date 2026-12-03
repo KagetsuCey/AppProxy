@@ -49,8 +49,8 @@ AppProxy.sln
 │   │   ├── AppProxy.Hook/        # x86/x64 注入 Hook DLL (MinHook + /MT 静态运行时)
 │   │   └── AppProxy.Injector/    # x86/x64 挂起 APC 注入器与跨架构委派入口
 │   ├── AppProxy.Core/            # 共享模型、AppPaths、隧道客户端、共享内存、实例计数与 Job Object 生命周期跟踪
-│   ├── AppProxy.Bridge/          # 独立无窗口后台代理桥接进程 (AppProxy.Bridge.exe)
-│   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面界面与多桥接实例实时监控面板
+│   ├── AppProxy.Bridge/          # 独立无窗口后台代理桥接进程 (BridgeDaemonHost / BridgeUiTelemetryServer / NativeLogPipeReceiver)
+│   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面界面（Views/Pages/*PageView 与按领域拆分的 MainViewModel.*.cs）
 ├── installer/
 │   └── AppProxy.iss              # Inno Setup 7 安装包脚本（原生 x64 安装器、免 UAC 用户安装 + 系统级目录权限）
 ├── tests/
@@ -160,6 +160,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
 1. **分层与命名空间约束**：
    - `AppProxy.Core`（`AppProxy.Core.{Models,Services,Interop}`）与 `AppProxy.Bridge` **禁止引入 `<UseWPF>true</UseWPF>`**（由 `PeInspectorTests.CoreAndBridge_AreDecoupledFromWpfAssemblies` 自动化守卫）；`AppProfile.Icon` 使用 `object?` 承接 UI 层冻结的 `BitmapSource`。
    - PE 架构检测统一复用 `AppProxy.Core.Services.PeArchitectureDetector`，不要在 Bridge/UI 中重复实现 PE/CLR 解析。
+   - UI 页面与状态逻辑按页面/领域保持模块化：`MainWindow` 仅保留壳层与导航，4 个页面分别置于 `Views/Pages/{Apps,Proxies,Monitor,Settings}PageView.xaml(.cs)`，`MainViewModel` 按职责拆分为 `MainViewModel.cs` 与 `MainViewModel.{Apps,Proxies,Monitor,Settings}.cs`；Bridge 进程中 `BridgeUiTelemetryServer.cs` 与 `NativeLogPipeReceiver.cs` 与 `BridgeDaemonHost.cs` 解耦。
 2. **系统代理隔离与全局 TUN 绕过不可破坏（`IgnoreSystemProxy` / `BypassGlobalTun`）**：
    - 系统代理由四层协同完成：环境变量清除（`BridgeDaemonHost` / `HooksSystemProxy.cpp` / `HooksProcess.cpp`）、`kernelbase` 注册表 Hook（`Internet Settings` & `DefaultConnectionSettings`）、WinINet Hook 与 WinHTTP Hook（`HooksWinHttp.cpp`）。
    - 全局 TUN 绕过由 `PhysicalNetworkSelector` / `PhysicalDnsResolver` / `OutboundSocketConnector` 协同完成：仅按网卡索引设置 `IP_UNICAST_IF`（大端序）与 `IPV6_UNICAST_IF`（主机序），**切勿** `Bind` 缓存的本地 IP（避免 DHCP 改 IP 失败），也**绝不**对回环地址（`127.0.0.0/8` / `::1` / `localhost`）施加接口绑定；公网域名代理节点优先经物理网卡 **DoH over IP:443** 解析以绕开 `strict_route` 53 端口 WFP 封锁与 Fake-IP 污染，并随 `NetworkEpoch` 自动失效缓存；托管 `xray-core` Sidecar 通过 `PhysicalDirectSocksProxy`（`dialerProxy`）统一走该物理出口链路。任何涉及启动流程、网络出口或 Hook 的改动后必须确保 `SystemProxyIsolationTests` 与 `TunBypassTests` 全部通过。
@@ -167,8 +168,8 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `src/native/AppProxy.Common/SharedLayout.h` 与 `src/AppProxy.Core/Services/SharedMemoryService.cs` 共享内存二进制偏移必须严格一一对应；修改原生代码后必须同时重编 `Win32` 与 `x64`（`scripts\build.bat`）。
    - `HooksDns.cpp` 的 `HookedGetAddrInfoExW` 必须通过 `FakeAddrInfoExNode` 覆盖 `ADDRINFOEXW` ~ `ADDRINFOEX7`（切勿退回仅分配基础 `ADDRINFOEXW`，否则会导致 `webio.dll` 越界读 `ai_fqdn` 触发 `0xC0000409` 崩溃，例如 Steam 登录闪退）。
 4. **管道权限与 UI 线程安全**：
-   - `AppProxy_Ui_<pid>` 遥测管道保持当前登录用户 ACL（`NamedPipeServerStreamAcl`）；**切勿**对 `AppProxy_Log_<pid>` 施加拒绝低完整性/AppContainer 令牌的窄 ACL，以免阻断 Chromium/Edge/Electron 沙盒渲染/网络子进程日志上报。
-   - `MainViewModel` 中 `_connectionIndex` 与 WPF 绑定属性仅允许在 UI 线程访问，后台管道回调统一经 `_pendingConnectionOps` FIFO 队列入队并在 `OnFlushTimerTick` 刷盘。
+   - `AppProxy_Ui_<pid>` 遥测管道（`BridgeUiTelemetryServer.cs`）保持当前登录用户 ACL（`NamedPipeServerStreamAcl`）；**切勿**对 `AppProxy_Log_<pid>`（`NativeLogPipeReceiver.cs`）施加拒绝低完整性/AppContainer 令牌的窄 ACL，以免阻断 Chromium/Edge/Electron 沙盒渲染/网络子进程日志上报。
+   - `MainViewModel.Monitor.cs` 中 `_connectionIndex` 与 WPF 绑定属性仅允许在 UI 线程访问，后台管道回调统一经 `_pendingConnectionOps` FIFO 队列入队并在 `OnFlushTimerTick` 刷盘。
 5. **桥接启动兼容与打包数据注意**：
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。

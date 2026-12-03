@@ -1,0 +1,278 @@
+using System.Collections.Concurrent;
+using AppProxy.Core.Models;
+using AppProxy.Core.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AppProxy.UI.ViewModels;
+
+public partial class MainViewModel
+{
+    private readonly record struct ConnectionQueueItem(BridgeConnectionDto? Upsert, uint DisconnectBridgePid)
+    {
+        public bool IsDisconnect => Upsert is null;
+        public static ConnectionQueueItem ForUpsert(BridgeConnectionDto dto) => new(dto, 0);
+        public static ConnectionQueueItem ForDisconnect(uint bridgePid) => new(null, bridgePid);
+    }
+
+    private readonly ConcurrentQueue<ConnectionQueueItem> _pendingConnectionOps = new();
+    private readonly ConcurrentQueue<ProcessEventRecord> _pendingEvents = new();
+    // _connectionIndex and Connections must only be mutated on the UI thread via ProcessPendingConnectionOpsBatch / ClearConnections.
+    private readonly Dictionary<(uint BridgePid, long Id), ConnectionRecord> _connectionIndex = new();
+    private int _bridgeSummaryDirty;
+
+    [ObservableProperty]
+    private int _selectedMonitorTabIndex;
+
+    [ObservableProperty]
+    private string _connectionSearchText = string.Empty;
+
+    [ObservableProperty]
+    private string _connectionStatusFilter = "All";
+
+    [ObservableProperty]
+    private string _eventCategoryFilter = "All";
+
+    [ObservableProperty]
+    private bool _hasActiveMonitorFilter;
+
+    [ObservableProperty]
+    private string _bridgeStatusText = "独立后台桥接就绪 (按需随应用启动)";
+
+    [ObservableProperty]
+    private int _activeBridgesCount;
+
+    [ObservableProperty]
+    private bool _hasActiveBridges;
+
+    [ObservableProperty]
+    private int _activeConnectionsCount;
+
+    [ObservableProperty]
+    private string _totalBytesUpFormatted = "0 B";
+
+    [ObservableProperty]
+    private string _totalBytesDownFormatted = "0 B";
+
+    partial void OnConnectionSearchTextChanged(string value) => ApplyMonitorFilters();
+    partial void OnConnectionStatusFilterChanged(string value) => ApplyMonitorFilters();
+    partial void OnEventCategoryFilterChanged(string value) => ApplyMonitorFilters();
+
+    private void RefreshBridgeSummary()
+    {
+        var bridges = _launcher.ActiveBridges;
+        int totalActive = bridges.Sum(b => b.ActiveConnections);
+        ActiveBridgesCount = bridges.Count;
+        HasActiveBridges = bridges.Count > 0;
+        ActiveConnectionsCount = totalActive;
+
+        var runningAccountIds = new HashSet<Guid>();
+        foreach (BridgeStatusDto bridge in bridges)
+        {
+            if (bridge.Alive && bridge.AccountId.HasValue)
+            {
+                runningAccountIds.Add(bridge.AccountId.Value);
+            }
+        }
+
+        foreach (AppProfile app in Apps)
+        {
+            foreach (BrowserAccountProfile account in app.BrowserAccounts)
+            {
+                account.IsRunning = runningAccountIds.Contains(account.Id);
+            }
+        }
+
+        if (bridges.Count == 0)
+        {
+            BridgeStatusText = "独立后台桥接就绪 (按需随应用启动)";
+        }
+        else if (bridges.Count == 1)
+        {
+            var b = bridges.First();
+            string endpoint = b.PortV6 != 0
+                ? $"127.0.0.1:{b.PortV4} | [::1]:{b.PortV6}"
+                : $"127.0.0.1:{b.PortV4}";
+            BridgeStatusText = $"后台桥接 #{b.BridgePid} ({b.AppName}) · {endpoint}";
+        }
+        else
+        {
+            BridgeStatusText = $"后台桥接运行中: {bridges.Count} 个独立实例";
+        }
+    }
+
+    private void RefreshTrafficTotals()
+    {
+        long totalUp = 0;
+        long totalDown = 0;
+        foreach (var conn in Connections)
+        {
+            totalUp += conn.BytesUp;
+            totalDown += conn.BytesDown;
+        }
+        TotalBytesUpFormatted = ConnectionRecord.FormatBytes(totalUp);
+        TotalBytesDownFormatted = ConnectionRecord.FormatBytes(totalDown);
+    }
+
+    private void MarkBridgeConnectionsClosed(uint bridgePid)
+    {
+        foreach (var kv in _connectionIndex)
+        {
+            if (kv.Key.BridgePid == bridgePid &&
+                (kv.Value.RawStatus == "Connecting" || kv.Value.RawStatus == "Active"))
+            {
+                kv.Value.UpdateState("Closed");
+            }
+        }
+    }
+
+    private bool FilterConnectionPredicate(object obj)
+    {
+        if (obj is not ConnectionRecord conn) return false;
+
+        if (!string.Equals(ConnectionStatusFilter, "All", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(conn.Status, ConnectionStatusFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(ConnectionSearchText)) return true;
+        return conn.ProcessName.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               conn.TargetDisplay.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               conn.FakeIp.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               conn.ProxyName.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               conn.Protocol.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               conn.Status.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               conn.ErrorMessage.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool FilterProcessEventPredicate(object obj)
+    {
+        if (obj is not ProcessEventRecord ev) return false;
+
+        if (!string.Equals(EventCategoryFilter, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            bool categoryMatch = EventCategoryFilter switch
+            {
+                "Injection" => ev.EventType is "Launched" or "Injected" or "HookInit" or "ChildSpawned",
+                "Network" => ev.EventType is "ConnectRedirect" or "NetworkChanged" or "XrayCore",
+                "Dns" => ev.EventType is "DnsResolved" or "DnsFakeIp",
+                "Issue" => ev.EventType is "Warning" or "JobCleanup" or "Error",
+                _ => true
+            };
+            if (!categoryMatch) return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(ConnectionSearchText)) return true;
+        return ev.EventType.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               ev.ProcessName.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               ev.Arch.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               ev.Message.Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase) ||
+               ev.Pid.ToString().Contains(ConnectionSearchText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ApplyMonitorFilters()
+    {
+        HasActiveMonitorFilter =
+            !string.IsNullOrWhiteSpace(ConnectionSearchText) ||
+            !string.Equals(ConnectionStatusFilter, "All", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(EventCategoryFilter, "All", StringComparison.OrdinalIgnoreCase);
+        FilteredConnections.Refresh();
+        FilteredProcessEvents.Refresh();
+    }
+
+    [RelayCommand]
+    private void ResetMonitorFilters()
+    {
+        ConnectionSearchText = string.Empty;
+        ConnectionStatusFilter = "All";
+        EventCategoryFilter = "All";
+    }
+
+    internal void EnqueueConnectionUpsert(BridgeConnectionDto dto) =>
+        _pendingConnectionOps.Enqueue(ConnectionQueueItem.ForUpsert(dto));
+
+    internal void EnqueueBridgeDisconnect(uint bridgePid)
+    {
+        _pendingConnectionOps.Enqueue(ConnectionQueueItem.ForDisconnect(bridgePid));
+        Volatile.Write(ref _bridgeSummaryDirty, 1);
+    }
+
+    internal int ProcessPendingConnectionOpsBatch(int maxItems = 128)
+    {
+        int processed = 0;
+        while (processed < maxItems && _pendingConnectionOps.TryDequeue(out var item))
+        {
+            if (item.IsDisconnect)
+            {
+                MarkBridgeConnectionsClosed(item.DisconnectBridgePid);
+            }
+            else
+            {
+                BridgeConnectionDto dto = item.Upsert!;
+                var key = (dto.BridgePid, dto.Id);
+                if (_connectionIndex.TryGetValue(key, out var existing))
+                {
+                    existing.ApplySnapshot(dto.Status, dto.LatencyMs, dto.BytesUp, dto.BytesDown, dto.ErrorMessage);
+                    existing.SyncToUi();
+                }
+                else
+                {
+                    var rec = dto.ToRecord();
+                    rec.SyncToUi();
+                    _connectionIndex[key] = rec;
+                    Connections.Insert(0, rec);
+                }
+            }
+            processed++;
+        }
+
+        while (Connections.Count > 2000)
+        {
+            var last = Connections[^1];
+            _connectionIndex.Remove((last.BridgePid, last.Id));
+            Connections.RemoveAt(Connections.Count - 1);
+        }
+
+        return processed;
+    }
+
+    private void OnFlushTimerTick(object? sender, EventArgs e)
+    {
+        ProcessPendingConnectionOpsBatch(128);
+
+        int evAdded = 0;
+        while (evAdded < 64 && _pendingEvents.TryDequeue(out var ev))
+        {
+            ProcessEvents.Insert(0, ev);
+            evAdded++;
+        }
+        while (ProcessEvents.Count > 2000)
+        {
+            ProcessEvents.RemoveAt(ProcessEvents.Count - 1);
+        }
+
+        foreach (var conn in Connections)
+        {
+            conn.SyncToUi();
+        }
+
+        RefreshTrafficTotals();
+        Interlocked.Exchange(ref _bridgeSummaryDirty, 0);
+        RefreshBridgeSummary();
+    }
+
+    [RelayCommand]
+    private void ClearConnections()
+    {
+        _connectionIndex.Clear();
+        Connections.Clear();
+        RefreshTrafficTotals();
+    }
+
+    [RelayCommand]
+    private void ClearProcessEvents()
+    {
+        ProcessEvents.Clear();
+    }
+}

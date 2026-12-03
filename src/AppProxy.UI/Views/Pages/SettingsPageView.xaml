@@ -1,0 +1,705 @@
+<UserControl x:Class="AppProxy.UI.Views.Pages.SettingsPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <Grid>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+            <StackPanel MaxWidth="980" HorizontalAlignment="Stretch">
+                <StackPanel Margin="0,0,0,14">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="系统设置" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
+                        <Border Style="{StaticResource PillBadgeStyle}" Margin="10,0,0,0">
+                            <TextBlock Text="{Binding AppVersionDisplay}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="个性化界面主题、配置测速探测目标、物理出口隔离策略、托管 Xray-core 内核与便携运行环境"
+                               Style="{StaticResource PageSubtitleTextStyle}" />
+                </StackPanel>
+
+                <!-- Quick Runtime Overview Strip -->
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Overview Tile 1: Xray-core -->
+                    <Border Grid.Column="0" CornerRadius="10" Padding="13,11" BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="Xray-core 托管内核" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding XrayCoreBadgeText}" FontSize="14.5" FontWeight="Bold" Margin="0,5,0,2" TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="仅开放原生 SOCKS5 / HTTP / HTTPS" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsXrayCoreAvailable}" Value="True">
+                                                <Setter Property="Text" Value="已解锁 VLESS / REALITY / TLS" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Overview Tile 2: Global TUN Isolation -->
+                    <Border Grid.Column="2" CornerRadius="10" Padding="13,11" BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Ok">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Warning">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Ok">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Warning">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="全局 TUN 出口隔离" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding OutboundShortStatus}" FontSize="14.5" FontWeight="Bold" Margin="0,5,0,2" TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Ok">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Warning">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding OutboundTunBadgeText}"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Overview Tile 3: Portable Environment -->
+                    <Border Grid.Column="4"
+                            CornerRadius="10"
+                            Padding="13,11"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource SemanticTealBorderBrush}"
+                            Background="{DynamicResource SemanticTealBgBrush}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{DynamicResource SemanticTealBrush}" />
+                                <TextBlock Text="便携运行环境" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding AppVersionDisplay, StringFormat='AppProxy {0}'}"
+                                       FontSize="14.5"
+                                       FontWeight="Bold"
+                                       Margin="0,5,0,2"
+                                       Foreground="{DynamicResource SemanticTealBrush}" />
+                            <TextBlock Text="相对目录 data\ 独立便携存储"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Appearance Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="38"
+                                Height="38"
+                                CornerRadius="9"
+                                Margin="0,0,14,0"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource SemanticPurpleBorderBrush}"
+                                Background="{DynamicResource SemanticPurpleBgBrush}">
+                            <ui:SymbolIcon Symbol="Options24" FontSize="19" Foreground="{DynamicResource SemanticPurpleBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="深色外观主题" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="切换 Windows 11 Fluent 深色 / 浅色界面主题与语义徽章配色"
+                                       FontSize="12"
+                                       Margin="0,2,0,0"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <ui:ToggleSwitch Grid.Column="2"
+                                         IsChecked="{Binding IsDarkTheme, Mode=TwoWay}"
+                                         VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- Probe Target Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <Border Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
+                                    Background="{DynamicResource SemanticInfoBgBrush}">
+                                <ui:SymbolIcon Symbol="Globe24" FontSize="19" Foreground="{DynamicResource SemanticInfoBrush}" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="代理测速目标" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="用于评估代理节点 TCP + 隧道握手真实延迟的探测目标主机与端口"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Grid Margin="52,0,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox Grid.Column="0"
+                                        Text="{Binding TestProbeHost, UpdateSourceTrigger=LostFocus}"
+                                        PlaceholderText="www.gstatic.com" />
+                            <ui:TextBox Grid.Column="2"
+                                        Text="{Binding TestProbePort, UpdateSourceTrigger=LostFocus}"
+                                        PlaceholderText="80" />
+                            <ui:Button Grid.Column="4"
+                                       Content="保存设置"
+                                       Appearance="Primary"
+                                       Command="{Binding SaveConfigurationCommand}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Global TUN Bypass Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticSuccessBorderBrush}"
+                                    Background="{DynamicResource SemanticSuccessBgBrush}">
+                                <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="19" Foreground="{DynamicResource SemanticSuccessBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="全局 TUN 网卡隔离 (防双重代理)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Border Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <Border.Style>
+                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding BypassGlobalTun}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock FontSize="10.5" FontWeight="SemiBold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="已关闭" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding BypassGlobalTun}" Value="True">
+                                                            <Setter Property="Text" Value="已开启" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                    <Border Margin="6,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Background="{DynamicResource SemanticWarningBgBrush}"
+                                            BorderBrush="{DynamicResource SemanticWarningBorderBrush}">
+                                        <Border.Style>
+                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasActiveTun}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="检测到活跃 TUN" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SemanticWarningBrush}" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="连接上游代理与节点测速时自动绕过 v2rayN / Clash 等全局 TUN 虚拟网卡，并在网线拔插或切换 Wi-Fi 时自动故障转移"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ui:ToggleSwitch Grid.Column="2"
+                                             IsChecked="{Binding BypassGlobalTun, Mode=TwoWay}"
+                                             VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Grid Margin="52,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0"
+                                      ItemsSource="{Binding OutboundInterfaceChoices}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Id"
+                                      SelectedValue="{Binding PreferredOutboundInterface, Mode=TwoWay}"
+                                      IsEnabled="{Binding BypassGlobalTun}" />
+                            <ui:Button Grid.Column="2"
+                                       Content="刷新网卡"
+                                       Icon="{ui:SymbolIcon ArrowSync24}"
+                                       Appearance="Secondary"
+                                       Command="{Binding RefreshOutboundInterfacesCommand}" />
+                        </Grid>
+
+                        <Border Margin="52,10,0,0" CornerRadius="8" Padding="12,9" BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource InputSurfaceBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SubtleDividerBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Ok">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Warning">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Ok">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Warning">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding OutboundHeadline}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Ok">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding OutboundStatusLevel}" Value="Warning">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="{Binding OutboundTunBadgeText}"
+                                           FontSize="11.5"
+                                           Margin="16,3,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Xray-core Managed Sidecar Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticPurpleBorderBrush}"
+                                    Background="{DynamicResource SemanticPurpleBgBrush}">
+                                <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="19" Foreground="{DynamicResource SemanticPurpleBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Xray-core 托管内核 (可选 · 支持 VLESS / REALITY)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Border Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding XrayCoreBadgeText}" FontSize="11" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="未配置时仅开放原生 SOCKS5 / HTTP / HTTPS；配置或一键下载 xray.exe 后可解锁 VLESS + REALITY / TLS 节点并继承全局 TUN 绕过"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="52,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox Grid.Column="0"
+                                        Text="{Binding XrayCorePath, UpdateSourceTrigger=LostFocus}"
+                                        PlaceholderText="留空自动探测 data\cores\xray.exe，或点击右侧浏览指定路径" />
+                            <ui:Button Grid.Column="2"
+                                       Content="浏览..."
+                                       Icon="{ui:SymbolIcon FolderOpen24}"
+                                       Appearance="Secondary"
+                                       Click="OnBrowseXrayCoreClick" />
+                            <ui:Button Grid.Column="4"
+                                       Content="清除"
+                                       Appearance="Secondary"
+                                       Command="{Binding ClearXrayCorePathCommand}" />
+                        </Grid>
+
+                        <WrapPanel Margin="52,10,0,0" Orientation="Horizontal">
+                            <ui:Button Icon="{ui:SymbolIcon ArrowDownload24}"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding DownloadXrayCoreCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Content" Value="一键下载 Xray-core" />
+                                        <Setter Property="Appearance" Value="Primary" />
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsXrayCoreAvailable}" Value="True">
+                                                <Setter Property="Content" Value="更新 Xray-core" />
+                                                <Setter Property="Appearance" Value="Secondary" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="取消下载"
+                                       Appearance="Secondary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding CancelDownloadXrayCoreCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="检测状态"
+                                       Icon="{ui:SymbolIcon ArrowSync24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding RefreshXrayCoreStatusCommand}" />
+                            <ui:Button Content="打开内核目录"
+                                       Icon="{ui:SymbolIcon FolderOpen24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,0,4"
+                                       Command="{Binding OpenXrayCoreDirectoryCommand}" />
+                        </WrapPanel>
+
+                        <StackPanel Margin="52,8,0,0">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <ProgressBar Height="6"
+                                         Minimum="0"
+                                         Maximum="100"
+                                         Value="{Binding XrayDownloadProgressPercent, Mode=OneWay}" />
+                            <TextBlock Text="{Binding XrayDownloadStatusText}"
+                                       FontSize="11.5"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <!-- High-Contrast Xray-core Status Callout -->
+                        <Border Margin="52,10,0,0" CornerRadius="8" Padding="12,10" BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding XrayCoreHeadline}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="{Binding XrayCoreDetailText}"
+                                           FontSize="11.5"
+                                           FontFamily="Consolas"
+                                           Margin="16,4,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Portable Config Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticTealBorderBrush}"
+                                    Background="{DynamicResource SemanticTealBgBrush}">
+                                <ui:SymbolIcon Symbol="FolderOpen24" FontSize="19" Foreground="{DynamicResource SemanticTealBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="应用数据与配置文件位置" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="配置 (config.json)、浏览器隔离 (profiles\)、日志 (logs\) 与托管内核 (cores\) 均保存在程序相对目录 data\ 下"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button Content="打开数据目录"
+                                           Icon="{ui:SymbolIcon FolderOpen24}"
+                                           Appearance="Secondary"
+                                           Margin="0,0,8,0"
+                                           Command="{Binding OpenDataDirectoryCommand}" />
+                                <ui:Button Content="复制路径"
+                                           Icon="{ui:SymbolIcon Copy24}"
+                                           Appearance="Secondary"
+                                           Command="{Binding CopyConfigFilePathCommand}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Margin="52,12,0,0"
+                                CornerRadius="8"
+                                Padding="12,9"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource SubtleDividerBrush}"
+                                Background="{DynamicResource InputSurfaceBgBrush}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding ConfigFilePath}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           FontFamily="Consolas"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding DataDirectoryPath, StringFormat='数据根目录: {0}'}"
+                                           FontSize="11.5"
+                                           FontFamily="Consolas"
+                                           Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <ui:InfoBar Title="独立桥接与进程生命周期说明"
+                            IsOpen="True"
+                            IsClosable="False"
+                            Severity="Informational"
+                            Message="AppProxy 为每个启动的应用分配独立后台桥接进程（AppProxy.Bridge.exe），挂起目标主线程并在 OEP 注入 x86/x64 Hook DLL，拦截 Winsock、Fake-IP DNS 与子进程继承；关闭 UI 窗口不影响已启动的代理应用，目标应用进程树全部退出后对应后台桥接进程自动释放。" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>
