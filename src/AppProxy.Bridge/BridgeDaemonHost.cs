@@ -24,6 +24,12 @@ internal sealed class BridgeDaemonHost : IDisposable
 
         [JsonPropertyName("error")]
         public string? Error { get; set; }
+
+        [JsonPropertyName("errorCode")]
+        public string? ErrorCode { get; set; }
+
+        [JsonPropertyName("win32Error")]
+        public uint Win32Error { get; set; }
     }
 
     private const uint SessionId = 1;
@@ -167,6 +173,13 @@ internal sealed class BridgeDaemonHost : IDisposable
             return false;
         }
 
+        TargetCompatibilityResult compat = TargetCompatibilityInspector.Inspect(_request.ExePath);
+        if (compat.Severity == TargetCompatibilitySeverity.Blocked)
+        {
+            FailHandshake(sendHandshake, $"{compat.Summary}\n\n{compat.Detail}");
+            return false;
+        }
+
         if (AppProfile.IsSupportedBrowserExe(_request.ExePath) &&
             !_request.AccountId.HasValue &&
             string.IsNullOrWhiteSpace(_request.ProfileDirOverride))
@@ -240,6 +253,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         if (_request.BypassLan) flags |= NativeSessionFlags.BypassLan;
         if (_request.InjectChildren) flags |= NativeSessionFlags.InjectChildren;
         if (_request.IgnoreSystemProxy) flags |= NativeSessionFlags.IgnoreSystemProxy;
+        if (_request.BlockPublicUdp) flags |= NativeSessionFlags.BlockPublicUdp;
         return flags;
     }
 
@@ -421,7 +435,12 @@ internal sealed class BridgeDaemonHost : IDisposable
         if (exitCode != 0 || result is null || !result.Ok)
         {
             string errMsg = result?.Error ?? (string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
-            FailHandshake(sendHandshake, $"Launch injection failed: {errMsg.Trim()}");
+            string formattedErr = TargetCompatibilityInspector.FormatInjectorFailure(
+                result?.ErrorCode,
+                result?.Win32Error ?? 0,
+                errMsg,
+                _request.ExePath);
+            FailHandshake(sendHandshake, formattedErr);
             return (false, null, 0);
         }
 

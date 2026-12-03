@@ -519,6 +519,10 @@
                                                                 <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
                                                                 <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
                                                             </DataTrigger>
+                                                            <DataTrigger Binding="{Binding EventType}" Value="UdpBlocked">
+                                                                <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                                            </DataTrigger>
                                                             <DataTrigger Binding="{Binding EventType}" Value="Error">
                                                                 <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
                                                                 <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
@@ -562,6 +566,9 @@
                                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding EventType}" Value="JobCleanup">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding EventType}" Value="UdpBlocked">
                                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding EventType}" Value="Error">

@@ -31,7 +31,8 @@
         { "name": "BypassLan", "cppName": "FLAG_BYPASS_LAN", "bit": 1 },
         { "name": "InjectChildren", "cppName": "FLAG_INJECT_CHILDREN", "bit": 2 },
         { "name": "DirectMode", "cppName": "FLAG_DIRECT_MODE", "bit": 3 },
-        { "name": "IgnoreSystemProxy", "cppName": "FLAG_IGNORE_SYSTEM_PROXY", "bit": 4 }
+        { "name": "IgnoreSystemProxy", "cppName": "FLAG_IGNORE_SYSTEM_PROXY", "bit": 4 },
+        { "name": "BlockPublicUdp", "cppName": "FLAG_BLOCK_PUBLIC_UDP", "bit": 5 }
       ]
     },
     {

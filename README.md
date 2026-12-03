@@ -20,7 +20,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
 - **Winsock & 异步 Socket 拦截**：
   - Hook `connect`、`WSAConnect`、`WSAConnectByNameW/A`、`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER -> ConnectEx)`、`getpeername`、`closesocket`。
   - 兼容阻塞、非阻塞（`FIONBIO`）、`WSAEventSelect` 及 `ConnectEx` + IOCP 模型（支持 Chromium/Electron、Go、Node.js、Python、.NET、cURL、Git 等）。
-  - 针对 Fake-IP 与远程 DNS 模式下的 UDP/QUIC 发包及 UDP:53 返回快速失败（`WSAECONNREFUSED`），促使浏览器迅速回退至 TCP HTTPS。
+  - 针对 Fake-IP 与远程 DNS 模式下的 UDP/QUIC 发包及 UDP:53 返回快速失败（`WSAECONNREFUSED`），促使浏览器迅速回退至 TCP HTTPS；支持按应用开启 `BlockPublicUdp` 严格阻断公网 UDP（防 WebRTC/直连 IP 泄漏），并在监控面板上报限频 `UdpBlocked` 事件。
 - **远程 DNS 解析 / Fake-IP (`198.18.0.0/15` 与 `fd98:0018::/96`)**：
   - Hook `getaddrinfo`、`GetAddrInfoW`、`GetAddrInfoExW`、`gethostbyname` 与对应的 `freeaddrinfo*`。
   - `GetAddrInfoExW` / `FreeAddrInfoExW` 完整兼容 `AI_EXTENDED` 扩展结构体（`ADDRINFOEX2W` ~ `ADDRINFOEX7`，通过全零超集结构 `FakeAddrInfoExNode` 与双架构 `static_assert` 偏移校验，正确填充 `ai_version` / `ai_fqdn` / `ai_canonname` / `ai_ttl`），彻底兼容依赖 WinHTTP / `webio.dll` 的应用（如 Steam WebSocket CM）。
@@ -31,6 +31,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - UI 遥测命名管道（`AppProxy_Ui_<pid>`）通过 `PipeSecurity` ACL 限制仅当前登录用户可连接，防止同机其他用户窃听连接目标与事件日志。
   - UI 监控面板采用有序 FIFO 队列在 UI 线程统一批量刷盘连接更新与桥接断开事件，避免高并发下的跨线程竞争。
   - 跨进程共享内存布局由 `src/protocol/shared_layout.json` 单一真相源自动生成 C++（`SharedLayout.g.h`）与 C#（`SharedLayout.g.cs`），并在连接阶段校验 `magic`、`version`、64 位 `LayoutHash` 与结构体总字节数，ABI 不匹配时立即报错并安全降级。
+  - 通过 `TargetCompatibilityInspector` 与注入器结构化错误码前置识别 Microsoft Store/UWP（AppContainer）、PPL 受保护进程与管理员提权应用并输出清晰中文排查指引，配合 `ArchitectureGuardTests` 自动化守卫零 WPF 耦合、原生四端版本号及双管道 ACL 边界。
 - **C# .NET 8 WPF Fluent UI**：
   - 应用管理：支持拖放 `.exe` 或应用快捷方式（`.lnk`，自动解析 Squirrel/Electron `Update.exe` 目标）自动提取图标、启动参数、工作目录与 PE 架构识别；顶部提供**4 栏运行时概览卡片**（应用数与 x64/x86 分布、代理绑定汇总、DNS/隔离策略、实时活跃桥接联动）及**按绑定策略 / PE 架构组合筛选与搜索**；支持**最大运行实例数上限**配置、**浏览器强制多账户独立 Profile 与专属代理绑定**（支持 Chrome / Edge / Brave / Vivaldi / Opera / Chromium 的 `--user-data-dir` 与 Firefox / LibreWolf / Waterfox / Floorp / Zen 的 `-profile -no-remote`，浏览器不再支持直接启动，每个账户拥有独立数据目录 `data\profiles\<Browser>\accounts\<Account>`、独立绑定代理节点并支持同时并行多开，旧版单目录配置启动时自动迁移至 `account1`）与**一键生成应用或账户桌面快捷方式**（免打开 UI 双击直启代理）。
   - 代理节点管理：支持 SOCKS5（含 RFC 1929 认证）、HTTP / HTTPS CONNECT（含 Basic 认证），配置 `xray-core` 后额外开放 **VLESS**（REALITY / TLS / Vision / TCP / WS / gRPC / HTTPUpgrade / XHTTP）；顶部展示**4 栏概览条与 Xray-core 就绪快捷状态徽章**，工具栏支持**全选、关键字搜索、按协议筛选与按默认/延迟/名称排序**，勾选节点后自动展开**上下文批量操作栏**（导出选中、测速选中、查出口选中、删除选中）。支持**添加/编辑弹窗顶部粘贴单条链接快速填充**（`ProxyEditDialog` 直接粘贴 `socks5://` / `http(s)://` / `vless://` / `host:port:user:pass` 等自动解析填表）、**多格式批量导入 / 双栏勾选导出**（`ProxyBatchExportDialog` 支持左侧清单勾选/搜索/全选反选 + 右侧 URI / JSON 实时预览与保存）、**节点落地出口 IP / 国家地区与运营商检测**（经代理隧道直连并绕过全局 TUN，点击出口徽章就地复制且优先采用 Win32 原生剪贴板 API 避免卡顿），以及节点卡片右侧**一键复制单节点链接**与**一键克隆已有节点**。
@@ -77,6 +78,7 @@ AppProxy.sln
    - 为应用绑定目标代理节点（或选择 `Direct` 直连）。
 3. **关键应用选项说明**：
    - **忽略系统代理（`IgnoreSystemProxy`，推荐保持开启）**：即使 Windows 当前开启了全局系统代理（如 Clash / v2rayN）、配置了 `HTTP_PROXY` 环境变量或开启了全局 TUN 虚拟网卡，经 AppProxy 启动的应用也会忽略它们（配合「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`，默认开启）」自动或手动绑定物理出口网卡，并在网线拔插、切换 Wi-Fi 或 DHCP 换 IP 时自动故障转移；即使应用绑定 `Direct` 直连，在检测到活跃 TUN 时也会经物理网卡直连分流），只走 AppProxy 指定链路。
+   - **严格阻断公网 UDP（`BlockPublicUdp`，默认关闭）**：AppProxy 仅代理 TCP 流量；开启后将拒绝除回环与局域网外的公网 UDP 出站（返回 `WSAECONNREFUSED` 并上报限频 `UdpBlocked` 监控事件），防止 WebRTC STUN/TURN 等直连公网 IP 的 UDP 请求暴露真实 IP。游戏/VoIP 等依赖纯 UDP 的应用请保持关闭。
    - **远程 DNS（`RemoteDns`，推荐保持开启）**：启用 Fake-IP，防止本地 DNS 泄漏。
    - **绕过局域网（`BypassLan`）**：私网与回环地址直连，避免内网访问失败（Fake-IP 网段永远不会被绕过）。
    - **注入子进程（`InjectChildren`）**：自动向应用派生的所有子进程（含跨位数子进程）继承代理拦截。
@@ -178,12 +180,24 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **99 项**自动化测试（覆盖核心单元、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析与端到端 HTTP 测速探测（`XrayCoreTests`）、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **115 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析与端到端 HTTP 测速探测（`XrayCoreTests`）、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
-## 已知限制
+## UDP / QUIC 注意事项与已知边界
 
-- 受 Windows 系统安全机制保护的 **Protected Process Light (PPL)** 系统进程或 **UWP / Microsoft Store AppContainer** 沙盒应用会拦截用户态注入。
-- 当前版本转发 TCP 流量；UDP 流量不走代理隧道。
+### 1. UDP / QUIC 流量注意事项
+- **仅转发 TCP，不代理 UDP 隧道**：AppProxy 当前在本地桥接器中仅承接 TCP 连接（SOCKS5 TCP / HTTP CONNECT / Xray TCP），**不会**通过 SOCKS5 `UDP ASSOCIATE` 或其他隧道转发 UDP 数据包。
+- **默认 QUIC / DNS 快速回退机制**：
+  - 在「远程 DNS（`RemoteDns`）」开启且非直连模式下，Hook 层会对发往 **Fake-IP 网段（`198.18.0.0/15` / `fd98:0018::/96`）的 UDP/QUIC 发包**以及 **UDP 53 端口 DNS 查询**立即返回 `WSAECONNREFUSED`；
+  - 这会促使浏览器（Chromium / Firefox）与 HTTP/3 客户端迅速放弃 QUIC 并回退至 **TCP HTTPS** 走代理隧道，同时监控面板会记录限频的 `UdpBlocked` 事件（同目标 5 秒节流一次）便于排查。
+- **直连公网 IP 的 UDP 泄漏风险与 `BlockPublicUdp` 开关**：
+  - 默认情况下，如果应用**不经过域名解析**而直接向真实公网 IP 发送 UDP（例如 WebRTC STUN/TURN 探测、P2P 节点发现、部分音视频或游戏流量），Hook 层会放行直连以避免误断正常功能；
+  - 若你在高隐私场景下希望**杜绝 WebRTC 或直连公网 UDP 暴露本机真实出口 IP**，请在对应应用的「配置应用 → 严格阻断公网 UDP（`BlockPublicUdp`）」中开启该选项：开启后除回环地址（`127.0.0.0/8` / `::1`）和局域网地址（需配合 `BypassLan`）外，所有公网 UDP 出站都会被快速拒绝并上报 `UdpBlocked`。
+- **不适用场景**：
+  - 强依赖 UDP 的联机游戏加速、VoIP 语音通话、WireGuard / QUIC-only 等无法回退到 TCP 的应用，不适合仅通过 AppProxy 代理（开启 `BlockPublicUdp` 会直接中断这类 UDP 通信），请改用支持全局 TUN 或完整 UDP 转发的工具。
+
+### 2. Windows 注入兼容性边界
+- **Microsoft Store / UWP（AppContainer）与 PPL 系统进程**：受 Windows 内核安全机制保护的 **Protected Process Light (PPL)** 系统进程及 `\WindowsApps\` 下的 **UWP / Microsoft Store AppContainer** 沙盒应用会拦截用户态注入。`TargetCompatibilityInspector` 会在编辑与启动前识别这些目标并阻断提示，请改用官网提供的独立桌面安装包版本。
+- **需要管理员权限的目标应用**：若目标 EXE 清单声明了 `requireAdministrator` / `highestAvailable`，普通权限启动的 AppProxy 将在编辑弹窗给出提权提示，或在启动时将 `ERROR_ELEVATION_REQUIRED (740)` / `PPL_PROTECTED` / `ACCESS_DENIED (5)` 映射为明确中文排查建议（通常以管理员身份运行 AppProxy 即可解决提权应用注入）。
 
 ## 开源协议
 

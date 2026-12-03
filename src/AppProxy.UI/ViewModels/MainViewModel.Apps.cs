@@ -248,7 +248,12 @@ public partial class MainViewModel
             app.EnsureProfileRootFolderName();
         }
         AddOrUpdateApp(app);
-        if (isBrowser)
+        TargetCompatibilityResult compat = TargetCompatibilityInspector.Inspect(resolved.TargetExePath);
+        if (compat.Severity != TargetCompatibilitySeverity.Ok)
+        {
+            StatusMessage = $"已添加 {app.Name}（兼容性提示: {compat.Summary}）";
+        }
+        else if (isBrowser)
         {
             StatusMessage = $"已添加浏览器 {app.Name}，请点击「添加账户」创建独立账户并绑定代理节点后启动。";
         }

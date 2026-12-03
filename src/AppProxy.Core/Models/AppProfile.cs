@@ -73,6 +73,9 @@ public partial class AppProfile : ObservableObject
     [ObservableProperty]
     private bool _ignoreSystemProxy = true;
 
+    [ObservableProperty]
+    private bool _blockPublicUdp;
+
     private int _maxInstances = 1;
 
     public int MaxInstances
@@ -271,6 +274,7 @@ public partial class AppProfile : ObservableObject
             BypassLan = BypassLan,
             InjectChildren = InjectChildren,
             IgnoreSystemProxy = IgnoreSystemProxy,
+            BlockPublicUdp = BlockPublicUdp,
             MaxInstances = MaxInstances,
             IsolateProfileDir = IsolateProfileDir,
             ProfileRootFolderName = ProfileRootFolderName,

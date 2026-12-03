@@ -11,6 +11,7 @@ bool InjectSuspendedProcessAtOep(
     HANDLE hProcess,
     HANDLE hThread,
     const std::wstring& dllPath,
-    std::string& outError);
+    std::string& outError,
+    DWORD* outWin32Error = nullptr);
 
 } // namespace AppProxy::Injector

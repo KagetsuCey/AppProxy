@@ -32,6 +32,9 @@ public sealed class BridgeLaunchRequest
     [JsonPropertyName("ignoreSystemProxy")]
     public bool IgnoreSystemProxy { get; set; } = true;
 
+    [JsonPropertyName("blockPublicUdp")]
+    public bool BlockPublicUdp { get; set; }
+
     private int _maxInstances = 1;
 
     [JsonPropertyName("maxInstances")]
@@ -189,6 +192,7 @@ public sealed class BridgeLaunchRequest
                 BypassLan = app.BypassLan,
                 InjectChildren = app.InjectChildren,
                 IgnoreSystemProxy = app.IgnoreSystemProxy,
+                BlockPublicUdp = app.BlockPublicUdp,
                 MaxInstances = app.MaxInstances,
                 IsolateProfileDir = app.GetEffectiveIsolateProfileDir(),
                 AccountId = null,
@@ -227,6 +231,7 @@ public sealed class BridgeLaunchRequest
             BypassLan = app.BypassLan,
             InjectChildren = app.InjectChildren,
             IgnoreSystemProxy = app.IgnoreSystemProxy,
+            BlockPublicUdp = app.BlockPublicUdp,
             MaxInstances = 1,
             IsolateProfileDir = true,
             AccountId = account.Id,

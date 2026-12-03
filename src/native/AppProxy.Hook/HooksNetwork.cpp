@@ -3,8 +3,10 @@
 #include <MinHook.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 namespace AppProxy::Hook {
@@ -20,6 +22,9 @@ struct RedirectedSocketInfo {
 
 std::mutex g_sockMapMutex;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_redirectedSockets;
+
+std::mutex g_udpLogThrottleMutex;
+std::unordered_map<std::string, uint64_t> g_udpLogLastTickMs;
 
 using FnConnect = int(WSAAPI*)(SOCKET, const struct sockaddr*, int);
 using FnWSAConnect = int(WSAAPI*)(SOCKET, const struct sockaddr*, int, LPWSABUF, LPWSABUF, LPQOS, LPQOS);
@@ -95,20 +100,109 @@ bool IsFakeIpTarget(const sockaddr* name, int namelen) {
     return false;
 }
 
-bool ShouldBlockUdpTarget(const sockaddr* name, int namelen) {
-    if (!name) return false;
-    if (IsFakeIpTarget(name, namelen)) return true;
-
-    uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
-    if ((flags & IPC::FLAG_DIRECT_MODE) == 0 && (flags & IPC::FLAG_REMOTE_DNS) != 0) {
-        if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
-            const auto* sa4 = reinterpret_cast<const sockaddr_in*>(name);
-            if (ntohs(sa4->sin_port) == 53) return true;
-        } else if (name->sa_family == AF_INET6 && namelen >= static_cast<int>(sizeof(sockaddr_in6))) {
-            const auto* sa6 = reinterpret_cast<const sockaddr_in6*>(name);
-            if (ntohs(sa6->sin6_port) == 53) return true;
+std::string FormatSockAddr(const sockaddr* name, int namelen) {
+    if (!name) return "unknown";
+    if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
+        const auto* sa4 = reinterpret_cast<const sockaddr_in*>(name);
+        char ipBuf[INET_ADDRSTRLEN]{};
+        if (inet_ntop(AF_INET, &sa4->sin_addr, ipBuf, sizeof(ipBuf))) {
+            char out[64]{};
+            std::snprintf(out, sizeof(out), "%s:%u", ipBuf, ntohs(sa4->sin_port));
+            return out;
+        }
+    } else if (name->sa_family == AF_INET6 && namelen >= static_cast<int>(sizeof(sockaddr_in6))) {
+        const auto* sa6 = reinterpret_cast<const sockaddr_in6*>(name);
+        char ipBuf[INET6_ADDRSTRLEN]{};
+        if (inet_ntop(AF_INET6, &sa6->sin6_addr, ipBuf, sizeof(ipBuf))) {
+            char out[96]{};
+            std::snprintf(out, sizeof(out), "[%s]:%u", ipBuf, ntohs(sa6->sin6_port));
+            return out;
         }
     }
+    return "unknown";
+}
+
+void EmitUdpBlockedThrottled(const sockaddr* name, int namelen, const char* reason) {
+    std::string target = FormatSockAddr(name, namelen);
+    std::string key = target + "|" + (reason ? reason : "");
+    uint64_t nowMs = GetTickCount64();
+
+    {
+        std::lock_guard<std::mutex> lock(g_udpLogThrottleMutex);
+        if (g_udpLogLastTickMs.size() >= 256) {
+            g_udpLogLastTickMs.clear();
+        }
+        auto it = g_udpLogLastTickMs.find(key);
+        if (it != g_udpLogLastTickMs.end() && (nowMs - it->second) < 5000ULL) {
+            return;
+        }
+        g_udpLogLastTickMs[key] = nowMs;
+    }
+
+    std::string msg = target + " (" + (reason ? reason : "UDP blocked") + ")";
+    SharedBridgeClient::EmitLogEvent("UdpBlocked", msg);
+}
+
+bool ShouldBlockUdpTarget(const sockaddr* name, int namelen, const char** outReason = nullptr) {
+    if (!name) return false;
+    if (IsFakeIpTarget(name, namelen)) {
+        if (outReason) *outReason = "Fake-IP UDP/QUIC fast-fail -> TCP fallback";
+        return true;
+    }
+
+    uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
+    if ((flags & IPC::FLAG_DIRECT_MODE) != 0) {
+        return false;
+    }
+
+    if ((flags & IPC::FLAG_REMOTE_DNS) != 0) {
+        if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
+            const auto* sa4 = reinterpret_cast<const sockaddr_in*>(name);
+            if (ntohs(sa4->sin_port) == 53) {
+                if (outReason) *outReason = "UDP:53 blocked under RemoteDns";
+                return true;
+            }
+        } else if (name->sa_family == AF_INET6 && namelen >= static_cast<int>(sizeof(sockaddr_in6))) {
+            const auto* sa6 = reinterpret_cast<const sockaddr_in6*>(name);
+            if (ntohs(sa6->sin6_port) == 53) {
+                if (outReason) *outReason = "UDP:53 blocked under RemoteDns";
+                return true;
+            }
+        }
+    }
+
+    if ((flags & IPC::FLAG_BLOCK_PUBLIC_UDP) != 0) {
+        bool bypassLan = (flags & IPC::FLAG_BYPASS_LAN) != 0;
+        if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
+            const auto* sa4 = reinterpret_cast<const sockaddr_in*>(name);
+            if (ntohs(sa4->sin_port) == 0) return false;
+            uint32_t ipHost = ntohl(sa4->sin_addr.s_addr);
+            if (IsLoopbackOrZeroV4(ipHost)) return false;
+            if (bypassLan && IsPrivateOrSpecialV4(ipHost)) return false;
+            if (outReason) *outReason = "Public UDP blocked (BlockPublicUdp)";
+            return true;
+        }
+        if (name->sa_family == AF_INET6 && namelen >= static_cast<int>(sizeof(sockaddr_in6))) {
+            const auto* sa6 = reinterpret_cast<const sockaddr_in6*>(name);
+            if (ntohs(sa6->sin6_port) == 0) return false;
+            if (IN6_IS_ADDR_V4MAPPED(&sa6->sin6_addr)) {
+                const uint8_t* b = sa6->sin6_addr.s6_addr + 12;
+                uint32_t ipHost = (static_cast<uint32_t>(b[0]) << 24) |
+                                  (static_cast<uint32_t>(b[1]) << 16) |
+                                  (static_cast<uint32_t>(b[2]) << 8) |
+                                  static_cast<uint32_t>(b[3]);
+                if (IsLoopbackOrZeroV4(ipHost)) return false;
+                if (bypassLan && IsPrivateOrSpecialV4(ipHost)) return false;
+                if (outReason) *outReason = "Public UDP blocked (BlockPublicUdp)";
+                return true;
+            }
+            if (IsLoopbackOrZeroV6(sa6->sin6_addr)) return false;
+            if (bypassLan && IsPrivateOrSpecialV6(sa6->sin6_addr)) return false;
+            if (outReason) *outReason = "Public UDP blocked (BlockPublicUdp)";
+            return true;
+        }
+    }
+
     return false;
 }
 
@@ -301,7 +395,9 @@ bool TryPrepareRedirect(
 }
 
 int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
-    if (IsUdpSocket(s) && ShouldBlockUdpTarget(name, namelen)) {
+    const char* blockReason = nullptr;
+    if (IsUdpSocket(s) && ShouldBlockUdpTarget(name, namelen, &blockReason)) {
+        EmitUdpBlockedThrottled(name, namelen, blockReason);
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
@@ -321,7 +417,9 @@ int WSAAPI HookedWSAConnect(
     LPWSABUF lpCalleeData,
     LPQOS lpSQOS,
     LPQOS lpGQOS) {
-    if (IsUdpSocket(s) && ShouldBlockUdpTarget(name, namelen)) {
+    const char* blockReason = nullptr;
+    if (IsUdpSocket(s) && ShouldBlockUdpTarget(name, namelen, &blockReason)) {
+        EmitUdpBlockedThrottled(name, namelen, blockReason);
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
@@ -503,8 +601,10 @@ int WSAAPI HookedSendTo(
     int flags,
     const struct sockaddr* to,
     int tolen) {
-    if (ShouldBlockUdpTarget(to, tolen)) {
-        // Fast-fail QUIC/UDP packets to Fake-IPs and UDP port 53 when RemoteDns is enabled
+    const char* blockReason = nullptr;
+    if (ShouldBlockUdpTarget(to, tolen, &blockReason)) {
+        // Fast-fail QUIC/UDP packets and emit throttled telemetry so Monitor shows TCP fallback
+        EmitUdpBlockedThrottled(to, tolen, blockReason);
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
@@ -521,7 +621,9 @@ int WSAAPI HookedWSASendTo(
     int iTolen,
     LPWSAOVERLAPPED lpOverlapped,
     LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine) {
-    if (ShouldBlockUdpTarget(lpTo, iTolen)) {
+    const char* blockReason = nullptr;
+    if (ShouldBlockUdpTarget(lpTo, iTolen, &blockReason)) {
+        EmitUdpBlockedThrottled(lpTo, iTolen, blockReason);
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }

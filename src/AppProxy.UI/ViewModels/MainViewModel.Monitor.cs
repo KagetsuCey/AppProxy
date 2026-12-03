@@ -155,7 +155,7 @@ public partial class MainViewModel
             bool categoryMatch = EventCategoryFilter switch
             {
                 "Injection" => ev.EventType is "Launched" or "Injected" or "HookInit" or "ChildSpawned",
-                "Network" => ev.EventType is "ConnectRedirect" or "NetworkChanged" or "XrayCore",
+                "Network" => ev.EventType is "ConnectRedirect" or "NetworkChanged" or "XrayCore" or "UdpBlocked",
                 "Dns" => ev.EventType is "DnsResolved" or "DnsFakeIp",
                 "Issue" => ev.EventType is "Warning" or "JobCleanup" or "Error",
                 _ => true

@@ -56,7 +56,9 @@ bool InjectSuspendedProcessAtOep(
     HANDLE hProcess,
     HANDLE hThread,
     const std::wstring& dllPath,
-    std::string& outError) {
+    std::string& outError,
+    DWORD* outWin32Error) {
+    if (outWin32Error) *outWin32Error = 0;
     if (!hProcess || !hThread) {
         outError = "Invalid suspended process or main thread handle";
         return false;
@@ -69,6 +71,7 @@ bool InjectSuspendedProcessAtOep(
 
     auto pLoadLibraryW = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
     if (!pLoadLibraryW) {
+        if (outWin32Error) *outWin32Error = GetLastError();
         outError = "LoadLibraryW not found in kernel32.dll";
         return false;
     }
@@ -80,13 +83,16 @@ bool InjectSuspendedProcessAtOep(
     size_t dllBytes = (dllPath.size() + 1) * sizeof(wchar_t);
     LPVOID remoteBuf = VirtualAllocEx(hProcess, nullptr, dllBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remoteBuf) {
-        outError = FormatWinError("VirtualAllocEx failed", GetLastError());
+        DWORD err = GetLastError();
+        if (outWin32Error) *outWin32Error = err;
+        outError = FormatWinError("VirtualAllocEx failed", err);
         return false;
     }
 
     SIZE_T bytesWritten = 0;
     if (!WriteProcessMemory(hProcess, remoteBuf, dllPath.c_str(), dllBytes, &bytesWritten) || bytesWritten != dllBytes) {
         DWORD err = GetLastError();
+        if (outWin32Error) *outWin32Error = err;
         VirtualFreeEx(hProcess, remoteBuf, 0, MEM_RELEASE);
         outError = FormatWinError("WriteProcessMemory(DLL path) failed", err);
         return false;
@@ -97,6 +103,7 @@ bool InjectSuspendedProcessAtOep(
             hThread,
             reinterpret_cast<ULONG_PTR>(remoteBuf)) == 0) {
         DWORD err = GetLastError();
+        if (outWin32Error) *outWin32Error = err;
         VirtualFreeEx(hProcess, remoteBuf, 0, MEM_RELEASE);
         outError = FormatWinError("QueueUserAPC(LoadLibraryW) failed", err);
         return false;

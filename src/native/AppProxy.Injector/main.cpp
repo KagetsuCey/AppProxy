@@ -75,8 +75,30 @@ void PrintJsonSuccess(DWORD pid, const char* arch) {
     std::printf("{\"ok\":true,\"pid\":%lu,\"arch\":\"%s\"}\n", pid, arch);
 }
 
-void PrintJsonError(const std::string& err) {
+void PrintJsonError(const std::string& err, const char* errorCode = nullptr, DWORD win32Error = 0) {
+    if (errorCode && errorCode[0] != '\0') {
+        std::printf(
+            "{\"ok\":false,\"error\":\"%s\",\"errorCode\":\"%s\",\"win32Error\":%lu}\n",
+            AppProxy::IPC::EscapeJsonString(err).c_str(),
+            AppProxy::IPC::EscapeJsonString(errorCode).c_str(),
+            win32Error);
+        return;
+    }
     std::printf("{\"ok\":false,\"error\":\"%s\"}\n", AppProxy::IPC::EscapeJsonString(err).c_str());
+}
+
+bool IsProtectedProcess(HANDLE hProcess) {
+    if (!hProcess) return false;
+    using FnGetProcessInformation = BOOL(WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
+    static auto fn = reinterpret_cast<FnGetProcessInformation>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessInformation"));
+    if (!fn) return false;
+
+    PROCESS_PROTECTION_LEVEL_INFORMATION info{};
+    if (fn(hProcess, ProcessProtectionLevelInfo, &info, sizeof(info))) {
+        return info.ProtectionLevel != PROTECTION_LEVEL_NONE;
+    }
+    return false;
 }
 
 void PrintAbiDump() {
@@ -427,7 +449,13 @@ int wmain(int argc, wchar_t* argv[]) {
         if (!CreateSuspendedTargetProcess(exePath, cmdBuf, workDir, detachConsole, pi, createErr)) {
             char buf[128]{};
             std::snprintf(buf, sizeof(buf), "CreateProcessW failed (Win32 error %lu)", createErr);
-            PrintJsonError(buf);
+            const char* code = "CREATE_PROCESS_FAILED";
+            if (createErr == ERROR_ELEVATION_REQUIRED) {
+                code = "ELEVATION_REQUIRED";
+            } else if (createErr == ERROR_ACCESS_DENIED) {
+                code = "ACCESS_DENIED";
+            }
+            PrintJsonError(buf, code, createErr);
             return 1;
         }
 
@@ -445,9 +473,15 @@ int wmain(int argc, wchar_t* argv[]) {
 
         bool injected = false;
         std::string err;
+        DWORD injectWin32Err = 0;
 
         if (targetIs64 == selfIs64) {
-            injected = AppProxy::Injector::InjectSuspendedProcessAtOep(pi.hProcess, pi.hThread, effectiveDll, err);
+            injected = AppProxy::Injector::InjectSuspendedProcessAtOep(
+                pi.hProcess,
+                pi.hThread,
+                effectiveDll,
+                err,
+                &injectWin32Err);
         } else {
             // Delegate cross-bitness (e.g. AnyCPU .NET running as x64 or WoW64 x86)
             std::wstring helperExe = selfDir + L"\\AppProxy.Injector." + archTag + L".exe";
@@ -479,15 +513,22 @@ int wmain(int argc, wchar_t* argv[]) {
                     err = "Cross-architecture injector helper failed";
                 }
             } else {
+                injectWin32Err = GetLastError();
                 err = "Failed to launch cross-architecture injector helper";
             }
         }
 
         if (!injected) {
+            const char* errCode = "INJECTION_FAILED";
+            if (IsProtectedProcess(pi.hProcess)) {
+                errCode = "PPL_PROTECTED";
+            } else if (injectWin32Err == ERROR_ACCESS_DENIED) {
+                errCode = "ACCESS_DENIED";
+            }
             TerminateProcess(pi.hProcess, 1);
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
-            PrintJsonError(err);
+            PrintJsonError(err, errCode, injectWin32Err);
             return 1;
         }
 

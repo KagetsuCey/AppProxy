@@ -16,7 +16,8 @@ public enum NativeSessionFlags : uint
     BypassLan = 1u << 1,
     InjectChildren = 1u << 2,
     DirectMode = 1u << 3,
-    IgnoreSystemProxy = 1u << 4
+    IgnoreSystemProxy = 1u << 4,
+    BlockPublicUdp = 1u << 5
 }
 
 public enum NativeTargetAddrType : byte
@@ -38,7 +39,7 @@ public static class SharedLayoutConstants
     public const uint FakeIpMask = 0xFFFE0000u;
     public const int FakeIpDomainMaxBytes = 256;
     public const int NatTargetAddrBytes = 16;
-    public const ulong SharedLayoutHash = 0xAA5CF75A05F0CD7AUL;
+    public const ulong SharedLayoutHash = 0xBC395AC27BCF1869UL;
 
     public const int HeaderSize = 36;
     public const int SessionEntrySize = 12;

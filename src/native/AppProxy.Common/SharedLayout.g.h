@@ -19,7 +19,7 @@ constexpr uint32_t kFakeIpMaskPrefix = 0xC6120000u; // 198.18.0.0/15 prefix
 constexpr uint32_t kFakeIpMask = 0xFFFE0000u; // 198.18.0.0/15 mask
 constexpr uint32_t kFakeIpDomainMaxBytes = 256;
 constexpr uint32_t kNatTargetAddrBytes = 16;
-constexpr uint64_t kSharedLayoutHash = 0xAA5CF75A05F0CD7AULL;
+constexpr uint64_t kSharedLayoutHash = 0xBC395AC27BCF1869ULL;
 constexpr uint32_t kHeaderSize = 36u;
 constexpr uint32_t kTotalSharedBytes = 4492324u;
 
@@ -39,6 +39,7 @@ enum SessionFlags : uint32_t {
     FLAG_INJECT_CHILDREN = 1u << 2,
     FLAG_DIRECT_MODE = 1u << 3,
     FLAG_IGNORE_SYSTEM_PROXY = 1u << 4,
+    FLAG_BLOCK_PUBLIC_UDP = 1u << 5,
 };
 
 enum TargetAddrType : uint8_t {

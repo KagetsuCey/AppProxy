@@ -43,6 +43,7 @@ public partial class AppEditDialog : FluentWindow
         BypassLanToggle.IsChecked = ResultApp.BypassLan;
         InjectChildrenToggle.IsChecked = ResultApp.InjectChildren;
         IgnoreSystemProxyToggle.IsChecked = ResultApp.IgnoreSystemProxy;
+        BlockPublicUdpToggle.IsChecked = ResultApp.BlockPublicUdp;
         IsolateProfileToggle.IsChecked = ResultApp.GetEffectiveIsolateProfileDir();
         MaxInstancesBox.Text = ResultApp.MaxInstances.ToString();
         UpdateStepperButtonState();
@@ -56,11 +57,38 @@ public partial class AppEditDialog : FluentWindow
             return;
         }
 
-        bool isBrowser = AppProfile.IsSupportedBrowserExe(ExePathBox.Text.Trim());
+        string exePath = ExePathBox.Text.Trim();
+        bool isBrowser = AppProfile.IsSupportedBrowserExe(exePath);
         AppProxySection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
         BrowserAccountHintBanner.Visibility = isBrowser ? Visibility.Visible : Visibility.Collapsed;
         IsolateProfileSection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
         MaxInstancesSection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
+        UpdateCompatibilityBanner(exePath);
+    }
+
+    private void UpdateCompatibilityBanner(string exePath)
+    {
+        if (CompatibilityBanner is null) return;
+
+        TargetCompatibilityResult compat = TargetCompatibilityInspector.Inspect(exePath);
+        if (compat.Severity == TargetCompatibilitySeverity.Ok)
+        {
+            CompatibilityBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        bool isBlocked = compat.Severity == TargetCompatibilitySeverity.Blocked;
+        string bgKey = isBlocked ? "SemanticErrorBgBrush" : "SemanticWarningBgBrush";
+        string borderKey = isBlocked ? "SemanticErrorBorderBrush" : "SemanticWarningBorderBrush";
+        string fgKey = isBlocked ? "SemanticErrorBrush" : "SemanticWarningBrush";
+
+        if (TryFindResource(bgKey) is System.Windows.Media.Brush bg) CompatibilityBanner.Background = bg;
+        if (TryFindResource(borderKey) is System.Windows.Media.Brush border) CompatibilityBanner.BorderBrush = border;
+        if (TryFindResource(fgKey) is System.Windows.Media.Brush fg) CompatibilityTitleText.Foreground = fg;
+
+        CompatibilityTitleText.Text = compat.Summary;
+        CompatibilityDetailText.Text = compat.Detail;
+        CompatibilityBanner.Visibility = Visibility.Visible;
     }
 
     private void OnDecrementMaxInstances(object sender, RoutedEventArgs e)
@@ -171,6 +199,7 @@ public partial class AppEditDialog : FluentWindow
         ResultApp.BypassLan = BypassLanToggle.IsChecked == true;
         ResultApp.InjectChildren = InjectChildrenToggle.IsChecked == true;
         ResultApp.IgnoreSystemProxy = IgnoreSystemProxyToggle.IsChecked == true;
+        ResultApp.BlockPublicUdp = BlockPublicUdpToggle.IsChecked == true;
         ResultApp.MaxInstances = maxInstances;
         ResultApp.IsolateProfileDir = isBrowser || IsolateProfileToggle.IsChecked == true;
         if (isBrowser)
