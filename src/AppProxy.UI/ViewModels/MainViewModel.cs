@@ -68,9 +68,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _testProbePort = 80;
 
-    public MainViewModel()
+    public MainViewModel() : this(new ConfigService())
     {
-        _configService = new ConfigService();
+    }
+
+    internal MainViewModel(ConfigService configService)
+    {
+        _configService = configService;
         _config = _configService.Load();
         BrowserAccountMigrationResult migration = BrowserAccountMigrationService.MigrateIfNeeded(_config);
         if (migration.ConfigModified)
@@ -90,6 +94,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         BypassGlobalTun = _config.BypassGlobalTun;
         PreferredOutboundInterface = _config.PreferredOutboundInterface ?? string.Empty;
         XrayCorePath = _config.XrayCorePath ?? string.Empty;
+        AppViewMode = NormalizeAppViewMode(_config.AppsViewMode);
+        AppSortMode = NormalizeAppSortMode(_config.AppsSortMode);
+        IsAppsOverviewCollapsed = _config.IsAppsOverviewCollapsed;
         RefreshOutboundInterfacesCore();
         PhysicalNetworkSelector.NetworkChanged += OnPhysicalNetworkChanged;
         _ = RefreshXrayCoreStatusAsync();
@@ -108,10 +115,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             HydrateAppMetadata(app);
             Apps.Add(app);
         }
-        Apps.CollectionChanged += (_, _) => RefreshAppStats();
+        InitializeBrowserAccountsExpansionState();
 
         FilteredApps = CollectionViewSource.GetDefaultView(Apps);
         FilteredApps.Filter = FilterAppPredicate;
+        Apps.CollectionChanged += (_, _) => ApplyAppFilterAndSort();
+        ApplyAppFilterAndSort();
 
         FilteredProxies = CollectionViewSource.GetDefaultView(Proxies);
         FilteredProxies.Filter = FilterProxyPredicate;
@@ -123,7 +132,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         FilteredProcessEvents.Filter = FilterProcessEventPredicate;
 
         UpdateProxyPageSubtitle();
-        RefreshAppStats();
         RefreshProxyStatsAndSelection();
         RefreshBridgeSummary();
 
@@ -203,6 +211,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _config.Proxies = Proxies.ToList();
         _config.Apps = Apps.ToList();
+        _config.AppsViewMode = AppViewMode;
+        _config.AppsSortMode = AppSortMode;
+        _config.IsAppsOverviewCollapsed = IsAppsOverviewCollapsed;
         _config.IsDarkTheme = IsDarkTheme;
         _config.TestProbeHost = TestProbeHost;
         _config.TestProbePort = TestProbePort;

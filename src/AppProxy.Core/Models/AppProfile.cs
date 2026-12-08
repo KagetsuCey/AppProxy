@@ -47,11 +47,14 @@ public partial class AppProfile : ObservableObject
         nameof(RequiresBrowserAccount),
         nameof(CanDirectLaunch),
         nameof(ShowBrowserAccountsPanel),
-        nameof(ShowBrowserEmptyAccountPrompt))]
+        nameof(ShowBrowserEmptyAccountPrompt),
+        nameof(CanToggleBrowserAccounts),
+        nameof(ShowExpandedBrowserAccountsList),
+        nameof(CompactPolicyTooltip))]
     private string _exePath = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasArguments))]
+    [NotifyPropertyChangedFor(nameof(HasArguments), nameof(CompactPolicyTooltip))]
     private string _arguments = string.Empty;
 
     [ObservableProperty]
@@ -62,18 +65,22 @@ public partial class AppProfile : ObservableObject
     private Guid? _proxyProfileId;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
     private bool _remoteDns = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
     private bool _bypassLan = true;
 
     [ObservableProperty]
     private bool _injectChildren = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
     private bool _ignoreSystemProxy = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
     private bool _blockPublicUdp;
 
     private int _maxInstances = 1;
@@ -88,6 +95,7 @@ public partial class AppProfile : ObservableObject
             {
                 OnPropertyChanged(nameof(MaxInstancesDisplay));
                 OnPropertyChanged(nameof(HasCustomMaxInstances));
+                OnPropertyChanged(nameof(CompactPolicyTooltip));
             }
         }
     }
@@ -103,6 +111,15 @@ public partial class AppProfile : ObservableObject
     [ObservableProperty]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     private bool _legacyProfileMigrated;
+
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    private bool _isPinned;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    [NotifyPropertyChangedFor(nameof(ShowExpandedBrowserAccountsList))]
+    private bool _isBrowserAccountsExpanded = true;
 
     private ObservableCollection<BrowserAccountProfile> _browserAccounts = new();
 
@@ -131,6 +148,7 @@ public partial class AppProfile : ObservableObject
 
     [ObservableProperty]
     [property: JsonIgnore]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
     private string _boundProxyName = "Direct";
 
     private void OnBrowserAccountsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -144,6 +162,9 @@ public partial class AppProfile : ObservableObject
         OnPropertyChanged(nameof(SupportsBrowserAccounts));
         OnPropertyChanged(nameof(ShowBrowserAccountsPanel));
         OnPropertyChanged(nameof(ShowBrowserEmptyAccountPrompt));
+        OnPropertyChanged(nameof(CanToggleBrowserAccounts));
+        OnPropertyChanged(nameof(ShowExpandedBrowserAccountsList));
+        OnPropertyChanged(nameof(CompactPolicyTooltip));
     }
 
     public static bool IsChromiumBrowserExe(string? exePath)
@@ -246,6 +267,12 @@ public partial class AppProfile : ObservableObject
     public bool ShowBrowserEmptyAccountPrompt => RequiresBrowserAccount && !HasBrowserAccounts;
 
     [JsonIgnore]
+    public bool CanToggleBrowserAccounts => HasBrowserAccounts;
+
+    [JsonIgnore]
+    public bool ShowExpandedBrowserAccountsList => ShowBrowserAccountsPanel && (IsBrowserAccountsExpanded || ShowBrowserEmptyAccountPrompt);
+
+    [JsonIgnore]
     public int BrowserAccountCount => BrowserAccounts.Count;
 
     [JsonIgnore]
@@ -259,6 +286,23 @@ public partial class AppProfile : ObservableObject
 
     [JsonIgnore]
     public string MaxInstancesDisplay => $"上限 {MaxInstances} 实例";
+
+    [JsonIgnore]
+    public string CompactPolicyTooltip
+    {
+        get
+        {
+            string binding = ShowBrowserAccountsPanel ? BrowserAccountCountDisplay : BoundProxyName;
+            var policies = new List<string> { RemoteDns ? "Fake-IP" : "本地 DNS" };
+            if (BypassLan) policies.Add("绕过局域网");
+            policies.Add(IgnoreSystemProxy ? "忽略系统代理" : "跟随系统代理");
+            if (BlockPublicUdp) policies.Add("阻断公网UDP");
+            policies.Add(MaxInstancesDisplay);
+            if (HasArguments) policies.Add("启动参数");
+
+            return $"{ExePath}\n{binding}\n{string.Join(" · ", policies)}";
+        }
+    }
 
     public AppProfile Clone()
     {
@@ -279,6 +323,8 @@ public partial class AppProfile : ObservableObject
             IsolateProfileDir = IsolateProfileDir,
             ProfileRootFolderName = ProfileRootFolderName,
             LegacyProfileMigrated = LegacyProfileMigrated,
+            IsPinned = IsPinned,
+            IsBrowserAccountsExpanded = IsBrowserAccountsExpanded,
             DetectedArch = DetectedArch,
             Icon = Icon,
             BoundProxyName = BoundProxyName

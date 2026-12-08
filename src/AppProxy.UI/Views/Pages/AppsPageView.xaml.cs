@@ -40,7 +40,9 @@ public partial class AppsPageView : UserControl
     private void OnQuickProxyChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded || App.ViewModel.IsRefreshingProxyChoices) return;
-        if ((sender as FrameworkElement)?.DataContext is AppProfile app)
+        if (sender is not ComboBox combo || !combo.IsLoaded) return;
+        if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
+        if (combo.DataContext is AppProfile app)
         {
             App.ViewModel.SyncAppBoundProxyName(app);
             App.ViewModel.SaveConfiguration();
@@ -148,7 +150,9 @@ public partial class AppsPageView : UserControl
     private void OnBrowserAccountProxyChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded || App.ViewModel.IsRefreshingProxyChoices) return;
-        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        if (sender is not ComboBox combo || !combo.IsLoaded) return;
+        if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
+        if (combo.DataContext is not BrowserAccountProfile account) return;
         AppProfile? owner = FindOwnerApp(account);
         if (owner is null) return;
 

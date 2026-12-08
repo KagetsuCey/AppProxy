@@ -2,6 +2,888 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="BrowserAccountItemTemplate">
+            <Border Margin="0,0,0,6"
+                    Padding="10,7"
+                    CornerRadius="7"
+                    BorderThickness="1"
+                    BorderBrush="{DynamicResource SubtleDividerBrush}"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="{DynamicResource TextFillColorTertiaryBrush}" />
+                                    <Setter Property="ToolTip" Value="未运行" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                            <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            <Setter Property="ToolTip" Value="正在运行独立代理会话" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+
+                        <TextBlock Text="{Binding Name}"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   MaxWidth="200"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+
+                        <!-- Bound Proxy Pill -->
+                        <Border Margin="8,0,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                    <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" FontWeight="Medium">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+
+                        <!-- Optional Notes Pill -->
+                        <Border Margin="6,0,0,0" ToolTip="{Binding Notes}">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasNotes}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding Notes}"
+                                       FontSize="10.5"
+                                       MaxWidth="160"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+
+                        <!-- Extra Args Pill -->
+                        <Border Margin="6,0,0,0" ToolTip="{Binding ExtraArguments}">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasExtraArguments}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="附加参数"
+                                       FontSize="10.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </WrapPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <ComboBox Width="156"
+                                  Margin="0,0,8,0"
+                                  ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="Id"
+                                  SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
+                                  SelectionChanged="OnBrowserAccountProxyChanged"
+                                  ToolTip="为该账户切换专属代理节点" />
+                        <ui:Button Content="启动"
+                                   Icon="{ui:SymbolIcon Play24}"
+                                   Appearance="Primary"
+                                   Padding="9,5"
+                                   Click="OnLaunchBrowserAccountClick" />
+                        <ui:Button Icon="{ui:SymbolIcon Desktop24}"
+                                   Appearance="Secondary"
+                                   Padding="7,5"
+                                   Margin="6,0,0,0"
+                                   ToolTip="创建该账户的桌面快捷方式"
+                                   Click="OnCreateBrowserAccountShortcutClick" />
+                        <ui:Button Icon="{ui:SymbolIcon FolderOpen24}"
+                                   Appearance="Secondary"
+                                   Padding="7,5"
+                                   Margin="4,0,0,0"
+                                   ToolTip="打开该账户的数据目录"
+                                   Click="OnOpenBrowserAccountDirClick" />
+                        <ui:Button Icon="{ui:SymbolIcon Edit24}"
+                                   Appearance="Secondary"
+                                   Padding="7,5"
+                                   Margin="4,0,0,0"
+                                   ToolTip="编辑账户"
+                                   Click="OnEditBrowserAccountClick" />
+                        <ui:Button Icon="{ui:SymbolIcon Delete24}"
+                                   Appearance="Secondary"
+                                   Padding="7,5"
+                                   Margin="4,0,0,0"
+                                   ToolTip="删除账户"
+                                   Click="OnDeleteBrowserAccountClick" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CardAppItemTemplate">
+            <Border Padding="14,12">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- App Icon Container -->
+                        <Border Grid.Column="0"
+                                Width="44"
+                                Height="44"
+                                CornerRadius="10"
+                                Margin="0,0,12,0"
+                                VerticalAlignment="Center"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource SubtleDividerBrush}"
+                                Background="{DynamicResource IconContainerBgBrush}">
+                            <Grid>
+                                <Image Source="{Binding Icon}"
+                                       Width="28"
+                                       Height="28"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                <ui:SymbolIcon Symbol="Apps24"
+                                               FontSize="20"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                    <ui:SymbolIcon.Style>
+                                        <Style TargetType="ui:SymbolIcon">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:SymbolIcon.Style>
+                                </ui:SymbolIcon>
+                            </Grid>
+                        </Border>
+
+                        <!-- App Metadata & Capability Pills -->
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <!-- Row 1: Title + Arch + Bound Proxy -->
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="260"
+                                           VerticalAlignment="Center" />
+
+                                <!-- Architecture Pill -->
+                                <Border Margin="8,0,0,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DetectedArch}" Value="x86">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding DetectedArch}" FontSize="10.5" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding DetectedArch}" Value="x86">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+
+                                <!-- Bound Proxy Pill -->
+                                <Border Margin="6,0,0,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" FontWeight="Medium">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </WrapPanel>
+
+                            <!-- Row 2: Exe Path -->
+                            <TextBlock Text="{Binding ExePath}"
+                                       FontFamily="Consolas"
+                                       FontSize="11.5"
+                                       Margin="0,4,0,0"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding ExePath}"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                            <!-- Row 3: WrapPanel Capability Badges -->
+                            <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                <!-- Fake-IP Pill -->
+                                <Border Margin="0,0,6,2"
+                                        Background="{DynamicResource SemanticTealBgBrush}"
+                                        BorderBrush="{DynamicResource SemanticTealBorderBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RemoteDns}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="Fake-IP"
+                                               FontSize="10.5"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource SemanticTealBrush}" />
+                                </Border>
+
+                                <!-- Isolated Profile Pill -->
+                                <Border Margin="0,0,6,2"
+                                        Background="{DynamicResource SemanticPurpleBgBrush}"
+                                        BorderBrush="{DynamicResource SemanticPurpleBorderBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding EffectiveIsolateProfileDir}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="独立配置目录"
+                                               FontSize="10.5"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource SemanticPurpleBrush}" />
+                                </Border>
+
+                                <!-- Browser Multi-Account Count Pill -->
+                                <Border Margin="0,0,6,2"
+                                        Background="{DynamicResource AppAccentSoftBrush}"
+                                        BorderBrush="{DynamicResource AppAccentBorderBrush}"
+                                        ToolTip="已配置的独立浏览器账户数量">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasBrowserAccounts}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding BrowserAccountCountDisplay}"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AppAccentBrush}" />
+                                </Border>
+
+                                <!-- Browser Empty-Account Warning Pill -->
+                                <Border Margin="0,0,6,2"
+                                        Background="{DynamicResource SemanticWarningBgBrush}"
+                                        BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                        ToolTip="浏览器需添加至少一个独立账户后方可启动">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="待添加账户"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource SemanticWarningBrush}" />
+                                </Border>
+
+                                <!-- Non-isolated System Proxy Indicator -->
+                                <Border Margin="0,0,6,2"
+                                        Background="{DynamicResource SemanticWarningBgBrush}"
+                                        BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                        ToolTip="当前未启用「忽略系统代理」，可能受 Windows 系统代理影响">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IgnoreSystemProxy}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="跟随系统代理"
+                                               FontSize="10.5"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource SemanticWarningBrush}" />
+                                </Border>
+
+                                <!-- Custom Arguments Indicator Pill -->
+                                <Border Margin="0,0,6,2" ToolTip="{Binding Arguments}">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasArguments}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="启动参数"
+                                               FontSize="10.5"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+
+                                <!-- Max Instances Pill -->
+                                <Border Margin="0,0,6,2"
+                                        ToolTip="最大允许同时运行的实例数（无论是否通过代理启动均计入）">
+                                    <Border.Style>
+                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasCustomMaxInstances}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding MaxInstancesDisplay}" FontSize="10.5" FontWeight="Medium">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasCustomMaxInstances}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <!-- Quick Proxy Switch + Actions -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                            <ComboBox Width="168"
+                                      Margin="0,0,8,0"
+                                      ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Id"
+                                      SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
+                                      SelectionChanged="OnQuickProxyChanged"
+                                      ToolTip="快速切换应用默认代理节点">
+                                <ComboBox.Style>
+                                    <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ComboBox.Style>
+                            </ComboBox>
+                            <ui:Button Content="启动代理"
+                                       Icon="{ui:SymbolIcon Play24}"
+                                       Appearance="Primary"
+                                       Padding="10,6"
+                                       Command="{Binding DataContext.LaunchAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Icon="{ui:SymbolIcon Add24}"
+                                       Padding="9,6"
+                                       ToolTip="添加独立浏览器账户并绑定专属代理节点"
+                                       Click="OnAddBrowserAccountClick">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="Content" Value="账户" />
+                                        <Setter Property="Appearance" Value="Secondary" />
+                                        <Setter Property="Margin" Value="6,0,0,0" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SupportsBrowserAccounts}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                <Setter Property="Content" Value="添加账户" />
+                                                <Setter Property="Appearance" Value="Primary" />
+                                                <Setter Property="Margin" Value="0" />
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
+                            <ui:Button Icon="{ui:SymbolIcon Desktop24}"
+                                       Appearance="Secondary"
+                                       Padding="8,6"
+                                       Margin="0,0,4,0"
+                                       ToolTip="创建桌面快捷方式（双击无需打开 UI 即可代理启动）"
+                                       Command="{Binding DataContext.CreateDesktopShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Icon="{ui:SymbolIcon Pin20}" Padding="8,6" Margin="0,0,4,0"
+                                       Command="{Binding DataContext.TogglePinAppCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                       CommandParameter="{Binding}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Appearance" Value="Secondary" />
+                                        <Setter Property="ToolTip" Value="置顶到列表顶部" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+                                                <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                                                <Setter Property="ToolTip" Value="取消置顶" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Icon="{ui:SymbolIcon Edit24}"
+                                       Appearance="Secondary"
+                                       Padding="8,6"
+                                       Margin="0,0,4,0"
+                                       ToolTip="编辑应用配置"
+                                       Click="OnEditAppClick" />
+                            <ui:Button Icon="{ui:SymbolIcon Delete24}"
+                                       Appearance="Secondary"
+                                       Padding="8,6"
+                                       ToolTip="删除应用"
+                                       Command="{Binding DataContext.DeleteAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Embedded Browser Multi-Account List -->
+                    <Border Margin="0,12,0,0"
+                            Padding="12,10,10,8"
+                            CornerRadius="9"
+                            BorderThickness="1"
+                            BorderBrush="{DynamicResource SubtleDividerBrush}"
+                            Background="{DynamicResource SurfaceElevatedBrush}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowBrowserAccountsPanel}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel>
+                            <Grid>
+                                <Grid.Style>
+                                    <Style TargetType="Grid">
+                                        <Setter Property="Margin" Value="0" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowExpandedBrowserAccountsList}" Value="True">
+                                                <Setter Property="Margin" Value="0,0,0,8" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Grid.Style>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CanToggleBrowserAccounts}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <ui:SymbolIcon Symbol="PersonAccounts24" FontSize="14" Margin="0,0,6,0"
+                                                   Foreground="{DynamicResource AppAccentBrush}" />
+                                    <TextBlock Text="{Binding BrowserAccountCountDisplay, StringFormat='浏览器多账户 · {0}'}"
+                                               FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ui:Button Appearance="Transparent" HorizontalAlignment="Left" Padding="4,3"
+                                           Command="{Binding DataContext.ToggleBrowserAccountsExpandedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                           CommandParameter="{Binding}">
+                                    <ui:Button.Style>
+                                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CanToggleBrowserAccounts}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:Button.Style>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:SymbolIcon FontSize="12" Margin="0,0,5,0">
+                                            <ui:SymbolIcon.Style>
+                                                <Style TargetType="ui:SymbolIcon">
+                                                    <Setter Property="Symbol" Value="ChevronRight16" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsBrowserAccountsExpanded}" Value="True">
+                                                            <Setter Property="Symbol" Value="ChevronDown16" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:SymbolIcon.Style>
+                                        </ui:SymbolIcon>
+                                        <ui:SymbolIcon Symbol="PersonAccounts24" FontSize="14" Margin="0,0,6,0"
+                                                       Foreground="{DynamicResource AppAccentBrush}" />
+                                        <TextBlock Text="{Binding BrowserAccountCountDisplay, StringFormat='浏览器多账户 · {0}'}"
+                                                   FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Margin="8,0,0,0" FontSize="10.5" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="展开" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsBrowserAccountsExpanded}" Value="True">
+                                                            <Setter Property="Text" Value="收起" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </ui:Button>
+                                <ui:Button Grid.Column="1" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
+                                           Appearance="Transparent" FontSize="11.5" Padding="8,3"
+                                           Click="OnAddBrowserAccountClick" />
+                            </Grid>
+
+                            <!-- Empty Browser Account Guidance -->
+                            <Border Margin="0,0,0,6"
+                                    Padding="10,8"
+                                    CornerRadius="7"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                    Background="{DynamicResource SemanticWarningBgBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="浏览器需通过独立账户启动，暂未配置账户。点击「添加账户」创建独立数据目录并绑定代理节点。"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,10,0"
+                                               Foreground="{DynamicResource SemanticWarningBrush}" />
+                                    <ui:Button Grid.Column="1"
+                                               Content="添加账户"
+                                               Icon="{ui:SymbolIcon Add24}"
+                                               Appearance="Primary"
+                                               Padding="10,5"
+                                               Click="OnAddBrowserAccountClick" />
+                                </Grid>
+                            </Border>
+
+                            <ItemsControl ItemsSource="{Binding BrowserAccounts}"
+                                          ItemTemplate="{StaticResource BrowserAccountItemTemplate}">
+                                <ItemsControl.Style>
+                                    <Style TargetType="ItemsControl">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding ShowExpandedBrowserAccountsList}" Value="True" />
+                                                    <Condition Binding="{Binding HasBrowserAccounts}" Value="True" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ItemsControl.Style>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CompactAppItemTemplate">
+            <Border x:Name="CompactAppRow" Style="{StaticResource InteractiveCardStyle}"
+                    Padding="10,6" Margin="0,0,0,5" CornerRadius="8" BorderThickness="1">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="28" Height="28" CornerRadius="7" Margin="0,0,10,0"
+                                VerticalAlignment="Center" BorderThickness="1"
+                                BorderBrush="{DynamicResource SubtleDividerBrush}"
+                                Background="{DynamicResource IconContainerBgBrush}">
+                            <Grid>
+                                <Image Source="{Binding Icon}" Width="18" Height="18"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                <ui:SymbolIcon x:Name="CompactAppFallbackIcon" Symbol="Apps24" FontSize="16"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AppAccentBrush}" Visibility="Collapsed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Column="1" Background="Transparent" VerticalAlignment="Center"
+                                ToolTip="{Binding CompactPolicyTooltip}">
+                            <Grid HorizontalAlignment="Left">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MaxWidth="240" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" MaxWidth="240" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border x:Name="CompactArchPill" Style="{StaticResource CompactPillBadgeStyle}"
+                                            Margin="6,0,0,0" VerticalAlignment="Center"
+                                            Background="{DynamicResource SemanticInfoBgBrush}"
+                                            BorderBrush="{DynamicResource SemanticInfoBorderBrush}">
+                                        <TextBlock x:Name="CompactArchText" Text="{Binding DetectedArch}"
+                                                   FontSize="10.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource SemanticInfoBrush}" />
+                                    </Border>
+                                    <Border x:Name="CompactProxyPill" Style="{StaticResource CompactPillBadgeStyle}"
+                                            Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" MaxWidth="76"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Border>
+                                    <ui:Button x:Name="CompactAccountToggle" Visibility="Collapsed"
+                                               Appearance="Secondary" Padding="5,1" Margin="6,0,0,0"
+                                               Background="{DynamicResource AppAccentSoftBrush}"
+                                               BorderBrush="{DynamicResource AppAccentBorderBrush}"
+                                               Foreground="{DynamicResource AppAccentBrush}"
+                                               ToolTip="点击展开或收起该浏览器的独立账户列表"
+                                               Command="{Binding DataContext.ToggleBrowserAccountsExpandedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                               CommandParameter="{Binding}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ui:SymbolIcon x:Name="CompactAccountChevron" Symbol="ChevronRight16"
+                                                           FontSize="11" Margin="0,0,3,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding BrowserAccountCountDisplay}" FontSize="10.5"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </ui:Button>
+                                    <Border x:Name="CompactEmptyAccountPill" Style="{StaticResource CompactPillBadgeStyle}"
+                                            Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                                            Background="{DynamicResource SemanticWarningBgBrush}"
+                                            BorderBrush="{DynamicResource SemanticWarningBorderBrush}">
+                                        <TextBlock Text="待添加账户" FontSize="10.5"
+                                                   Foreground="{DynamicResource SemanticWarningBrush}" />
+                                    </Border>
+                                    <ui:SymbolIcon x:Name="CompactPinnedIndicator" Symbol="Pin20" FontSize="12"
+                                                   Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                                                   Foreground="{DynamicResource AppAccentBrush}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <ComboBox x:Name="CompactProxySelector" Width="148" Margin="0,0,6,0"
+                                      VerticalAlignment="Center"
+                                      ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="DisplayName" SelectedValuePath="Id"
+                                      SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
+                                      SelectionChanged="OnQuickProxyChanged"
+                                      ToolTip="快速切换应用默认代理节点" />
+                            <ui:Button x:Name="CompactLaunchButton" Content="启动" Icon="{ui:SymbolIcon Play24}"
+                                       Appearance="Primary" Padding="8,4"
+                                       Command="{Binding DataContext.LaunchAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button x:Name="CompactAddAccountButton" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
+                                       Appearance="Secondary" Visibility="Collapsed" Padding="8,4" Margin="6,0,0,0"
+                                       Click="OnAddBrowserAccountClick" />
+                            <ui:Button x:Name="CompactPinButton" Icon="{ui:SymbolIcon Pin20}" Appearance="Secondary"
+                                       Padding="6,4" Margin="6,0,0,0" ToolTip="置顶到列表顶部"
+                                       Command="{Binding DataContext.TogglePinAppCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button x:Name="CompactShortcutButton" Icon="{ui:SymbolIcon Desktop24}"
+                                       Appearance="Secondary" Padding="6,4" Margin="4,0,0,0" ToolTip="创建桌面快捷方式"
+                                       Command="{Binding DataContext.CreateDesktopShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button Icon="{ui:SymbolIcon Edit24}" Appearance="Secondary" Padding="6,4"
+                                       Margin="4,0,0,0" ToolTip="编辑应用配置" Click="OnEditAppClick" />
+                            <ui:Button Icon="{ui:SymbolIcon Delete24}" Appearance="Secondary" Padding="6,4"
+                                       Margin="4,0,0,0" ToolTip="删除应用"
+                                       Command="{Binding DataContext.DeleteAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border x:Name="CompactAccountsPanel" Margin="0,6,0,0" Padding="8,6,8,4"
+                            CornerRadius="7" BorderThickness="1" Visibility="Collapsed"
+                            BorderBrush="{DynamicResource SubtleDividerBrush}"
+                            Background="{DynamicResource SurfaceElevatedBrush}">
+                        <StackPanel>
+                            <DockPanel x:Name="CompactEmptyAccountPrompt" Visibility="Collapsed" Margin="0,0,0,2">
+                                <ui:Button DockPanel.Dock="Right" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
+                                           Appearance="Primary" Padding="8,4" Margin="8,0,0,0"
+                                           Click="OnAddBrowserAccountClick" />
+                                <TextBlock Text="浏览器需通过独立账户启动，请先添加账户。"
+                                           TextWrapping="Wrap" VerticalAlignment="Center" FontSize="11.5"
+                                           Foreground="{DynamicResource SemanticWarningBrush}" />
+                            </DockPanel>
+                            <ItemsControl x:Name="CompactAccountsList" Visibility="Collapsed"
+                                          ItemsSource="{Binding BrowserAccounts}"
+                                          ItemTemplate="{StaticResource BrowserAccountItemTemplate}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                    <Setter TargetName="CompactAppFallbackIcon" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding DetectedArch}" Value="x86">
+                    <Setter TargetName="CompactArchPill" Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                    <Setter TargetName="CompactArchPill" Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                    <Setter TargetName="CompactArchText" Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
+                    <Setter TargetName="CompactProxyPill" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="CompactProxySelector" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="CompactLaunchButton" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="CompactShortcutButton" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="CompactAddAccountButton" Property="Appearance" Value="Primary" />
+                    <Setter TargetName="CompactAddAccountButton" Property="Margin" Value="0" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding SupportsBrowserAccounts}" Value="True">
+                    <Setter TargetName="CompactAddAccountButton" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                    <Setter TargetName="CompactAppRow" Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                    <Setter TargetName="CompactPinnedIndicator" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="CompactPinButton" Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                    <Setter TargetName="CompactPinButton" Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                    <Setter TargetName="CompactPinButton" Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
+                    <Setter TargetName="CompactPinButton" Property="ToolTip" Value="取消置顶" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding CanToggleBrowserAccounts}" Value="True">
+                    <Setter TargetName="CompactAccountToggle" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsBrowserAccountsExpanded}" Value="True">
+                    <Setter TargetName="CompactAccountChevron" Property="Symbol" Value="ChevronDown16" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ShowExpandedBrowserAccountsList}" Value="True">
+                    <Setter TargetName="CompactAccountsPanel" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
+                    <Setter TargetName="CompactEmptyAccountPill" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="CompactEmptyAccountPrompt" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding HasBrowserAccounts}" Value="True">
+                    <Setter TargetName="CompactAccountsList" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
     <Grid x:Name="AppsPageRoot"
           AllowDrop="True"
           DragOver="OnAppsDragOver"
@@ -102,7 +984,7 @@
                         </Border>
                     </Button>
                 </StackPanel>
-                <TextBlock Text="配置目标应用与隔离策略，启动时自动通过 Early-Bird APC 注入接管 TCP、Fake-IP DNS 与子进程树"
+                <TextBlock Text="配置目标应用与隔离策略（支持拖入 .exe 或 .lnk），启动时自动通过 Early-Bird APC 注入接管 TCP、Fake-IP DNS 与子进程树"
                            Style="{StaticResource PageSubtitleTextStyle}" />
             </StackPanel>
             <ui:Button Grid.Column="1"
@@ -117,10 +999,10 @@
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.Style>
                 <Style TargetType="Grid">
-                    <Setter Property="Visibility" Value="Visible" />
+                    <Setter Property="Visibility" Value="Collapsed" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding Apps.Count}" Value="0">
-                            <Setter Property="Visibility" Value="Collapsed" />
+                        <DataTrigger Binding="{Binding ShowAppsOverviewStrip}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
                         </DataTrigger>
                     </Style.Triggers>
                 </Style>
@@ -281,56 +1163,44 @@
 
         <!-- Row 2: Unified Filter Toolbar -->
         <Border Grid.Row="2" Style="{StaticResource ToolbarStripStyle}" Margin="0,0,0,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <Grid Grid.Column="0">
+            <StackPanel>
+                <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MinWidth="170" MaxWidth="290" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-
-                    <ui:TextBox Grid.Column="0"
-                                Text="{Binding AppSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                PlaceholderText="搜索应用名称、路径或代理..."
+                    <ui:TextBox Text="{Binding AppSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                PlaceholderText="搜索应用名称、路径、账户或代理..."
                                 Icon="{ui:SymbolIcon Search24}"
                                 VerticalAlignment="Center" />
-
-                    <ComboBox Grid.Column="1"
-                              Width="136"
-                              Margin="8,0,0,0"
-                              VerticalAlignment="Center"
-                              SelectedValuePath="Tag"
-                              SelectedValue="{Binding AppBindingFilter, Mode=TwoWay}"
-                              ToolTip="按绑定策略筛选">
-                        <ComboBoxItem Content="全部绑定" Tag="All" />
+                    <ComboBox Grid.Column="1" Width="122" Margin="8,0,0,0"
+                              VerticalAlignment="Center" SelectedValuePath="Tag"
+                              SelectedValue="{Binding AppBindingFilter, Mode=TwoWay}" ToolTip="按应用类型或代理绑定筛选">
+                        <ComboBoxItem Content="全部应用" Tag="All" />
+                        <ComboBoxItem Content="已置顶" Tag="Pinned" />
+                        <ComboBoxItem Content="浏览器" Tag="Browser" />
                         <ComboBoxItem Content="已绑定代理" Tag="Proxied" />
                         <ComboBoxItem Content="直连 (Direct)" Tag="Direct" />
                     </ComboBox>
-
-                    <ComboBox Grid.Column="2"
-                              Width="112"
-                              Margin="6,0,0,0"
-                              VerticalAlignment="Center"
-                              SelectedValuePath="Tag"
-                              SelectedValue="{Binding AppArchFilter, Mode=TwoWay}"
-                              ToolTip="按架构筛选">
+                    <ComboBox Grid.Column="2" Width="100" Margin="6,0,0,0"
+                              VerticalAlignment="Center" SelectedValuePath="Tag"
+                              SelectedValue="{Binding AppArchFilter, Mode=TwoWay}" ToolTip="按架构筛选">
                         <ComboBoxItem Content="全部架构" Tag="All" />
                         <ComboBoxItem Content="x64" Tag="x64" />
                         <ComboBoxItem Content="x86" Tag="x86" />
                     </ComboBox>
-
-                    <ui:Button Grid.Column="3"
-                               Content="重置"
-                               Icon="{ui:SymbolIcon Broom24}"
-                               Appearance="Secondary"
-                               Margin="8,0,0,0"
-                               Padding="10,6"
+                    <ComboBox Grid.Column="3" Width="106" Margin="6,0,0,0"
+                              VerticalAlignment="Center" SelectedValuePath="Tag"
+                              SelectedValue="{Binding AppSortMode, Mode=TwoWay}" ToolTip="应用排序">
+                        <ComboBoxItem Content="默认顺序" Tag="Default" />
+                        <ComboBoxItem Content="名称排序" Tag="Name" />
+                        <ComboBoxItem Content="浏览器优先" Tag="Type" />
+                    </ComboBox>
+                    <ui:Button Grid.Column="4" Content="重置" Icon="{ui:SymbolIcon Broom24}"
+                               Appearance="Secondary" Margin="8,0,0,0" Padding="8,5"
                                Command="{Binding ResetAppFiltersCommand}">
                         <ui:Button.Style>
                             <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
@@ -345,15 +1215,91 @@
                     </ui:Button>
                 </Grid>
 
-                <Border Grid.Column="1"
-                        Style="{StaticResource CompactPillBadgeStyle}"
-                        Margin="12,0,0,0"
-                        Padding="9,4">
-                    <TextBlock Text="支持直接拖入 .exe 或 .lnk 快捷方式"
-                               FontSize="11.5"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                </Border>
-            </Grid>
+                <DockPanel Margin="0,8,0,0">
+                    <Border DockPanel.Dock="Left" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Apps.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding AppCountDisplayText}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Border>
+                    <WrapPanel HorizontalAlignment="Right">
+                        <ui:Button Appearance="Secondary" Padding="8,4" Margin="0,0,6,0"
+                                   Command="{Binding ToggleAllBrowserAccountsCommand}">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Setter Property="Content" Value="展开账户" />
+                                    <Setter Property="Icon" Value="{ui:SymbolIcon ChevronDown20}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasAnyBrowserWithAccounts}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding AreAllBrowserAccountsExpanded}" Value="True">
+                                            <Setter Property="Content" Value="收起账户" />
+                                            <Setter Property="Icon" Value="{ui:SymbolIcon ChevronUp20}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                        <ui:Button Appearance="Secondary" Padding="8,4" Margin="0,0,10,0"
+                                   Command="{Binding ToggleAppsOverviewCommand}">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Setter Property="Icon" Value="{ui:SymbolIcon ChevronUp20}" />
+                                    <Setter Property="ToolTip" Value="收起顶部概览卡片" />
+                                    <Setter Property="AutomationProperties.Name" Value="收起顶部概览卡片" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Apps.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsAppsOverviewCollapsed}" Value="True">
+                                            <Setter Property="Icon" Value="{ui:SymbolIcon ChevronDown20}" />
+                                            <Setter Property="ToolTip" Value="展开顶部概览卡片" />
+                                            <Setter Property="AutomationProperties.Name" Value="展开顶部概览卡片" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Button Content="卡片" Icon="{ui:SymbolIcon Grid20}" Padding="8,4" Margin="0,0,2,0"
+                                       Command="{Binding SetAppsViewModeCommand}" CommandParameter="Card">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Appearance" Value="Secondary" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCardAppsView}" Value="True">
+                                                <Setter Property="Appearance" Value="Primary" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="紧凑" Icon="{ui:SymbolIcon List20}" Padding="8,4"
+                                       Command="{Binding SetAppsViewModeCommand}" CommandParameter="Compact">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Appearance" Value="Secondary" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactAppsView}" Value="True">
+                                                <Setter Property="Appearance" Value="Primary" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                        </StackPanel>
+                    </WrapPanel>
+                </DockPanel>
+            </StackPanel>
         </Border>
 
         <!-- Row 3: Empty State Dropzone Card -->
@@ -445,614 +1391,41 @@
         </Border>
 
         <!-- Row 5: App Cards List -->
-        <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0">
-            <ItemsControl ItemsSource="{Binding FilteredApps}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Style="{StaticResource InteractiveCardStyle}" Padding="14,12">
-                            <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <!-- App Icon Container -->
-                                    <Border Grid.Column="0"
-                                            Width="44"
-                                            Height="44"
-                                            CornerRadius="10"
-                                            Margin="0,0,12,0"
-                                            VerticalAlignment="Center"
-                                            BorderThickness="1"
-                                            BorderBrush="{DynamicResource SubtleDividerBrush}"
-                                            Background="{DynamicResource IconContainerBgBrush}">
-                                        <Grid>
-                                            <Image Source="{Binding Icon}"
-                                                   Width="28"
-                                                   Height="28"
-                                                   RenderOptions.BitmapScalingMode="HighQuality" />
-                                            <ui:SymbolIcon Symbol="Apps24"
-                                                           FontSize="20"
-                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}">
-                                                <ui:SymbolIcon.Style>
-                                                    <Style TargetType="ui:SymbolIcon">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </ui:SymbolIcon.Style>
-                                            </ui:SymbolIcon>
-                                        </Grid>
-                                    </Border>
-
-                                    <!-- App Metadata & Capability Pills -->
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <!-- Row 1: Title + Arch + Bound Proxy -->
-                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}"
-                                                       FontSize="14"
-                                                       FontWeight="SemiBold"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       MaxWidth="260"
-                                                       VerticalAlignment="Center" />
-
-                                            <!-- Architecture Pill -->
-                                            <Border Margin="8,0,0,0">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding DetectedArch}" Value="x86">
-                                                                <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding DetectedArch}" FontSize="10.5" FontWeight="SemiBold">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding DetectedArch}" Value="x86">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </Border>
-
-                                            <!-- Bound Proxy Pill -->
-                                            <Border Margin="6,0,0,0">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" FontWeight="Medium">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </Border>
-                                        </WrapPanel>
-
-                                        <!-- Row 2: Exe Path -->
-                                        <TextBlock Text="{Binding ExePath}"
-                                                   FontFamily="Consolas"
-                                                   FontSize="11.5"
-                                                   Margin="0,4,0,0"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding ExePath}"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-
-                                        <!-- Row 3: WrapPanel Capability Badges -->
-                                        <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                            <!-- Fake-IP Pill -->
-                                            <Border Margin="0,0,6,2"
-                                                    Background="{DynamicResource SemanticTealBgBrush}"
-                                                    BorderBrush="{DynamicResource SemanticTealBorderBrush}">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding RemoteDns}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="Fake-IP"
-                                                           FontSize="10.5"
-                                                           FontWeight="Medium"
-                                                           Foreground="{DynamicResource SemanticTealBrush}" />
-                                            </Border>
-
-                                            <!-- Isolated Profile Pill -->
-                                            <Border Margin="0,0,6,2"
-                                                    Background="{DynamicResource SemanticPurpleBgBrush}"
-                                                    BorderBrush="{DynamicResource SemanticPurpleBorderBrush}">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding EffectiveIsolateProfileDir}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="独立配置目录"
-                                                           FontSize="10.5"
-                                                           FontWeight="Medium"
-                                                           Foreground="{DynamicResource SemanticPurpleBrush}" />
-                                            </Border>
-
-                                            <!-- Browser Multi-Account Count Pill -->
-                                            <Border Margin="0,0,6,2"
-                                                    Background="{DynamicResource AppAccentSoftBrush}"
-                                                    BorderBrush="{DynamicResource AppAccentBorderBrush}"
-                                                    ToolTip="已配置的独立浏览器账户数量">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasBrowserAccounts}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding BrowserAccountCountDisplay}"
-                                                           FontSize="10.5"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource AppAccentBrush}" />
-                                            </Border>
-
-                                            <!-- Browser Empty-Account Warning Pill -->
-                                            <Border Margin="0,0,6,2"
-                                                    Background="{DynamicResource SemanticWarningBgBrush}"
-                                                    BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
-                                                    ToolTip="浏览器需添加至少一个独立账户后方可启动">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="待添加账户"
-                                                           FontSize="10.5"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource SemanticWarningBrush}" />
-                                            </Border>
-
-                                            <!-- Non-isolated System Proxy Indicator -->
-                                            <Border Margin="0,0,6,2"
-                                                    Background="{DynamicResource SemanticWarningBgBrush}"
-                                                    BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
-                                                    ToolTip="当前未启用「忽略系统代理」，可能受 Windows 系统代理影响">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IgnoreSystemProxy}" Value="False">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="跟随系统代理"
-                                                           FontSize="10.5"
-                                                           FontWeight="Medium"
-                                                           Foreground="{DynamicResource SemanticWarningBrush}" />
-                                            </Border>
-
-                                            <!-- Custom Arguments Indicator Pill -->
-                                            <Border Margin="0,0,6,2" ToolTip="{Binding Arguments}">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasArguments}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="启动参数"
-                                                           FontSize="10.5"
-                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            </Border>
-
-                                            <!-- Max Instances Pill -->
-                                            <Border Margin="0,0,6,2"
-                                                    ToolTip="最大允许同时运行的实例数（无论是否通过代理启动均计入）">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasCustomMaxInstances}" Value="True">
-                                                                <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding MaxInstancesDisplay}" FontSize="10.5" FontWeight="Medium">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding HasCustomMaxInstances}" Value="True">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </Border>
-                                        </WrapPanel>
-                                    </StackPanel>
-
-                                    <!-- Quick Proxy Switch + Actions -->
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                                        <ComboBox Width="168"
-                                                  Margin="0,0,8,0"
-                                                  ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                  DisplayMemberPath="DisplayName"
-                                                  SelectedValuePath="Id"
-                                                  SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
-                                                  SelectionChanged="OnQuickProxyChanged"
-                                                  ToolTip="快速切换应用默认代理节点">
-                                            <ComboBox.Style>
-                                                <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ComboBox.Style>
-                                        </ComboBox>
-                                        <ui:Button Content="启动代理"
-                                                   Icon="{ui:SymbolIcon Play24}"
-                                                   Appearance="Primary"
-                                                   Padding="10,6"
-                                                   Command="{Binding DataContext.LaunchAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}">
-                                            <ui:Button.Style>
-                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ui:Button.Style>
-                                        </ui:Button>
-                                        <ui:Button Icon="{ui:SymbolIcon Add24}"
-                                                   Padding="9,6"
-                                                   ToolTip="添加独立浏览器账户并绑定专属代理节点"
-                                                   Click="OnAddBrowserAccountClick">
-                                            <ui:Button.Style>
-                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Setter Property="Content" Value="账户" />
-                                                    <Setter Property="Appearance" Value="Secondary" />
-                                                    <Setter Property="Margin" Value="6,0,0,0" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding SupportsBrowserAccounts}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                            <Setter Property="Content" Value="添加账户" />
-                                                            <Setter Property="Appearance" Value="Primary" />
-                                                            <Setter Property="Margin" Value="0" />
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ui:Button.Style>
-                                        </ui:Button>
-                                        <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
-                                        <ui:Button Icon="{ui:SymbolIcon Desktop24}"
-                                                   Appearance="Secondary"
-                                                   Padding="8,6"
-                                                   Margin="0,0,4,0"
-                                                   ToolTip="创建桌面快捷方式（双击无需打开 UI 即可代理启动）"
-                                                   Command="{Binding DataContext.CreateDesktopShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}">
-                                            <ui:Button.Style>
-                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ui:Button.Style>
-                                        </ui:Button>
-                                        <ui:Button Icon="{ui:SymbolIcon Edit24}"
-                                                   Appearance="Secondary"
-                                                   Padding="8,6"
-                                                   Margin="0,0,4,0"
-                                                   ToolTip="编辑应用配置"
-                                                   Click="OnEditAppClick" />
-                                        <ui:Button Icon="{ui:SymbolIcon Delete24}"
-                                                   Appearance="Secondary"
-                                                   Padding="8,6"
-                                                   ToolTip="删除应用"
-                                                   Command="{Binding DataContext.DeleteAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                   CommandParameter="{Binding}" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <!-- Embedded Browser Multi-Account List -->
-                                <Border Margin="0,12,0,0"
-                                        Padding="12,10,10,8"
-                                        CornerRadius="9"
-                                        BorderThickness="1"
-                                        BorderBrush="{DynamicResource SubtleDividerBrush}"
-                                        Background="{DynamicResource SurfaceElevatedBrush}">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ShowBrowserAccountsPanel}" Value="True">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <StackPanel>
-                                        <Grid Margin="0,0,0,8">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <ui:SymbolIcon Symbol="PersonAccounts24"
-                                                               FontSize="14"
-                                                               Margin="0,0,6,0"
-                                                               Foreground="{DynamicResource AppAccentBrush}" />
-                                                <TextBlock Text="浏览器多账户 · 独立数据目录与专属节点"
-                                                           FontSize="11.5"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                            <ui:Button Content="添加账户"
-                                                       Icon="{ui:SymbolIcon Add24}"
-                                                       Appearance="Transparent"
-                                                       FontSize="11.5"
-                                                       Padding="8,3"
-                                                       HorizontalAlignment="Right"
-                                                       Click="OnAddBrowserAccountClick" />
-                                        </Grid>
-
-                                        <!-- Empty Browser Account Guidance -->
-                                        <Border Margin="0,0,0,6"
-                                                Padding="10,8"
-                                                CornerRadius="7"
-                                                BorderThickness="1"
-                                                BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
-                                                Background="{DynamicResource SemanticWarningBgBrush}">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ShowBrowserEmptyAccountPrompt}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0"
-                                                           Text="浏览器需通过独立账户启动，暂未配置账户。点击「添加账户」创建独立数据目录并绑定代理节点。"
-                                                           FontSize="11.5"
-                                                           TextWrapping="Wrap"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,10,0"
-                                                           Foreground="{DynamicResource SemanticWarningBrush}" />
-                                                <ui:Button Grid.Column="1"
-                                                           Content="添加账户"
-                                                           Icon="{ui:SymbolIcon Add24}"
-                                                           Appearance="Primary"
-                                                           Padding="10,5"
-                                                           Click="OnAddBrowserAccountClick" />
-                                            </Grid>
-                                        </Border>
-
-                                        <ItemsControl ItemsSource="{Binding BrowserAccounts}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Border Margin="0,0,0,6"
-                                                            Padding="10,7"
-                                                            CornerRadius="7"
-                                                            BorderThickness="1"
-                                                            BorderBrush="{DynamicResource SubtleDividerBrush}"
-                                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-
-                                                            <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
-                                                                    <Ellipse.Style>
-                                                                        <Style TargetType="Ellipse">
-                                                                            <Setter Property="Fill" Value="{DynamicResource TextFillColorTertiaryBrush}" />
-                                                                            <Setter Property="ToolTip" Value="未运行" />
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                                                                    <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                                                    <Setter Property="ToolTip" Value="正在运行独立代理会话" />
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Ellipse.Style>
-                                                                </Ellipse>
-
-                                                                <TextBlock Text="{Binding Name}"
-                                                                           FontSize="12.5"
-                                                                           FontWeight="SemiBold"
-                                                                           MaxWidth="200"
-                                                                           TextTrimming="CharacterEllipsis"
-                                                                           VerticalAlignment="Center" />
-
-                                                                <!-- Bound Proxy Pill -->
-                                                                <Border Margin="8,0,0,0">
-                                                                    <Border.Style>
-                                                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                                            <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                                                                            <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Border.Style>
-                                                                    <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" FontWeight="Medium">
-                                                                        <TextBlock.Style>
-                                                                            <Style TargetType="TextBlock">
-                                                                                <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
-                                                                                <Style.Triggers>
-                                                                                    <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                                                    </DataTrigger>
-                                                                                </Style.Triggers>
-                                                                            </Style>
-                                                                        </TextBlock.Style>
-                                                                    </TextBlock>
-                                                                </Border>
-
-                                                                <!-- Optional Notes Pill -->
-                                                                <Border Margin="6,0,0,0" ToolTip="{Binding Notes}">
-                                                                    <Border.Style>
-                                                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding HasNotes}" Value="True">
-                                                                                    <Setter Property="Visibility" Value="Visible" />
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Border.Style>
-                                                                    <TextBlock Text="{Binding Notes}"
-                                                                               FontSize="10.5"
-                                                                               MaxWidth="160"
-                                                                               TextTrimming="CharacterEllipsis"
-                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                                </Border>
-
-                                                                <!-- Extra Args Pill -->
-                                                                <Border Margin="6,0,0,0" ToolTip="{Binding ExtraArguments}">
-                                                                    <Border.Style>
-                                                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding HasExtraArguments}" Value="True">
-                                                                                    <Setter Property="Visibility" Value="Visible" />
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Border.Style>
-                                                                    <TextBlock Text="附加参数"
-                                                                               FontSize="10.5"
-                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                                </Border>
-                                                            </WrapPanel>
-
-                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                                <ComboBox Width="156"
-                                                                          Margin="0,0,8,0"
-                                                                          ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                          DisplayMemberPath="DisplayName"
-                                                                          SelectedValuePath="Id"
-                                                                          SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
-                                                                          SelectionChanged="OnBrowserAccountProxyChanged"
-                                                                          ToolTip="为该账户切换专属代理节点" />
-                                                                <ui:Button Content="启动"
-                                                                           Icon="{ui:SymbolIcon Play24}"
-                                                                           Appearance="Primary"
-                                                                           Padding="9,5"
-                                                                           Click="OnLaunchBrowserAccountClick" />
-                                                                <ui:Button Icon="{ui:SymbolIcon Desktop24}"
-                                                                           Appearance="Secondary"
-                                                                           Padding="7,5"
-                                                                           Margin="6,0,0,0"
-                                                                           ToolTip="创建该账户的桌面快捷方式"
-                                                                           Click="OnCreateBrowserAccountShortcutClick" />
-                                                                <ui:Button Icon="{ui:SymbolIcon FolderOpen24}"
-                                                                           Appearance="Secondary"
-                                                                           Padding="7,5"
-                                                                           Margin="4,0,0,0"
-                                                                           ToolTip="打开该账户的数据目录"
-                                                                           Click="OnOpenBrowserAccountDirClick" />
-                                                                <ui:Button Icon="{ui:SymbolIcon Edit24}"
-                                                                           Appearance="Secondary"
-                                                                           Padding="7,5"
-                                                                           Margin="4,0,0,0"
-                                                                           ToolTip="编辑账户"
-                                                                           Click="OnEditBrowserAccountClick" />
-                                                                <ui:Button Icon="{ui:SymbolIcon Delete24}"
-                                                                           Appearance="Secondary"
-                                                                           Padding="7,5"
-                                                                           Margin="4,0,0,0"
-                                                                           ToolTip="删除账户"
-                                                                           Click="OnDeleteBrowserAccountClick" />
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+        <ItemsControl x:Name="AppsListControl"
+                      Grid.Row="5"
+                      ItemsSource="{Binding FilteredApps}"
+                      VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Standard"
+                      VirtualizingPanel.ScrollUnit="Pixel"
+                      ScrollViewer.CanContentScroll="True"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl.Style>
+                <Style TargetType="ItemsControl">
+                    <Setter Property="ItemTemplate" Value="{StaticResource CardAppItemTemplate}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsCompactAppsView}" Value="True">
+                            <Setter Property="ItemTemplate" Value="{StaticResource CompactAppItemTemplate}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ItemsControl.Style>
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer Focusable="False" Padding="0,0,2,0"
+                                  VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                  HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                  CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
 
         <!-- Drag & Drop Visual Overlay -->
         <Grid x:Name="AppsDropOverlay"

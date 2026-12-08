@@ -1,6 +1,8 @@
+using System.Collections;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using AppProxy.UI.Services;
@@ -19,6 +21,36 @@ public partial class MainViewModel
 
     [ObservableProperty]
     private string _appArchFilter = "All";
+
+    [ObservableProperty]
+    private string _appViewMode = "Card";
+
+    [ObservableProperty]
+    private bool _isCompactAppsView;
+
+    [ObservableProperty]
+    private bool _isCardAppsView = true;
+
+    [ObservableProperty]
+    private string _appSortMode = "Default";
+
+    [ObservableProperty]
+    private bool _isAppsOverviewCollapsed;
+
+    [ObservableProperty]
+    private bool _showAppsOverviewStrip;
+
+    [ObservableProperty]
+    private int _pinnedAppsCount;
+
+    [ObservableProperty]
+    private bool _hasAnyBrowserWithAccounts;
+
+    [ObservableProperty]
+    private bool _areAllBrowserAccountsExpanded;
+
+    [ObservableProperty]
+    private string _appCountDisplayText = "共 0 个";
 
     [ObservableProperty]
     private int _filteredAppCount;
@@ -53,26 +85,69 @@ public partial class MainViewModel
     [ObservableProperty]
     private string _appPolicySummaryText = "0 Fake-IP · 0 独立目录";
 
-    partial void OnAppSearchTextChanged(string value) => ApplyAppFilter();
-    partial void OnAppBindingFilterChanged(string value) => ApplyAppFilter();
-    partial void OnAppArchFilterChanged(string value) => ApplyAppFilter();
+    partial void OnAppSearchTextChanged(string value) => ApplyAppFilterAndSort();
+    partial void OnAppBindingFilterChanged(string value) => ApplyAppFilterAndSort();
+    partial void OnAppArchFilterChanged(string value) => ApplyAppFilterAndSort();
+
+    private static string NormalizeAppViewMode(string? mode) =>
+        string.Equals(mode, "Compact", StringComparison.OrdinalIgnoreCase) ? "Compact" : "Card";
+
+    private static string NormalizeAppSortMode(string? mode) => mode?.ToUpperInvariant() switch
+    {
+        "NAME" => "Name",
+        "TYPE" => "Type",
+        _ => "Default"
+    };
+
+    partial void OnAppViewModeChanged(string value)
+    {
+        string normalized = NormalizeAppViewMode(value);
+        if (value != normalized)
+        {
+            AppViewMode = normalized;
+            return;
+        }
+
+        IsCompactAppsView = normalized == "Compact";
+        IsCardAppsView = !IsCompactAppsView;
+        if (!_isInitializing) SaveConfiguration();
+    }
+
+    partial void OnAppSortModeChanged(string value)
+    {
+        string normalized = NormalizeAppSortMode(value);
+        if (value != normalized)
+        {
+            AppSortMode = normalized;
+            return;
+        }
+
+        if (!_isInitializing)
+        {
+            ApplyAppFilterAndSort();
+            SaveConfiguration();
+        }
+    }
+
+    partial void OnIsAppsOverviewCollapsedChanged(bool value)
+    {
+        ShowAppsOverviewStrip = Apps.Count > 0 && !value;
+        if (!_isInitializing) SaveConfiguration();
+    }
+
+    private static bool HasBoundProxy(AppProfile app) =>
+        (!app.RequiresBrowserAccount && app.ProxyProfileId is not null) ||
+        app.BrowserAccounts.Any(account => account.ProxyProfileId is not null);
 
     private bool FilterAppPredicate(object obj)
     {
         if (obj is not AppProfile app) return false;
 
-        bool hasBoundProxy = app.RequiresBrowserAccount
-            ? app.BrowserAccounts.Any(a => a.ProxyProfileId is not null)
-            : (app.ProxyProfileId is not null || app.BrowserAccounts.Any(a => a.ProxyProfileId is not null));
-
-        if (string.Equals(AppBindingFilter, "Proxied", StringComparison.OrdinalIgnoreCase) && !hasBoundProxy)
-        {
-            return false;
-        }
-        if (string.Equals(AppBindingFilter, "Direct", StringComparison.OrdinalIgnoreCase) && hasBoundProxy)
-        {
-            return false;
-        }
+        if (string.Equals(AppBindingFilter, "Pinned", StringComparison.OrdinalIgnoreCase) && !app.IsPinned) return false;
+        if (string.Equals(AppBindingFilter, "Browser", StringComparison.OrdinalIgnoreCase) &&
+            !app.IsBrowserApp && !app.HasBrowserAccounts) return false;
+        if (string.Equals(AppBindingFilter, "Proxied", StringComparison.OrdinalIgnoreCase) && !HasBoundProxy(app)) return false;
+        if (string.Equals(AppBindingFilter, "Direct", StringComparison.OrdinalIgnoreCase) && HasBoundProxy(app)) return false;
 
         if (!string.Equals(AppArchFilter, "All", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(app.DetectedArch, AppArchFilter, StringComparison.OrdinalIgnoreCase))
@@ -91,17 +166,40 @@ public partial class MainViewModel
                    acc.BoundProxyName.Contains(AppSearchText, StringComparison.OrdinalIgnoreCase));
     }
 
-    private void ApplyAppFilter()
+    private void ApplyAppFilterAndSort()
     {
-        FilteredApps.Refresh();
+        if (FilteredApps is ListCollectionView lcv)
+        {
+            if (string.Equals(AppSortMode, "Default", StringComparison.OrdinalIgnoreCase) && !Apps.Any(app => app.IsPinned))
+            {
+                if (lcv.CustomSort is null) lcv.Refresh();
+                else lcv.CustomSort = null;
+            }
+            else
+            {
+                var orderIndex = new Dictionary<AppProfile, int>(Apps.Count);
+                for (int i = 0; i < Apps.Count; i++)
+                {
+                    orderIndex.TryAdd(Apps[i], i);
+                }
+
+                // Changing CustomSort refreshes the view, including its filter.
+                lcv.CustomSort = new AppProfileComparer(AppSortMode, orderIndex);
+            }
+        }
+        else
+        {
+            FilteredApps.Refresh();
+        }
+
         RefreshAppStats();
     }
 
     private void RefreshAppStats()
     {
-        var all = Apps.ToList();
+        var all = Apps;
         int total = all.Count;
-        int visibleCount = FilteredApps.Cast<object>().Count();
+        int visibleCount = FilteredApps is CollectionView view ? view.Count : FilteredApps.Cast<object>().Count();
 
         bool activeFilter = !string.IsNullOrWhiteSpace(AppSearchText) ||
                             !string.Equals(AppBindingFilter, "All", StringComparison.OrdinalIgnoreCase) ||
@@ -110,10 +208,13 @@ public partial class MainViewModel
         FilteredAppCount = visibleCount;
         HasActiveAppFilter = activeFilter;
         ShowAppFilterEmptyState = total > 0 && visibleCount == 0;
+        ShowAppsOverviewStrip = total > 0 && !IsAppsOverviewCollapsed;
+        PinnedAppsCount = all.Count(app => app.IsPinned);
+        HasAnyBrowserWithAccounts = all.Any(app => app.HasBrowserAccounts);
+        AreAllBrowserAccountsExpanded = HasAnyBrowserWithAccounts && all.All(app => !app.HasBrowserAccounts || app.IsBrowserAccountsExpanded);
+        AppCountDisplayText = activeFilter ? $"{visibleCount} / {total}" : $"共 {total} 个";
 
-        int bound = all.Count(a => a.RequiresBrowserAccount
-            ? a.BrowserAccounts.Any(acc => acc.ProxyProfileId is not null)
-            : (a.ProxyProfileId is not null || a.BrowserAccounts.Any(acc => acc.ProxyProfileId is not null)));
+        int bound = all.Count(HasBoundProxy);
         int direct = total - bound;
         int isolated = all.Count(a => a.EffectiveIsolateProfileDir);
         int fakeIp = all.Count(a => a.RemoteDns);
@@ -142,6 +243,51 @@ public partial class MainViewModel
             if (x86Count > 0) archParts.Add($"x86 {x86Count}");
             AppArchBreakdownText = archParts.Count > 0 ? string.Join(" · ", archParts) : $"{total} 个应用";
         }
+    }
+
+    private void InitializeBrowserAccountsExpansionState()
+    {
+        foreach (AppProfile app in Apps)
+        {
+            app.IsBrowserAccountsExpanded = !app.HasBrowserAccounts || (app.BrowserAccountCount <= 2 && Apps.Count < 8);
+        }
+    }
+
+    [RelayCommand]
+    private void SetAppsViewMode(string? mode) => AppViewMode = NormalizeAppViewMode(mode);
+
+    [RelayCommand]
+    private void ToggleAppsOverview() => IsAppsOverviewCollapsed = !IsAppsOverviewCollapsed;
+
+    [RelayCommand]
+    private void TogglePinApp(AppProfile? app)
+    {
+        if (app is null) return;
+
+        app.IsPinned = !app.IsPinned;
+        ApplyAppFilterAndSort();
+        SaveConfiguration();
+        StatusMessage = app.IsPinned ? $"已置顶应用 {app.Name}" : $"已取消置顶应用 {app.Name}";
+    }
+
+    [RelayCommand]
+    private void ToggleBrowserAccountsExpanded(AppProfile? app)
+    {
+        if (app?.CanToggleBrowserAccounts != true) return;
+
+        app.IsBrowserAccountsExpanded = !app.IsBrowserAccountsExpanded;
+        RefreshAppStats();
+    }
+
+    [RelayCommand]
+    private void ToggleAllBrowserAccounts()
+    {
+        bool expand = !AreAllBrowserAccountsExpanded;
+        foreach (AppProfile app in Apps.Where(app => app.HasBrowserAccounts))
+        {
+            app.IsBrowserAccountsExpanded = expand;
+        }
+        RefreshAppStats();
     }
 
     [RelayCommand]
@@ -195,6 +341,7 @@ public partial class MainViewModel
 
         if (!_isInitializing)
         {
+            if (HasActiveAppFilter) FilteredApps.Refresh();
             RefreshAppStats();
         }
     }
@@ -213,7 +360,6 @@ public partial class MainViewModel
             Apps.Add(edited);
         }
         SaveConfiguration();
-        RefreshAppStats();
         StatusMessage = $"Saved application: {edited.Name}";
     }
 
@@ -346,9 +492,10 @@ public partial class MainViewModel
             app.BrowserAccounts.Add(edited);
         }
 
+        app.IsBrowserAccountsExpanded = true;
         SyncAppBoundProxyName(app);
+        ApplyAppFilterAndSort();
         SaveConfiguration();
-        RefreshAppStats();
         StatusMessage = $"已保存 {app.Name} 浏览器账户: {edited.Name}";
     }
 
@@ -359,8 +506,9 @@ public partial class MainViewModel
 
         string profileDir = AppPaths.GetBrowserAccountProfileDirectory(app, account);
         app.BrowserAccounts.Remove(account);
+        SyncAppBoundProxyName(app);
+        ApplyAppFilterAndSort();
         SaveConfiguration();
-        RefreshAppStats();
 
         if (deleteProfileData && Directory.Exists(profileDir))
         {
@@ -461,5 +609,36 @@ public partial class MainViewModel
         SyncAppBoundProxyName(app);
         SaveConfiguration();
         StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}";
+    }
+}
+
+internal sealed class AppProfileComparer(string sortMode, IReadOnlyDictionary<AppProfile, int> orderIndex) : IComparer
+{
+    public int Compare(object? x, object? y)
+    {
+        if (ReferenceEquals(x, y)) return 0;
+        if (x is not AppProfile left) return -1;
+        if (y is not AppProfile right) return 1;
+
+        int pinOrder = right.IsPinned.CompareTo(left.IsPinned);
+        if (pinOrder != 0) return pinOrder;
+
+        if (string.Equals(sortMode, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            int leftIndex = orderIndex.GetValueOrDefault(left, int.MaxValue);
+            int rightIndex = orderIndex.GetValueOrDefault(right, int.MaxValue);
+            int indexOrder = leftIndex.CompareTo(rightIndex);
+            if (indexOrder != 0) return indexOrder;
+        }
+        else if (string.Equals(sortMode, "Type", StringComparison.OrdinalIgnoreCase))
+        {
+            bool leftIsBrowser = left.IsBrowserApp || left.HasBrowserAccounts;
+            bool rightIsBrowser = right.IsBrowserApp || right.HasBrowserAccounts;
+            int typeOrder = rightIsBrowser.CompareTo(leftIsBrowser);
+            if (typeOrder != 0) return typeOrder;
+        }
+
+        int nameOrder = StringComparer.CurrentCultureIgnoreCase.Compare(left.Name, right.Name);
+        return nameOrder != 0 ? nameOrder : StringComparer.CurrentCultureIgnoreCase.Compare(left.ExePath, right.ExePath);
     }
 }
