@@ -212,8 +212,8 @@
 
                         <Grid>
                             <StackPanel Margin="0,0,64,0">
-                                <TextBlock Text="启用 UDP 代理 (SOCKS5)" FontWeight="SemiBold" />
-                                <TextBlock Text="SOCKS5 节点通过 UDP ASSOCIATE 转发 UDP（含 QUIC 和 DNS）。HTTP/HTTPS/VLESS 仅代理 TCP。开启下方阻断后，公网 UDP 将被拦截。"
+                                <TextBlock Text="启用 UDP 代理 (SOCKS5 / VLESS)" FontWeight="SemiBold" />
+                                <TextBlock Text="SOCKS5（UDP ASSOCIATE）与 VLESS（Xray XUDP 加密隧道）支持转发 UDP（含 QUIC 和 DNS）；HTTP/HTTPS 仅代理 TCP。开启下方阻断后，公网 UDP 将被拦截。"
                                            FontSize="11.5"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

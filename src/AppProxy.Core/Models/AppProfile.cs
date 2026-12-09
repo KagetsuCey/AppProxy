@@ -301,7 +301,7 @@ public partial class AppProfile : ObservableObject
             if (BypassLan) policies.Add("绕过局域网");
             policies.Add(IgnoreSystemProxy ? "忽略系统代理" : "跟随系统代理");
             if (BlockPublicUdp) policies.Add("阻断公网UDP");
-            if (EnableUdpProxy && !BlockPublicUdp) policies.Add("SOCKS5 UDP");
+            if (EnableUdpProxy && !BlockPublicUdp) policies.Add("UDP 代理");
             policies.Add(MaxInstancesDisplay);
             if (HasArguments) policies.Add("启动参数");
 

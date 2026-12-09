@@ -28,7 +28,8 @@ public static class XrayConfigBuilder
         ProxyProfile proxy,
         int? physicalDialerPort = null,
         string? physicalDialerUser = null,
-        string? physicalDialerPass = null)
+        string? physicalDialerPass = null,
+        bool enableUdp = false)
     {
         ArgumentNullException.ThrowIfNull(proxy);
         var mapping = new XrayInboundMapping(localSocksPort, "socks-in-0", "vless-out-0", proxy);
@@ -38,7 +39,8 @@ public static class XrayConfigBuilder
             socksPass,
             physicalDialerPort,
             physicalDialerUser,
-            physicalDialerPass);
+            physicalDialerPass,
+            enableUdp: enableUdp);
     }
 
     public static string BuildMultiProxyConfigJson(
@@ -47,7 +49,8 @@ public static class XrayConfigBuilder
         string socksPass,
         int? physicalDialerPort = null,
         string? physicalDialerUser = null,
-        string? physicalDialerPass = null)
+        string? physicalDialerPass = null,
+        bool enableUdp = false)
     {
         ArgumentNullException.ThrowIfNull(mappings);
         if (mappings.Count == 0)
@@ -63,8 +66,8 @@ public static class XrayConfigBuilder
 
         foreach (XrayInboundMapping m in mappings)
         {
-            inbounds.Add(BuildSocksInbound(m.LocalPort, m.InboundTag, socksUser, socksPass));
-            outbounds.Add(BuildVlessOutbound(m.OutboundTag, m.Proxy, usePhysicalDialer ? physicalDialerTag : null));
+            inbounds.Add(BuildSocksInbound(m.LocalPort, m.InboundTag, socksUser, socksPass, enableUdp));
+            outbounds.Add(BuildVlessOutbound(m.OutboundTag, m.Proxy, usePhysicalDialer ? physicalDialerTag : null, enableUdp));
             rules.Add(new JsonObject
             {
                 ["type"] = "field",
@@ -106,12 +109,16 @@ public static class XrayConfigBuilder
         return root.ToJsonString(JsonOptions);
     }
 
-    private static JsonObject BuildSocksInbound(int port, string tag, string user, string pass)
+    private static JsonObject BuildSocksInbound(int port, string tag, string user, string pass, bool enableUdp)
     {
         var settings = new JsonObject
         {
-            ["udp"] = false
+            ["udp"] = enableUdp
         };
+        if (enableUdp)
+        {
+            settings["ip"] = "127.0.0.1";
+        }
 
         if (!string.IsNullOrEmpty(user))
         {
@@ -140,7 +147,7 @@ public static class XrayConfigBuilder
         };
     }
 
-    private static JsonObject BuildVlessOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    private static JsonObject BuildVlessOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag, bool enableUdp)
     {
         if (proxy.Protocol != ProxyProtocol.Vless || proxy.Vless is null)
         {
@@ -228,7 +235,7 @@ public static class XrayConfigBuilder
             };
         }
 
-        return new JsonObject
+        var outbound = new JsonObject
         {
             ["tag"] = tag,
             ["protocol"] = "vless",
@@ -246,6 +253,19 @@ public static class XrayConfigBuilder
             },
             ["streamSettings"] = streamSettings
         };
+
+        if (enableUdp)
+        {
+            outbound["mux"] = new JsonObject
+            {
+                ["enabled"] = true,
+                ["concurrency"] = -1,
+                ["xudpConcurrency"] = 16,
+                ["xudpProxyUDP443"] = "allow"
+            };
+        }
+
+        return outbound;
     }
 
     private static void ApplyTransportSettings(JsonObject streamSettings, string network, VlessSettings v)

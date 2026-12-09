@@ -133,6 +133,50 @@ public sealed class Socks5UdpProxyTests
     }
 
     [Fact]
+    public async Task LocalProxyBridge_UdpRelay_UsesProtocolDisplayOverrideAndReusesFlowAcrossTargets()
+    {
+        await using var server = new MockSocks5UdpServer();
+        uint bridgeId = (uint)Random.Shared.Next(200000, 899999);
+        using var shm = new SharedMemoryService(bridgeId);
+        using var bridge = new LocalProxyBridge(shm);
+        var records = new ConcurrentQueue<ConnectionRecord>();
+        bridge.ConnectionCreated += records.Enqueue;
+        bridge.RegisterSession(new SessionContext
+        {
+            SessionId = 1,
+            AppName = "udp-test.exe",
+            Proxy = server.Proxy,
+            ProtocolDisplayOverride = "VLESS (REALITY)"
+        });
+
+        using var client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        ushort localPort = (ushort)((IPEndPoint)client.Client.LocalEndPoint!).Port;
+        const ushort targetPort = 53;
+        var endpoint = new IPEndPoint(IPAddress.Loopback, bridge.UdpPortV4);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        await RelayToTargetAsync("1.1.1.1", [1, 2, 3]);
+        await RelayToTargetAsync("8.8.8.8", [4, 5, 6]);
+
+        ConnectionRecord record = Assert.Single(records);
+        Assert.Equal("VLESS (REALITY)/UDP", record.Protocol);
+        await WaitUntilAsync(() => record.RawBytesUp >= 6 && record.RawBytesDown >= 6);
+        Assert.True(record.RawBytesUp >= 6);
+        Assert.True(record.RawBytesDown >= 6);
+
+        async Task RelayToTargetAsync(string host, byte[] payload)
+        {
+            shm.WriteNatEntryForTest(localPort, 4, NativeTargetAddrType.Ipv4, 1, 1234,
+                IPAddress.Parse(host).GetAddressBytes(), targetPort, NativeNatProtocol.Udp);
+            await client.SendAsync(payload, endpoint, timeout.Token);
+            UdpReceiveResult reply = await client.ReceiveAsync(timeout.Token);
+            Assert.Equal(payload, reply.Buffer);
+            Assert.Equal(endpoint, reply.RemoteEndPoint);
+            AssertRelayed(server, host, payload, targetPort);
+        }
+    }
+
+    [Fact]
     public void AppProfile_EnableUdpProxy_DefaultsTrueAndRoundTripsBridgeLaunchRequest()
     {
         var app = new AppProfile();
@@ -241,10 +285,10 @@ public sealed class Socks5UdpProxyTests
         }
     }
 
-    private static void AssertRelayed(MockSocks5UdpServer server, string host, byte[] payload)
+    private static void AssertRelayed(MockSocks5UdpServer server, string host, byte[] payload, ushort port = 5353)
     {
         Assert.Contains(server.Datagrams, datagram =>
-            datagram.Host == host && datagram.Port == 5353 && datagram.Payload.AsSpan().SequenceEqual(payload));
+            datagram.Host == host && datagram.Port == port && datagram.Payload.AsSpan().SequenceEqual(payload));
     }
 
     private static void AssertDatagram(

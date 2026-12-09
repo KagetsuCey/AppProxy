@@ -24,6 +24,7 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
     [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
     [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
+    [NotifyPropertyChangedFor(nameof(SupportsUdpProxy))]
     private ProxyProtocol _protocol = ProxyProtocol.Socks5;
 
     [ObservableProperty]
@@ -131,6 +132,9 @@ public partial class ProxyProfile : ObservableObject
 
     [JsonIgnore]
     public bool RequiresXrayCore => Protocol == ProxyProtocol.Vless;
+
+    [JsonIgnore]
+    public bool SupportsUdpProxy => Protocol is ProxyProtocol.Socks5 or ProxyProtocol.Vless;
 
     [JsonIgnore]
     public string SecurityBadgeText => Protocol == ProxyProtocol.Vless

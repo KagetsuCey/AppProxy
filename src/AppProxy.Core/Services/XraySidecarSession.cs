@@ -105,15 +105,17 @@ public sealed class XraySidecarSession : IDisposable
         ProxyProfile proxy,
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
-        CancellationToken ct) =>
-        StartBatchAsync(xrayExePath, [proxy], bypassGlobalTun, preferredOutboundInterface, ct);
+        CancellationToken ct,
+        bool enableUdp = false) =>
+        StartBatchAsync(xrayExePath, [proxy], bypassGlobalTun, preferredOutboundInterface, ct, enableUdp: enableUdp);
 
     public static async Task<XraySidecarSession> StartBatchAsync(
         string xrayExePath,
         IReadOnlyList<ProxyProfile> proxies,
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool enableUdp = false)
     {
         if (string.IsNullOrWhiteSpace(xrayExePath) || !File.Exists(xrayExePath))
         {
@@ -171,7 +173,8 @@ public sealed class XraySidecarSession : IDisposable
                 socksPass,
                 physicalDialer?.Port,
                 physicalDialer?.Username,
-                physicalDialer?.Password);
+                physicalDialer?.Password,
+                enableUdp: enableUdp);
 
             jobHandle = CreateKillOnCloseJob();
 

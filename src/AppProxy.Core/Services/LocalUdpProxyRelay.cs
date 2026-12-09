@@ -215,7 +215,9 @@ public sealed class LocalUdpProxyRelay : IDisposable
             TargetDisplay = targetDisplay,
             FakeIp = nat.FakeIpString ?? string.Empty,
             ProxyName = proxy.Name,
-            Protocol = "SOCKS5/UDP",
+            Protocol = string.IsNullOrWhiteSpace(session.ProtocolDisplayOverride)
+                ? "SOCKS5/UDP"
+                : $"{session.ProtocolDisplayOverride}/UDP",
             Status = "Connecting"
         };
 

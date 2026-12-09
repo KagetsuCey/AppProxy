@@ -163,9 +163,11 @@ public class XrayCoreTests
         JsonElement inbound = root.GetProperty("inbounds")[0];
         Assert.Equal("socks", inbound.GetProperty("protocol").GetString());
         Assert.Equal(20808, inbound.GetProperty("port").GetInt32());
+        Assert.False(inbound.GetProperty("settings").GetProperty("udp").GetBoolean());
         Assert.Equal("u1", inbound.GetProperty("settings").GetProperty("accounts")[0].GetProperty("user").GetString());
 
         JsonElement vlessOutbound = root.GetProperty("outbounds")[0];
+        Assert.False(vlessOutbound.TryGetProperty("mux", out _));
         Assert.Equal("vless", vlessOutbound.GetProperty("protocol").GetString());
         JsonElement vnext = vlessOutbound.GetProperty("settings").GetProperty("vnext")[0];
         Assert.Equal("cat.vanitas.top", vnext.GetProperty("address").GetString());
@@ -190,6 +192,79 @@ public class XrayCoreTests
         JsonElement rule = root.GetProperty("routing").GetProperty("rules")[0];
         Assert.Equal("socks-in-0", rule.GetProperty("inboundTag")[0].GetString());
         Assert.Equal("vless-out-0", rule.GetProperty("outboundTag").GetString());
+    }
+
+    [Fact]
+    public void XrayConfigBuilder_EnableUdp_ConfiguresSocksUdpAndVlessXudp()
+    {
+        const string flow = "xtls-rprx-vision";
+        const int physicalDialerPort = 20999;
+        var proxy = new ProxyProfile
+        {
+            Protocol = ProxyProtocol.Vless,
+            Host = "vless.example",
+            Port = 443,
+            Vless = new VlessSettings
+            {
+                Uuid = Guid.NewGuid().ToString(),
+                Flow = flow,
+                Network = "tcp",
+                Security = "tls"
+            }
+        };
+
+        string single = XrayConfigBuilder.BuildSingleProxyConfigJson(
+            20808, string.Empty, string.Empty, proxy, physicalDialerPort: physicalDialerPort, enableUdp: true);
+        XrayInboundMapping[] mappings =
+        [
+            new(20808, "socks-in-0", "vless-out-0", proxy),
+            new(20809, "socks-in-1", "vless-out-1", proxy)
+        ];
+        string multi = XrayConfigBuilder.BuildMultiProxyConfigJson(
+            mappings, string.Empty, string.Empty, physicalDialerPort: physicalDialerPort, enableUdp: true);
+
+        AssertUdpConfig(single, 1);
+        AssertUdpConfig(multi, mappings.Length);
+
+        static void AssertUdpConfig(string json, int inboundCount)
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement inbounds = doc.RootElement.GetProperty("inbounds");
+            JsonElement outbounds = doc.RootElement.GetProperty("outbounds");
+            Assert.Equal(inboundCount, inbounds.GetArrayLength());
+            for (int i = 0; i < inboundCount; i++)
+            {
+                JsonElement settings = inbounds[i].GetProperty("settings");
+                Assert.True(settings.GetProperty("udp").GetBoolean());
+                Assert.Equal("127.0.0.1", settings.GetProperty("ip").GetString());
+
+                JsonElement outbound = outbounds[i];
+                JsonElement mux = outbound.GetProperty("mux");
+                Assert.True(mux.GetProperty("enabled").GetBoolean());
+                Assert.Equal(-1, mux.GetProperty("concurrency").GetInt32());
+                Assert.Equal(16, mux.GetProperty("xudpConcurrency").GetInt32());
+                Assert.Equal("allow", mux.GetProperty("xudpProxyUDP443").GetString());
+
+                JsonElement user = outbound.GetProperty("settings").GetProperty("vnext")[0].GetProperty("users")[0];
+                Assert.Equal(flow, user.GetProperty("flow").GetString());
+                JsonElement sockopt = outbound.GetProperty("streamSettings").GetProperty("sockopt");
+                Assert.Equal("physical-direct", sockopt.GetProperty("dialerProxy").GetString());
+            }
+
+            JsonElement dialer = outbounds[inboundCount];
+            Assert.Equal("physical-direct", dialer.GetProperty("tag").GetString());
+            JsonElement dialerServer = dialer.GetProperty("settings").GetProperty("servers")[0];
+            Assert.Equal(physicalDialerPort, dialerServer.GetProperty("port").GetInt32());
+        }
+    }
+
+    [Fact]
+    public void ProxyProfile_SupportsUdpProxy_ReturnsExpectedValuesForAllProtocols()
+    {
+        Assert.True(new ProxyProfile { Protocol = ProxyProtocol.Socks5 }.SupportsUdpProxy);
+        Assert.True(new ProxyProfile { Protocol = ProxyProtocol.Vless }.SupportsUdpProxy);
+        Assert.False(new ProxyProfile { Protocol = ProxyProtocol.Http }.SupportsUdpProxy);
+        Assert.False(new ProxyProfile { Protocol = ProxyProtocol.Https }.SupportsUdpProxy);
     }
 
     [Fact]

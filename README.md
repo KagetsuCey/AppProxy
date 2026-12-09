@@ -1,6 +1,6 @@
 # AppProxy
 
-Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点与目标应用程序，在启动应用时拉起独立的后台代理桥接进程并挂起目标主线程注入原生 x86/x64 Hook DLL，将应用的 TCP 连接、UDP 流量（SOCKS5 `UDP ASSOCIATE`）、DNS 解析（Fake-IP）及派生子进程流量透明转发到指定的 **SOCKS5** 或 **HTTP/HTTPS CONNECT** 代理（配置可选托管 `xray-core` 后亦支持 **VLESS / REALITY / TLS**）。
+Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点与目标应用程序，在启动应用时拉起独立的后台代理桥接进程并挂起目标主线程注入原生 x86/x64 Hook DLL，将应用的 TCP 连接、UDP 流量（SOCKS5 `UDP ASSOCIATE` / VLESS `Xray XUDP`）、DNS 解析（Fake-IP）及派生子进程流量透明转发到指定的 **SOCKS5** 或 **HTTP/HTTPS CONNECT** 代理（配置可选托管 `xray-core` 后亦支持 **VLESS / REALITY / TLS**）。
 
 ## 核心特性
 
@@ -20,7 +20,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
 - **Winsock & 异步 Socket 拦截**：
   - Hook `connect`、`WSAConnect`、`WSAConnectByNameW/A`、`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER -> ConnectEx)`、`getpeername`、`closesocket`，以及 UDP 收发接口 `sendto`、`WSASendTo`、`recvfrom`、`WSARecvFrom`、`WSAGetOverlappedResult`。
   - 兼容阻塞、非阻塞（`FIONBIO`）、`WSAEventSelect` 及 `ConnectEx` + IOCP 模型（支持 Chromium/Electron、Go、Node.js、Python、.NET、cURL、Git 等）。
-  - SOCKS5 通过 `UDP ASSOCIATE` 转发 UDP 流量（含 QUIC 和 UDP DNS），按应用默认开启 `EnableUdpProxy`。`BlockPublicUdp` 优先于 UDP 转发。HTTP、HTTPS 和 VLESS 目前仅代理 TCP。
+  - SOCKS5 通过 `UDP ASSOCIATE`、VLESS 通过 Xray-core `XUDP` 加密隧道（本地回环 SOCKS5 开启 `udp: true` 与 `ip: 127.0.0.1`，出站启用 `mux` 的 `concurrency: -1`、`xudpConcurrency: 16`、`xudpProxyUDP443: "allow"`）转发 UDP 流量（含 QUIC 和 UDP DNS），按应用默认开启 `EnableUdpProxy`。`BlockPublicUdp` 优先于 UDP 转发；HTTP 与 HTTPS 目前仅代理 TCP。
 - **远程 DNS 解析 / Fake-IP (`198.18.0.0/15` 与 `fd98:0018::/96`)**：
   - Hook `getaddrinfo`、`GetAddrInfoW`、`GetAddrInfoExW`、`gethostbyname` 与对应的 `freeaddrinfo*`。
   - `GetAddrInfoExW` / `FreeAddrInfoExW` 完整兼容 `AI_EXTENDED` 扩展结构体（`ADDRINFOEX2W` ~ `ADDRINFOEX7`，通过全零超集结构 `FakeAddrInfoExNode` 与双架构 `static_assert` 偏移校验，正确填充 `ai_version` / `ai_fqdn` / `ai_canonname` / `ai_ttl`），彻底兼容依赖 WinHTTP / `webio.dll` 的应用（如 Steam WebSocket CM）。
@@ -37,7 +37,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - 代理节点管理：支持 SOCKS5（含 RFC 1929 认证）、HTTP / HTTPS CONNECT（含 Basic 认证），配置 `xray-core` 后额外开放 **VLESS**（REALITY / TLS / Vision / TCP / WS / gRPC / HTTPUpgrade / XHTTP）；顶部展示**4 栏概览条与 Xray-core 就绪快捷状态徽章**，工具栏支持**全选、关键字搜索、按协议筛选与按默认/延迟/名称排序**，勾选节点后自动展开**上下文批量操作栏**（导出选中、测速选中、查出口选中、删除选中）。支持**添加/编辑弹窗顶部粘贴单条链接快速填充**（`ProxyEditDialog` 直接粘贴 `socks5://` / `http(s)://` / `vless://` / `host:port:user:pass` 等自动解析填表）、**多格式批量导入 / 双栏勾选导出**（`ProxyBatchExportDialog` 支持左侧清单勾选/搜索/全选反选 + 右侧 URI / JSON 实时预览与保存）、**节点落地出口 IP / 国家地区与运营商检测**（经代理隧道直连并绕过全局 TUN，点击出口徽章就地复制且优先采用 Win32 原生剪贴板 API 避免卡顿），以及节点卡片右侧**一键复制单节点链接**与**一键克隆已有节点**。
   - **可选托管 `xray-core` 内核（VLESS / REALITY / TLS）**：
     - 未配置 `xray.exe` 时保持轻量并仅开放原生 `SOCKS5 / HTTP / HTTPS`；在「系统设置」顶部提供**3 栏运行态概览卡**与语义配色状态横幅（醒目展示 `Xray-core` 就绪版本号、内核路径与全局 TUN 隔离状态），可手动浏览指定本地 `xray.exe`，或一键从 GitHub `XTLS/Xray-core` 最新 Release 自动下载解压至 `data\cores\xray.exe` 并校验版本。下载或更新时，可在「下载代理」中选择直连 / 系统默认或已有代理节点（配置持久化并继承全局 TUN 绕过），内核就绪后也可使用 VLESS 节点更新。
-    - 运行时通过 `xray.exe run -c stdin:` 内存管道传递配置（不落盘明文节点文件），并绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Windows Job Object；出站流量通过 `dialerProxy` 链入本地 `PhysicalDirectSocksProxy`（底层走 `OutboundSocketConnector`），自动继承全局 TUN 绕过、DoH over IP:443 与物理网卡故障转移；批量测速与批量出口检测自动复用单个多入站 Sidecar 实例。
+    - 运行时通过 `xray.exe run -c stdin:` 内存管道传递配置（不落盘明文节点文件），并绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Windows Job Object；出站流量通过 `dialerProxy` 链入本地 `PhysicalDirectSocksProxy`（底层走 `OutboundSocketConnector`），自动继承全局 TUN 绕过、DoH over IP:443 与物理网卡故障转移；批量测速与批量出口检测自动复用单个多入站 Sidecar 实例。当 VLESS 会话启用 UDP 代理时，本地回环 SOCKS5 入站自动开启 `udp: true`（`ip: 127.0.0.1`），VLESS 出站附加 XUDP 多路复用（`concurrency: -1`，保持 TCP 直通/Vision 不走 Mux、UDP 使用 Full-Cone XUDP），并以 `{Protocol}/UDP`（如 `VLESS (REALITY)/UDP`）记录连接遥测。
   - 实时监控：顶部提供**运行状态徽章与 4 栏实时遥测概览卡片**，支持双标签页分别按**连接状态**（活跃 / 连接中 / 已关闭 / 异常）或**事件类别**（启动与注入 / 连接与网络 / DNS Fake-IP / 告警与错误）组合搜索过滤，并提供带指引的空状态视图与列悬浮完整详情提示。
   - 应用相对目录便携存储：配置文件（`data\config.json`）、Chromium 系浏览器隔离目录（`data\profiles\`）、崩溃日志（`data\logs\`）及可选托管内核（`data\cores\`）统一保存在程序根目录下的相对 `data\` 目录中（不依赖 `%AppData%`），支持便携压缩包解压即用与跨目录迁移；多实例启动串行化采用 Windows 内核命名 `Mutex`，不在磁盘产生 `.lock` 残留文件。
 
@@ -78,7 +78,7 @@ AppProxy.sln
    - 为应用绑定目标代理节点（或选择 `Direct` 直连）。
 3. **关键应用选项说明**：
    - **忽略系统代理（`IgnoreSystemProxy`，推荐保持开启）**：即使 Windows 当前开启了全局系统代理（如 Clash / v2rayN）、配置了 `HTTP_PROXY` 环境变量或开启了全局 TUN 虚拟网卡，经 AppProxy 启动的应用也会忽略它们（配合「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`，默认开启）」自动或手动绑定物理出口网卡，并在网线拔插、切换 Wi-Fi 或 DHCP 换 IP 时自动故障转移；即使应用绑定 `Direct` 直连，在检测到活跃 TUN 时也会经物理网卡直连分流），只走 AppProxy 指定链路。
-   - **SOCKS5 UDP 转发（`EnableUdpProxy`，默认开启）**：使用 SOCKS5 代理时，通过 `UDP ASSOCIATE` 转发 UDP、QUIC 和 UDP DNS 流量。上游 SOCKS5 服务器须支持该命令。
+   - **UDP 代理转发（SOCKS5 / VLESS，`EnableUdpProxy`，默认开启）**：使用 SOCKS5 节点时通过 `UDP ASSOCIATE`、使用 VLESS 节点时通过 Xray `XUDP` 加密隧道转发 UDP、QUIC 和 UDP DNS 流量（上游 SOCKS5 须支持 `UDP ASSOCIATE`；VLESS 通过本地 Xray 加密隧道封装，无需服务端额外映射 UDP 端口）；HTTP 与 HTTPS 节点仅代理 TCP。
    - **严格阻断公网 UDP（`BlockPublicUdp`，默认关闭）**：优先于 `EnableUdpProxy`，拒绝公网 UDP 出站并返回 `WSAECONNREFUSED`，同时上报限频的 `UdpBlocked` 事件。回环流量及启用 `BypassLan` 时的局域网流量仍可绕过。
    - **远程 DNS（`RemoteDns`，推荐保持开启）**：启用 Fake-IP，防止本地 DNS 泄漏。
    - **绕过局域网（`BypassLan`）**：私网与回环地址直连，避免内网访问失败（Fake-IP 网段永远不会被绕过）。
@@ -185,13 +185,13 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **137 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **140 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## UDP / QUIC 注意事项与已知边界
 
 ### 1. UDP / QUIC 流量注意事项
-- **SOCKS5 UDP 转发**通过 `UDP ASSOCIATE` 承载 QUIC、UDP DNS 和其他 UDP 流量。`EnableUdpProxy` 默认开启，且上游 SOCKS5 服务器须支持 `UDP ASSOCIATE`。共享内存 ABI（`SharedVersion`）现为 `v3`。
-- **HTTP、HTTPS 和 VLESS** 目前仅代理 TCP。UDP 转发未启用时，发往 Fake-IP 的 UDP 请求，以及非直连模式下启用 `RemoteDns` 时发往 UDP 53 端口的查询，会收到 `WSAECONNREFUSED`。支持回退的浏览器可改用 TCP HTTPS。
+- **SOCKS5 / VLESS UDP 转发**分别通过 SOCKS5 `UDP ASSOCIATE` 与 VLESS Xray `XUDP` 加密隧道承载 QUIC、UDP DNS 和其他 UDP 流量。`EnableUdpProxy` 默认开启；其中 SOCKS5 要求上游代理支持 `UDP ASSOCIATE`，而 VLESS（如 REALITY / TLS over TCP）直接在 TCP 加密隧道内承载 XUDP，只需服务端开放原 TCP 传输端口并允许出站 UDP，无需额外映射服务器 UDP 端口。共享内存 ABI（`SharedVersion`）现为 `v3`。
+- **HTTP 和 HTTPS** 目前仅代理 TCP。UDP 转发未启用时，发往 Fake-IP 的 UDP 请求，以及非直连模式下启用 `RemoteDns` 时发往 UDP 53 端口的查询，会收到 `WSAECONNREFUSED`。支持回退的浏览器可改用 TCP HTTPS。
 - **严格阻断公网 UDP（`BlockPublicUdp`）** 优先于 `EnableUdpProxy`。开启后，公网 UDP 出站会被拒绝并上报限频的 `UdpBlocked` 事件。回环流量及启用 `BypassLan` 时的局域网流量仍可绕过。UDP 转发和严格阻断均未启用时，发往真实公网 IP 的 UDP 流量可能直连。
 
 ### 2. Windows 注入兼容性边界

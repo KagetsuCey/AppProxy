@@ -244,6 +244,12 @@ internal sealed class BridgeDaemonHost : IDisposable
         return true;
     }
 
+    private bool ShouldEnableUdpProxy(ProxyProfile? proxyProfile) =>
+        proxyProfile is not null &&
+        proxyProfile.SupportsUdpProxy &&
+        _request.EnableUdpProxy &&
+        !_request.BlockPublicUdp;
+
     private NativeSessionFlags BuildSessionFlags(ProxyProfile? proxyProfile, bool activeTunDetected)
     {
         bool bypassDirectThroughBridge = proxyProfile is null && _effectiveBypassTun && activeTunDetected;
@@ -254,11 +260,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         if (_request.InjectChildren) flags |= NativeSessionFlags.InjectChildren;
         if (_request.IgnoreSystemProxy) flags |= NativeSessionFlags.IgnoreSystemProxy;
         if (_request.BlockPublicUdp) flags |= NativeSessionFlags.BlockPublicUdp;
-        bool enableSocks5Udp = proxyProfile is not null &&
-                               proxyProfile.Protocol == ProxyProtocol.Socks5 &&
-                               _request.EnableUdpProxy &&
-                               !_request.BlockPublicUdp;
-        if (enableSocks5Udp) flags |= NativeSessionFlags.UdpProxy;
+        if (ShouldEnableUdpProxy(proxyProfile)) flags |= NativeSessionFlags.UdpProxy;
         return flags;
     }
 
@@ -279,6 +281,7 @@ internal sealed class BridgeDaemonHost : IDisposable
             return (false, null, false, null);
         }
 
+        bool enableUdp = ShouldEnableUdpProxy(proxyProfile);
         try
         {
             _xraySidecar = await XraySidecarSession.StartSingleAsync(
@@ -286,7 +289,8 @@ internal sealed class BridgeDaemonHost : IDisposable
                 proxyProfile,
                 _effectiveBypassTun,
                 _request.PreferredOutboundInterface,
-                _cts.Token);
+                _cts.Token,
+                enableUdp: enableUdp);
         }
         catch (Exception ex)
         {
@@ -309,7 +313,8 @@ internal sealed class BridgeDaemonHost : IDisposable
             Arch = Environment.Is64BitOperatingSystem ? "x64" : "x86",
             ProcessName = "xray.exe",
             EventType = "XrayCore",
-            Message = $"Managed Xray-core started on 127.0.0.1:{localSocksProfile.Port} for {proxyProfile.Name} ({protocolDisplayOverride})"
+            Message = $"Managed Xray-core started on 127.0.0.1:{localSocksProfile.Port} for {proxyProfile.Name} ({protocolDisplayOverride})" +
+                (enableUdp ? " [UDP/XUDP]" : string.Empty)
         });
 
         return (true, localSocksProfile, false, protocolDisplayOverride);
