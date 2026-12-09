@@ -178,6 +178,119 @@ public class ProxyUdpTesterTests
         }
     }
 
+    [Fact]
+    public async Task ProxiesPageView_LayoutHasNoOverlapAtMinAndDefaultWidths()
+    {
+        await WpfTestHost.RunAsync(() =>
+        {
+            const double tolerance = 0.5;
+            var directory = Directory.CreateTempSubdirectory("AppProxyProxiesLayoutTests_");
+            TraceSource bindingTrace = PresentationTraceSources.DataBindingSource;
+            SourceLevels previousLevel = bindingTrace.Switch.Level;
+            using var traceOutput = new StringWriter();
+            using var listener = new TextWriterTraceListener(traceOutput);
+            bindingTrace.Switch.Level = SourceLevels.Error;
+            bindingTrace.Listeners.Add(listener);
+
+            try
+            {
+                var service = new ConfigService(Path.Combine(directory.FullName, "config.json"));
+                using var vm = new MainViewModel(service);
+                vm.Proxies.Add(new ProxyProfile
+                {
+                    Name = "Test VLESS", Protocol = ProxyProtocol.Vless, Host = "node-vless.example", Port = 443,
+                    IsSelected = true, ExitIp = "192.0.2.1", UdpTestState = "Ok", UdpBadgeText = "XUDP · Full-Cone"
+                });
+                vm.Proxies.Add(new ProxyProfile
+                {
+                    Name = "Test SOCKS5", Protocol = ProxyProtocol.Socks5, Host = "node-socks.example", Port = 1080,
+                    IsSelected = true, ExitIp = "192.0.2.2", UdpTestState = "Ok", UdpBadgeText = "UDP · Full-Cone"
+                });
+                vm.Proxies.Add(new ProxyProfile
+                {
+                    Name = "Test HTTP", Protocol = ProxyProtocol.Http, Host = "node-http.example", Port = 8080,
+                    IsSelected = true, ExitIp = "192.0.2.3", UdpTestState = "Unsupported", UdpBadgeText = "仅 TCP"
+                });
+                vm.ProxySearchText = "node-";
+
+                var view = new ProxiesPageView();
+                var window = new Window
+                {
+                    DataContext = vm, Content = view, Width = 700, Height = 800,
+                    ShowActivated = false, ShowInTaskbar = false, Opacity = 0
+                };
+
+                try
+                {
+                    window.Show();
+                    var toolbar = Assert.IsType<Border>(view.FindName("ProxyToolbarBorder"));
+                    var selectionBar = Assert.IsType<Border>(view.FindName("ProxySelectionBar"));
+                    var list = Assert.IsType<ItemsControl>(view.FindName("ProxiesListControl"));
+                    var selectAll = Assert.IsType<CheckBox>(view.FindName("SelectAllProxiesCheckBox"));
+                    var summary = Assert.IsType<TextBlock>(view.FindName("ProxySelectionSummaryText"));
+
+                    foreach (double width in new[] { 700d, 960d })
+                    {
+                        window.Width = width;
+                        window.UpdateLayout();
+
+                        Assert.True(selectionBar.IsVisible);
+                        Assert.Equal(3, list.Items.Count);
+                        Assert.True(Bounds(toolbar).Bottom <= Bounds(selectionBar).Top + tolerance,
+                            $"Toolbar overlaps the selection bar at width {width}.");
+                        Assert.True(Bounds(selectionBar).Bottom <= Bounds(list).Top + tolerance,
+                            $"Selection bar overlaps the proxy list at width {width}.");
+                        AssertButtonSpacing(toolbar, selectAll, width);
+                        AssertButtonSpacing(selectionBar, summary, width);
+                    }
+                }
+                finally
+                {
+                    window.Close();
+                }
+
+                listener.Flush();
+                Assert.Empty(traceOutput.ToString());
+
+                Rect Bounds(FrameworkElement element) => element.TransformToAncestor(view)
+                    .TransformBounds(new Rect(new Size(element.ActualWidth, element.ActualHeight)));
+
+                void AssertButtonSpacing(FrameworkElement bar, FrameworkElement label, double width)
+                {
+                    var buttons = VisualDescendants(bar).OfType<Wpf.Ui.Controls.Button>()
+                        .Where(button => button.IsVisible).ToArray();
+                    Assert.NotEmpty(buttons);
+                    Assert.True(label.IsVisible);
+
+                    for (int i = 0; i < buttons.Length; i++)
+                    {
+                        AssertNoOverlap(buttons[i], label, width);
+                        for (int j = i + 1; j < buttons.Length; j++)
+                        {
+                            AssertNoOverlap(buttons[i], buttons[j], width);
+                        }
+                    }
+                }
+
+                void AssertNoOverlap(Wpf.Ui.Controls.Button button, FrameworkElement other, double width)
+                {
+                    Rect overlap = Rect.Intersect(Bounds(button), Bounds(other));
+                    string otherName = other is Wpf.Ui.Controls.Button otherButton
+                        ? otherButton.Content?.ToString() ?? otherButton.GetType().Name
+                        : other.Name;
+                    Assert.True(overlap.IsEmpty || overlap.Width <= tolerance || overlap.Height <= tolerance,
+                        $"Button '{button.Content}' overlaps '{otherName}' at width {width}.");
+                }
+            }
+            finally
+            {
+                bindingTrace.Listeners.Remove(listener);
+                bindingTrace.Switch.Level = previousLevel;
+                directory.Delete(recursive: true);
+            }
+        });
+    }
+
     private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
     {
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)

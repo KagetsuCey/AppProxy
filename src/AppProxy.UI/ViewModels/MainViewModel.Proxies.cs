@@ -76,6 +76,9 @@ public partial class MainViewModel
     private string _proxyProtocolBreakdownText = "暂无节点";
 
     [ObservableProperty]
+    private string _proxyCountDisplayText = string.Empty;
+
+    [ObservableProperty]
     private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出";
 
     partial void OnProxySearchTextChanged(string value) => ApplyProxyFilterAndSort();
@@ -318,6 +321,11 @@ public partial class MainViewModel
 
         FilteredProxyCount = visibleCount;
         HasActiveProxyFilter = activeFilter;
+        ProxyCountDisplayText = total == 0
+            ? string.Empty
+            : activeFilter && visibleCount != total
+                ? $"显示 {visibleCount} / {total} 个"
+                : $"共 {total} 个节点";
         ShowProxyFilterEmptyState = total > 0 && visibleCount == 0;
 
         int selectedCount = all.Count(p => p.IsSelected);
