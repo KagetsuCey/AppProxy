@@ -171,6 +171,7 @@ Write-Host " AppProxy Release Packaging (v$AppVersion win-x64)" -ForegroundColor
 Write-Host "========================================" -ForegroundColor Cyan
 
 Write-Host "`n[0/6] Generating Native & Managed Shared Layout ABI..." -ForegroundColor Yellow
+$global:LASTEXITCODE = 0
 & (Join-Path $PSScriptRoot "generate_shared_layout.ps1")
 if ($LASTEXITCODE -ne 0) { throw "Shared layout code generation failed." }
 
@@ -374,14 +375,28 @@ else {
 }
 
 # Compute SHA-256 checksums for produced artifacts
+function Get-Sha256Hex {
+    param([Parameter(Mandatory = $true)][string]$FilePath)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($FilePath)
+    try {
+        $hashBytes = $sha256.ComputeHash($stream)
+        return ([System.BitConverter]::ToString($hashBytes).Replace("-", "").ToLowerInvariant())
+    }
+    finally {
+        $stream.Dispose()
+        $sha256.Dispose()
+    }
+}
+
 $releaseFiles = @($zipPath)
 if ($builtSetup) {
     $releaseFiles += $setupPath
 }
 
 [string[]]$hashLines = @(foreach ($file in $releaseFiles) {
-    $h = Get-FileHash -Path $file -Algorithm SHA256
-    "$($h.Hash.ToLowerInvariant()) *$([System.IO.Path]::GetFileName($file))"
+    $hex = Get-Sha256Hex -FilePath $file
+    "$hex *$([System.IO.Path]::GetFileName($file))"
 })
 $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
 [System.IO.File]::WriteAllLines($sumsPath, $hashLines, [System.Text.UTF8Encoding]::new($false))
