@@ -1,10 +1,17 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using AppProxy.UI.ViewModels;
+using AppProxy.UI.Views.Pages;
 using Xunit;
 
 namespace AppProxy.Tests;
@@ -502,4 +509,314 @@ public class XrayCoreTests
             read += n;
         }
     }
+
+    [Fact]
+    public Task DownloadFromReleaseApiAsync_ViaSocks5ProxyWithAuth_FollowsRedirectAndExtractsXray() =>
+        VerifyProxiedDownloadAsync(
+            ProxyProtocol.Socks5,
+            ["/release", "/download", "/asset.zip"],
+            AcceptAuthenticatedSocksConnectAsync,
+            new byte[] { 5, 0, 0, 1, 127, 0, 0, 1, 0, 0 });
+
+    [Fact]
+    public Task DownloadFromReleaseApiAsync_ViaHttpConnectProxyWithAuth_ExtractsXray() =>
+        VerifyProxiedDownloadAsync(
+            ProxyProtocol.Http,
+            ["/release", "/asset.zip"],
+            AcceptAuthenticatedHttpConnectAsync,
+            "HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray());
+
+    [Fact]
+    public async Task DownloadFromReleaseApiAsync_VlessProxyWithoutExistingXray_ThrowsClearError()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyXrayDownloadTests_");
+        try
+        {
+            var proxy = new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vless,
+                Host = "127.0.0.1",
+                Port = 443
+            };
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                XrayCoreManager.DownloadFromReleaseApiAsync("http://127.0.0.1:1/release",
+                    baseDir: directory.FullName, downloadProxy: proxy));
+
+            Assert.Contains("VLESS", error.Message);
+            Assert.Contains("xray.exe", error.Message);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public Task MainViewModel_XrayDownloadProxyChoices_FiltersVlessAndPersistsSelection() =>
+        RunOnSta(() => WithSettingsConfig(service =>
+        {
+            ProxyProfile[] proxies =
+            [
+                new() { Name = "Socks", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 },
+                new() { Name = "HTTP", Protocol = ProxyProtocol.Http, Host = "127.0.0.1", Port = 8080 },
+                new() { Name = "HTTPS", Protocol = ProxyProtocol.Https, Host = "127.0.0.1", Port = 8443 },
+                new() { Name = "VLESS", Protocol = ProxyProtocol.Vless, Host = "127.0.0.1", Port = 443,
+                        Vless = new VlessSettings { Uuid = "6611d690-5e50-403e-9a90-e1877a69e350" } }
+            ];
+            service.Save(new AppConfig
+            {
+                XrayCorePath = Path.Combine(Path.GetDirectoryName(service.ConfigPath)!, "missing-xray.exe"),
+                Proxies = proxies.ToList()
+            });
+
+            Guid socksId = proxies[0].Id;
+            Guid vlessId = proxies[3].Id;
+            using (var vm = new MainViewModel(service))
+            {
+                Assert.False(vm.IsXrayCoreAvailable);
+                Assert.Equal("直连 / 系统默认", vm.XrayDownloadProxyChoices[0].DisplayName);
+                Assert.Equal(new[] { Guid.Empty, socksId, proxies[1].Id, proxies[2].Id },
+                    vm.XrayDownloadProxyChoices.Select(choice => choice.Id));
+
+                vm.IsXrayCoreAvailable = true;
+                Assert.Contains(vm.XrayDownloadProxyChoices, choice => choice.Id == vlessId);
+
+                vm.XrayDownloadProxyId = socksId;
+                vm.SaveConfiguration();
+            }
+
+            using var reloaded = new MainViewModel(service);
+            Assert.Equal(socksId, reloaded.XrayDownloadProxyId);
+            reloaded.Proxies.Remove(Assert.Single(reloaded.Proxies, proxy => proxy.Id == socksId));
+            Assert.Equal(Guid.Empty, reloaded.XrayDownloadProxyId);
+            Assert.DoesNotContain(reloaded.XrayDownloadProxyChoices, choice => choice.Id == socksId);
+        }));
+
+    [Fact]
+    public Task SettingsPageView_LoadsWithDownloadProxyBindingsOnSta() =>
+        RunOnSta(() => WithSettingsConfig(service =>
+        {
+            TraceSource bindingTrace = PresentationTraceSources.DataBindingSource;
+            SourceLevels previousLevel = bindingTrace.Switch.Level;
+            using var traceOutput = new StringWriter();
+            using var listener = new TextWriterTraceListener(traceOutput);
+            bindingTrace.Switch.Level = SourceLevels.Error;
+            bindingTrace.Listeners.Add(listener);
+            try
+            {
+                var proxy = new ProxyProfile
+                {
+                    Name = "Test SOCKS5", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080
+                };
+                service.Save(new AppConfig { Proxies = [proxy] });
+                using var vm = new MainViewModel(service);
+                var view = new SettingsPageView { DataContext = vm };
+
+                var size = new Size(800, 600);
+                view.Measure(size);
+                view.Arrange(new Rect(size));
+                view.UpdateLayout();
+
+                var selector = Assert.IsType<ComboBox>(view.FindName("XrayDownloadProxySelector"));
+                Assert.Same(vm.XrayDownloadProxyChoices, selector.ItemsSource);
+                Assert.Equal(Guid.Empty, selector.SelectedValue);
+                selector.SetCurrentValue(ComboBox.SelectedValueProperty, proxy.Id);
+                Assert.Equal(proxy.Id, vm.XrayDownloadProxyId);
+                Assert.True(selector.IsEnabled);
+                vm.IsDownloadingXray = true;
+                Assert.False(selector.IsEnabled);
+                vm.IsDownloadingXray = false;
+                Assert.True(selector.IsEnabled);
+                listener.Flush();
+                Assert.Empty(traceOutput.ToString());
+            }
+            finally
+            {
+                bindingTrace.Listeners.Remove(listener);
+                bindingTrace.Switch.Level = previousLevel;
+            }
+        }));
+
+    private const string ProxyUser = "download-user";
+    private const string ProxyPassword = "download-password";
+    private const string ReleaseTag = "v26.1.1";
+    private const string DetectedVersion = "Xray 26.1.1";
+
+    private static async Task VerifyProxiedDownloadAsync(
+        ProxyProtocol protocol,
+        string[] expectedPaths,
+        Func<Stream, IPEndPoint, CancellationToken, Task> verifyConnect,
+        byte[] connectReply)
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyXrayDownloadTests_");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            CancellationToken ct = timeout.Token;
+            using var origin = new TcpListener(IPAddress.Loopback, 0);
+            using var proxy = new TcpListener(IPAddress.Loopback, 0);
+            origin.Start();
+            proxy.Start();
+            var originEndpoint = (IPEndPoint)origin.LocalEndpoint;
+            string originUrl = $"http://{originEndpoint}";
+            string assetName = Environment.Is64BitOperatingSystem ? "Xray-windows-64.zip" : "Xray-windows-32.zip";
+            byte[] exeBytes = "fake xray executable"u8.ToArray();
+            byte[] archive = CreateXrayZip(exeBytes);
+            byte[] release = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                tag_name = ReleaseTag,
+                assets = new[] { new { name = assetName, browser_download_url = originUrl + expectedPaths[1] } }
+            });
+
+            Task originTask = ServeReleaseAsync(origin, expectedPaths, release, archive, ct);
+            Task proxyTask = RelayThroughProxyAsync(proxy, originEndpoint, expectedPaths, verifyConnect, connectReply, ct);
+            var profile = new ProxyProfile
+            {
+                Protocol = protocol,
+                Host = "127.0.0.1",
+                Port = ((IPEndPoint)proxy.LocalEndpoint).Port,
+                Username = ProxyUser,
+                Password = ProxyPassword
+            };
+            Task<XrayDownloadResult> download = XrayCoreManager.DownloadFromReleaseApiAsync(originUrl + "/release",
+                baseDir: directory.FullName, ct: ct, downloadProxy: profile, bypassGlobalTun: false,
+                versionDetector: (_, _) => Task.FromResult<string?>(DetectedVersion));
+
+            await Task.WhenAll(originTask, proxyTask, download);
+            string exePath = Path.Combine(directory.FullName, "data", "cores", "xray.exe");
+            Assert.Equal(new XrayDownloadResult(exePath, ReleaseTag, DetectedVersion), await download);
+            Assert.Equal(exeBytes, await File.ReadAllBytesAsync(exePath, ct));
+            Assert.Equal(exePath, Assert.Single(Directory.GetFiles(Path.GetDirectoryName(exePath)!)));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static byte[] CreateXrayZip(byte[] exeBytes)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        using (Stream exe = zip.CreateEntry("xray.exe").Open())
+        {
+            exe.Write(exeBytes);
+        }
+        return buffer.ToArray();
+    }
+
+    private static async Task ServeReleaseAsync(TcpListener origin, string[] expectedPaths,
+        byte[] release, byte[] archive, CancellationToken ct)
+    {
+        foreach (string path in expectedPaths)
+        {
+            using TcpClient client = await origin.AcceptTcpClientAsync(ct);
+            NetworkStream stream = client.GetStream();
+            Assert.StartsWith($"GET {path} HTTP/1.1\r\n", await ReadHttpHeadersAsync(stream, ct));
+            (string status, string header, byte[] body) = path switch
+            {
+                "/release" => ("200 OK", "Content-Type: application/json\r\n", release),
+                "/download" => ("302 Found", "Location: /asset.zip\r\n", Array.Empty<byte>()),
+                "/asset.zip" => ("200 OK", "Content-Type: application/zip\r\n", archive),
+                _ => throw new InvalidOperationException($"Unexpected request path {path}.")
+            };
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 {status}\r\n{header}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n"), ct);
+            await stream.WriteAsync(body, ct);
+        }
+    }
+
+    private static async Task RelayThroughProxyAsync(TcpListener proxy, IPEndPoint originEndpoint,
+        string[] expectedPaths, Func<Stream, IPEndPoint, CancellationToken, Task> verifyConnect,
+        byte[] connectReply, CancellationToken ct)
+    {
+        foreach (string path in expectedPaths)
+        {
+            using TcpClient client = await proxy.AcceptTcpClientAsync(ct);
+            NetworkStream stream = client.GetStream();
+            await verifyConnect(stream, originEndpoint, ct);
+            using var upstream = new TcpClient();
+            await upstream.ConnectAsync(originEndpoint.Address, originEndpoint.Port, ct);
+            NetworkStream target = upstream.GetStream();
+            await stream.WriteAsync(connectReply, ct);
+
+            // Each mock response closes its connection, so only one bodyless GET crosses each tunnel.
+            string request = await ReadHttpHeadersAsync(stream, ct);
+            Assert.StartsWith($"GET {path} HTTP/1.1\r\n", request);
+            await target.WriteAsync(Encoding.ASCII.GetBytes(request), ct);
+            await target.CopyToAsync(stream, ct);
+        }
+    }
+
+    private static async Task AcceptAuthenticatedSocksConnectAsync(Stream stream, IPEndPoint target, CancellationToken ct)
+    {
+        byte[] greeting = new byte[2];
+        await ReadExactBytesAsync(stream, greeting, ct);
+        Assert.Equal(5, greeting[0]);
+        byte[] methods = new byte[greeting[1]];
+        await ReadExactBytesAsync(stream, methods, ct);
+        Assert.Contains((byte)2, methods);
+        await stream.WriteAsync(new byte[] { 5, 2 }, ct);
+
+        byte[] authHeader = new byte[2];
+        await ReadExactBytesAsync(stream, authHeader, ct);
+        Assert.Equal(1, authHeader[0]);
+        byte[] user = new byte[authHeader[1]];
+        await ReadExactBytesAsync(stream, user, ct);
+        byte[] passwordLength = new byte[1];
+        await ReadExactBytesAsync(stream, passwordLength, ct);
+        byte[] password = new byte[passwordLength[0]];
+        await ReadExactBytesAsync(stream, password, ct);
+        Assert.Equal(ProxyUser, Encoding.UTF8.GetString(user));
+        Assert.Equal(ProxyPassword, Encoding.UTF8.GetString(password));
+        await stream.WriteAsync(new byte[] { 1, 0 }, ct);
+
+        byte[] connect = new byte[10];
+        await ReadExactBytesAsync(stream, connect, ct);
+        Assert.Equal(new byte[] { 5, 1, 0, 1 }, connect[..4]);
+        Assert.Equal(target.Address, new IPAddress(connect[4..8]));
+        Assert.Equal(target.Port, BinaryPrimitives.ReadUInt16BigEndian(connect.AsSpan(8)));
+    }
+
+    private static async Task AcceptAuthenticatedHttpConnectAsync(Stream stream, IPEndPoint target, CancellationToken ct)
+    {
+        string[] headers = (await ReadHttpHeadersAsync(stream, ct)).Split("\r\n");
+        Assert.Equal($"CONNECT {target} HTTP/1.1", headers[0]);
+        string credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{ProxyUser}:{ProxyPassword}"));
+        Assert.Contains($"Proxy-Authorization: Basic {credentials}", headers);
+    }
+
+    private static async Task<string> ReadHttpHeadersAsync(Stream stream, CancellationToken ct)
+    {
+        byte[] next = new byte[1];
+        var headers = new StringBuilder();
+        while (headers.Length < 8192)
+        {
+            await ReadExactBytesAsync(stream, next, ct);
+            headers.Append((char)next[0]);
+            int end = headers.Length;
+            if (end >= 4 && headers[end - 4] == '\r' && headers[end - 3] == '\n'
+                && headers[end - 2] == '\r' && headers[end - 1] == '\n')
+            {
+                return headers.ToString();
+            }
+        }
+        throw new IOException("Mock HTTP headers exceeded 8 KiB.");
+    }
+
+    private static void WithSettingsConfig(Action<ConfigService> action)
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyXraySettingsTests_");
+        try
+        {
+            action(new ConfigService(Path.Combine(directory.FullName, "config.json")));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static Task RunOnSta(Action action) => WpfTestHost.RunAsync(action);
 }

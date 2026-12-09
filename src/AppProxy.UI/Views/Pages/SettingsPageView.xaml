@@ -500,6 +500,36 @@
                                        Command="{Binding ClearXrayCorePathCommand}" />
                         </Grid>
 
+                        <Grid Margin="52,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="下载代理"
+                                       VerticalAlignment="Center"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ComboBox x:Name="XrayDownloadProxySelector"
+                                      Grid.Column="2"
+                                      AutomationProperties.Name="下载代理"
+                                      ItemsSource="{Binding XrayDownloadProxyChoices}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Id"
+                                      SelectedValue="{Binding XrayDownloadProxyId, Mode=TwoWay}"
+                                      ToolTip="可选直连或已有代理节点下载 Xray-core；安装后还可使用 VLESS 节点更新。">
+                                <ComboBox.Style>
+                                    <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ComboBox.Style>
+                            </ComboBox>
+                        </Grid>
+
                         <WrapPanel Margin="52,10,0,0" Orientation="Horizontal">
                             <ui:Button Icon="{ui:SymbolIcon ArrowDownload24}"
                                        Margin="0,0,8,4"

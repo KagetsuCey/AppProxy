@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
@@ -71,7 +72,11 @@ public partial class MainViewModel
     partial void OnProxySearchTextChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxyProtocolFilterChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxySortModeChanged(string value) => ApplyProxyFilterAndSort();
-    partial void OnIsXrayCoreAvailableChanged(bool value) => UpdateProxyPageSubtitle();
+    partial void OnIsXrayCoreAvailableChanged(bool value)
+    {
+        UpdateProxyPageSubtitle();
+        RefreshXrayDownloadProxyChoices();
+    }
 
     partial void OnAreAllVisibleProxiesSelectedChanged(bool value)
     {
@@ -163,48 +168,76 @@ public partial class MainViewModel
                 }
             }
 
-            for (int i = ProxyChoices.Count - 1; i >= 0; i--)
-            {
-                if (!desiredIds.Contains(ProxyChoices[i].Id))
-                {
-                    ProxyChoices.RemoveAt(i);
-                }
-            }
-
-            for (int targetIdx = 0; targetIdx < desired.Count; targetIdx++)
-            {
-                (Guid id, string displayName) = desired[targetIdx];
-                int currentIdx = -1;
-                for (int j = targetIdx; j < ProxyChoices.Count; j++)
-                {
-                    if (ProxyChoices[j].Id == id)
-                    {
-                        currentIdx = j;
-                        break;
-                    }
-                }
-
-                if (currentIdx < 0)
-                {
-                    ProxyChoices.Insert(targetIdx, new ProxyChoiceItem(id, displayName));
-                }
-                else
-                {
-                    if (currentIdx != targetIdx)
-                    {
-                        ProxyChoices.Move(currentIdx, targetIdx);
-                    }
-
-                    if (!string.Equals(ProxyChoices[targetIdx].DisplayName, displayName, StringComparison.Ordinal))
-                    {
-                        ProxyChoices[targetIdx].DisplayName = displayName;
-                    }
-                }
-            }
+            SyncProxyChoices(ProxyChoices, desired, desiredIds);
         }
         finally
         {
             IsRefreshingProxyChoices = false;
+        }
+
+        RefreshXrayDownloadProxyChoices();
+    }
+
+    public void RefreshXrayDownloadProxyChoices()
+    {
+        bool allowVless = IsXrayCoreAvailable ||
+            (_isInitializing && XrayCoreManager.ResolveXrayPath(XrayCorePath) is not null);
+        var desired = new List<(Guid Id, string DisplayName)>(Proxies.Count + 1)
+        {
+            (Guid.Empty, "直连 / 系统默认")
+        };
+        var desiredIds = new HashSet<Guid> { Guid.Empty };
+
+        foreach (ProxyProfile proxy in Proxies)
+        {
+            if ((proxy.RequiresXrayCore && !allowVless) || !desiredIds.Add(proxy.Id)) continue;
+
+            string name = string.IsNullOrWhiteSpace(proxy.Name) ? proxy.EndpointDisplay : proxy.Name;
+            desired.Add((proxy.Id, $"{name} ({proxy.ProtocolDisplay})"));
+        }
+
+        if (!desiredIds.Contains(XrayDownloadProxyId))
+        {
+            XrayDownloadProxyId = Guid.Empty;
+        }
+
+        SyncProxyChoices(XrayDownloadProxyChoices, desired, desiredIds);
+    }
+
+    private static void SyncProxyChoices(
+        ObservableCollection<ProxyChoiceItem> choices,
+        List<(Guid Id, string DisplayName)> desired,
+        HashSet<Guid> desiredIds)
+    {
+        for (int i = choices.Count - 1; i >= 0; i--)
+        {
+            if (!desiredIds.Contains(choices[i].Id))
+            {
+                choices.RemoveAt(i);
+            }
+        }
+
+        for (int targetIdx = 0; targetIdx < desired.Count; targetIdx++)
+        {
+            (Guid id, string displayName) = desired[targetIdx];
+            int currentIdx = targetIdx;
+            while (currentIdx < choices.Count && choices[currentIdx].Id != id)
+            {
+                currentIdx++;
+            }
+
+            if (currentIdx == choices.Count)
+            {
+                choices.Insert(targetIdx, new ProxyChoiceItem(id, displayName));
+                continue;
+            }
+
+            if (currentIdx != targetIdx)
+            {
+                choices.Move(currentIdx, targetIdx);
+            }
+
+            choices[targetIdx].DisplayName = displayName;
         }
     }
 

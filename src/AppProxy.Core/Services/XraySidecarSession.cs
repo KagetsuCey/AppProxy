@@ -343,6 +343,7 @@ public sealed class XraySidecarSession : IDisposable
             if (!_process.HasExited)
             {
                 _process.Kill(entireProcessTree: true);
+                _process.WaitForExit(1500);
             }
         }
         catch

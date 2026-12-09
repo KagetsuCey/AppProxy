@@ -39,6 +39,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<ProxyProfile> Proxies { get; } = new();
     public ObservableCollection<ProxyChoiceItem> ProxyChoices { get; } = new();
+    public ObservableCollection<ProxyChoiceItem> XrayDownloadProxyChoices { get; } = new();
     public ObservableCollection<AppProfile> Apps { get; } = new();
     public ObservableCollection<ConnectionRecord> Connections { get; } = new();
     public ObservableCollection<ProcessEventRecord> ProcessEvents { get; } = new();
@@ -99,7 +100,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsAppsOverviewCollapsed = _config.IsAppsOverviewCollapsed;
         RefreshOutboundInterfacesCore();
         PhysicalNetworkSelector.NetworkChanged += OnPhysicalNetworkChanged;
-        _ = RefreshXrayCoreStatusAsync();
         _ = Task.Run(() => ProcessInstanceCounter.CleanupLegacyLockFiles());
 
         foreach (var proxy in _config.Proxies)
@@ -108,6 +108,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Proxies.Add(proxy);
         }
         Proxies.CollectionChanged += OnProxiesCollectionChanged;
+        XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
         RefreshProxyChoices();
 
         foreach (var app in _config.Apps)
@@ -142,6 +143,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _uiFlushTimer.Tick += OnFlushTimerTick;
         _uiFlushTimer.Start();
         _isInitializing = false;
+        _ = RefreshXrayCoreStatusAsync();
 
         if (migration.MigratedAppsCount > 0)
         {
@@ -224,6 +226,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.XrayCorePath = string.IsNullOrWhiteSpace(XrayCorePath)
             ? null
             : XrayCorePath.Trim();
+        _config.XrayDownloadProxyId = XrayDownloadProxyId == Guid.Empty ? null : XrayDownloadProxyId;
         _configService.Save(_config);
     }
 

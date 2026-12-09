@@ -1,14 +1,10 @@
 using System.IO;
-using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using AppProxy.UI.ViewModels;
 using AppProxy.UI.Views.Pages;
-using Wpf.Ui.Appearance;
-using Wpf.Ui.Markup;
 using Xunit;
 
 namespace AppProxy.Tests;
@@ -224,61 +220,43 @@ public class AppsListOptimizationTests
     public Task AppsPageView_LoadsAndTogglesCompactAndOverviewWithoutXamlErrors() =>
         WithViewModel(new AppConfig { Apps = [Browser("Chrome", 1), Browser("Edge")] }, (vm, _) =>
         {
-            var application = new Application();
-            try
+            var view = new AppsPageView();
+            view.DataContext = vm;
+
+            var list = Assert.IsType<ItemsControl>(view.FindName("AppsListControl"));
+            Assert.True(VirtualizingPanel.GetIsVirtualizing(list));
+            Assert.Equal(VirtualizationMode.Standard, VirtualizingPanel.GetVirtualizationMode(list));
+            Assert.Equal(ScrollUnit.Pixel, VirtualizingPanel.GetScrollUnit(list));
+
+            var size = new Size(700, 600);
+            void Layout()
             {
-                var styles = new ResourceDictionary
-                {
-                    Source = new Uri("pack://application:,,,/AppProxy.UI;component/Themes/AppStyles.xaml")
-                };
-                // StaticResource references can resolve during InitializeComponent.
-                application.Resources.MergedDictionaries.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
-                application.Resources.MergedDictionaries.Add(new ControlsDictionary());
-                application.Resources.MergedDictionaries.Add(styles);
-                var view = new AppsPageView();
-                view.Resources.MergedDictionaries.Add(styles);
-                view.DataContext = vm;
-
-                var list = Assert.IsType<ItemsControl>(view.FindName("AppsListControl"));
-                Assert.True(VirtualizingPanel.GetIsVirtualizing(list));
-                Assert.Equal(VirtualizationMode.Standard, VirtualizingPanel.GetVirtualizationMode(list));
-                Assert.Equal(ScrollUnit.Pixel, VirtualizingPanel.GetScrollUnit(list));
-
-                var size = new Size(700, 600);
-                void Layout()
-                {
-                    view.Measure(size);
-                    view.Arrange(new Rect(size));
-                    view.UpdateLayout();
-                }
-
-                Layout();
-                var cardTemplate = view.Resources["CardAppItemTemplate"];
-                Assert.Same(cardTemplate, list.ItemTemplate);
-                vm.SetAppsViewModeCommand.Execute("Compact");
-                Layout();
-                Assert.Same(view.Resources["CompactAppItemTemplate"], list.ItemTemplate);
-
-                vm.ToggleAppsOverviewCommand.Execute(null);
-                vm.ToggleAllBrowserAccountsCommand.Execute(null);
-                Layout();
-                Assert.False(vm.ShowAppsOverviewStrip);
-                Assert.False(vm.AreAllBrowserAccountsExpanded);
-                vm.ToggleAppsOverviewCommand.Execute(null);
-                vm.ToggleAllBrowserAccountsCommand.Execute(null);
-                Layout();
-                Assert.True(vm.ShowAppsOverviewStrip);
-                Assert.True(vm.AreAllBrowserAccountsExpanded);
-
-                vm.SetAppsViewModeCommand.Execute("Card");
-                Layout();
-                Assert.Same(cardTemplate, list.ItemTemplate);
+                view.Measure(size);
+                view.Arrange(new Rect(size));
+                view.UpdateLayout();
             }
-            finally
-            {
-                application.Shutdown();
-                application.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            }
+
+            Layout();
+            var cardTemplate = view.Resources["CardAppItemTemplate"];
+            Assert.Same(cardTemplate, list.ItemTemplate);
+            vm.SetAppsViewModeCommand.Execute("Compact");
+            Layout();
+            Assert.Same(view.Resources["CompactAppItemTemplate"], list.ItemTemplate);
+
+            vm.ToggleAppsOverviewCommand.Execute(null);
+            vm.ToggleAllBrowserAccountsCommand.Execute(null);
+            Layout();
+            Assert.False(vm.ShowAppsOverviewStrip);
+            Assert.False(vm.AreAllBrowserAccountsExpanded);
+            vm.ToggleAppsOverviewCommand.Execute(null);
+            vm.ToggleAllBrowserAccountsCommand.Execute(null);
+            Layout();
+            Assert.True(vm.ShowAppsOverviewStrip);
+            Assert.True(vm.AreAllBrowserAccountsExpanded);
+
+            vm.SetAppsViewModeCommand.Execute("Card");
+            Layout();
+            Assert.Same(cardTemplate, list.ItemTemplate);
         });
 
     private static AppProfile Browser(string name, int accountCount = 0) => new()
@@ -317,16 +295,5 @@ public class AppsListOptimizationTests
             finally { vm.Dispose(); }
         }));
 
-    private static Task RunOnSta(Action action)
-    {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try { action(); completion.SetResult(); }
-            catch (Exception exception) { completion.SetException(exception); }
-        }) { IsBackground = true };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return completion.Task;
-    }
+    private static Task RunOnSta(Action action) => WpfTestHost.RunAsync(action);
 }

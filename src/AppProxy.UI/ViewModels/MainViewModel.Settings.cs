@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using AppProxy.UI.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -64,6 +65,9 @@ public partial class MainViewModel
     private bool _isDownloadingXray;
 
     [ObservableProperty]
+    private Guid _xrayDownloadProxyId = Guid.Empty;
+
+    [ObservableProperty]
     private string _xrayDownloadStatusText = string.Empty;
 
     [ObservableProperty]
@@ -93,6 +97,14 @@ public partial class MainViewModel
         {
             SaveConfiguration();
             _ = RefreshXrayCoreStatusAsync();
+        }
+    }
+
+    partial void OnXrayDownloadProxyIdChanged(Guid value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
         }
     }
 
@@ -264,6 +276,7 @@ public partial class MainViewModel
                 XrayCoreDetailText = $"当前配置路径: {XrayCorePath}";
                 XrayCoreStatusText = $"指定路径不存在 xray.exe: {XrayCorePath}，当前仅开放原生 SOCKS5 / HTTP / HTTPS";
             }
+            RefreshXrayDownloadProxyChoices();
             return;
         }
 
@@ -289,6 +302,7 @@ public partial class MainViewModel
             XrayCoreDetailText = $"目标路径: {resolved}";
             XrayCoreStatusText = $"无法识别或运行 xray.exe: {resolved}";
         }
+        RefreshXrayDownloadProxyChoices();
     }
 
     [RelayCommand]
@@ -296,9 +310,14 @@ public partial class MainViewModel
     {
         if (IsDownloadingXray) return;
 
+        ProxyProfile? selectedProxy = XrayDownloadProxyId == Guid.Empty
+            ? null
+            : Proxies.FirstOrDefault(p => p.Id == XrayDownloadProxyId);
         IsDownloadingXray = true;
         XrayDownloadProgressPercent = 0;
-        XrayDownloadStatusText = "正在准备下载 Xray-core...";
+        XrayDownloadStatusText = selectedProxy is null
+            ? "正在准备下载 Xray-core..."
+            : $"正在通过代理「{selectedProxy.Name}」准备下载 Xray-core...";
         _xrayDownloadCts = new CancellationTokenSource();
 
         var progress = new Progress<XrayDownloadProgress>(p =>
@@ -321,7 +340,11 @@ public partial class MainViewModel
         {
             XrayDownloadResult res = await XrayCoreManager.DownloadLatestAsync(
                 progress: progress,
-                ct: _xrayDownloadCts.Token);
+                ct: _xrayDownloadCts.Token,
+                downloadProxy: selectedProxy,
+                bypassGlobalTun: BypassGlobalTun,
+                preferredOutboundInterface: string.IsNullOrWhiteSpace(PreferredOutboundInterface) ? null : PreferredOutboundInterface,
+                existingXrayCorePath: XrayCorePath);
 
             _isInitializing = true;
             try
@@ -350,7 +373,7 @@ public partial class MainViewModel
             XrayDownloadStatusText = err;
             StatusMessage = err;
             System.Windows.MessageBox.Show(
-                $"{err}\n\n如无法直连 GitHub，可手动下载 Xray-windows-64.zip 解压 xray.exe 后在上方浏览指定路径或放入 data\\cores\\xray.exe。",
+                $"{err}\n\n如无法直连 GitHub，可在上方「下载代理」中选择已有节点后重试，也可手动下载 Xray-windows-64.zip，解压 xray.exe 后在上方浏览指定路径或放入 data\\cores\\xray.exe。",
                 "Xray-core 下载失败",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);

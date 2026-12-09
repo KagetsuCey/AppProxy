@@ -28,4 +28,5 @@ public sealed class AppConfig
     public bool BypassGlobalTun { get; set; } = true;
     public string? PreferredOutboundInterface { get; set; }
     public string? XrayCorePath { get; set; }
+    public Guid? XrayDownloadProxyId { get; set; }
 }
