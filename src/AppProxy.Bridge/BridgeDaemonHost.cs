@@ -254,6 +254,11 @@ internal sealed class BridgeDaemonHost : IDisposable
         if (_request.InjectChildren) flags |= NativeSessionFlags.InjectChildren;
         if (_request.IgnoreSystemProxy) flags |= NativeSessionFlags.IgnoreSystemProxy;
         if (_request.BlockPublicUdp) flags |= NativeSessionFlags.BlockPublicUdp;
+        bool enableSocks5Udp = proxyProfile is not null &&
+                               proxyProfile.Protocol == ProxyProtocol.Socks5 &&
+                               _request.EnableUdpProxy &&
+                               !_request.BlockPublicUdp;
+        if (enableSocks5Udp) flags |= NativeSessionFlags.UdpProxy;
         return flags;
     }
 

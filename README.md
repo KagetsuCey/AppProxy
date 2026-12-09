@@ -1,6 +1,6 @@
 # AppProxy
 
-Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点与目标应用程序，在启动应用时拉起独立的后台代理桥接进程并挂起目标主线程注入原生 x86/x64 Hook DLL，将应用的 TCP 连接、DNS 解析（Fake-IP）及派生子进程流量透明转发到指定的 **SOCKS5** 或 **HTTP/HTTPS CONNECT** 代理（配置可选托管 `xray-core` 后亦支持 **VLESS / REALITY / TLS**）。
+Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点与目标应用程序，在启动应用时拉起独立的后台代理桥接进程并挂起目标主线程注入原生 x86/x64 Hook DLL，将应用的 TCP 连接、UDP 流量（SOCKS5 `UDP ASSOCIATE`）、DNS 解析（Fake-IP）及派生子进程流量透明转发到指定的 **SOCKS5** 或 **HTTP/HTTPS CONNECT** 代理（配置可选托管 `xray-core` 后亦支持 **VLESS / REALITY / TLS**）。
 
 ## 核心特性
 
@@ -18,9 +18,9 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - 原生层 Hook `kernelbase` 注册表查询（`RegQueryValueEx*` / `RegGetValue*`，拦截 `Internet Settings` 及 `DefaultConnectionSettings` 二进制配置）、**WinINet**（`InternetOpen*` / `InternetQueryOption*`）与 **WinHTTP**（`WinHttpOpen`、`WinHttpGetIEProxyConfigForCurrentUser`、`WinHttpGetProxyForUrl`、`WinHttpReadProxySettings` 等 9 个 API），向目标进程统一返回直连配置，使连接交由 Winsock Hook 透明接管。
   - 后台桥接与节点测速在网络出口层自动过滤 `Wintun` / `sing-tun` / `Clash` / `TAP-Windows` 等虚拟网卡，通过 **`IP_UNICAST_IF` / `IPV6_UNICAST_IF`** 绑定物理出口网卡，并对域名代理节点采用物理网卡 **DoH over IP:443** 解析（绕开 `strict_route` 的 53 端口 WFP 拦截与 Fake-IP 污染）；同时监听操作系统网卡变化事件，在网线拔插、DHCP IP 变更或有线/Wi-Fi 切换时自动故障转移。
 - **Winsock & 异步 Socket 拦截**：
-  - Hook `connect`、`WSAConnect`、`WSAConnectByNameW/A`、`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER -> ConnectEx)`、`getpeername`、`closesocket`。
+  - Hook `connect`、`WSAConnect`、`WSAConnectByNameW/A`、`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER -> ConnectEx)`、`getpeername`、`closesocket`，以及 UDP 收发接口 `sendto`、`WSASendTo`、`recvfrom`、`WSARecvFrom`、`WSAGetOverlappedResult`。
   - 兼容阻塞、非阻塞（`FIONBIO`）、`WSAEventSelect` 及 `ConnectEx` + IOCP 模型（支持 Chromium/Electron、Go、Node.js、Python、.NET、cURL、Git 等）。
-  - 针对 Fake-IP 与远程 DNS 模式下的 UDP/QUIC 发包及 UDP:53 返回快速失败（`WSAECONNREFUSED`），促使浏览器迅速回退至 TCP HTTPS；支持按应用开启 `BlockPublicUdp` 严格阻断公网 UDP（防 WebRTC/直连 IP 泄漏），并在监控面板上报限频 `UdpBlocked` 事件。
+  - SOCKS5 通过 `UDP ASSOCIATE` 转发 UDP 流量（含 QUIC 和 UDP DNS），按应用默认开启 `EnableUdpProxy`。`BlockPublicUdp` 优先于 UDP 转发。HTTP、HTTPS 和 VLESS 目前仅代理 TCP。
 - **远程 DNS 解析 / Fake-IP (`198.18.0.0/15` 与 `fd98:0018::/96`)**：
   - Hook `getaddrinfo`、`GetAddrInfoW`、`GetAddrInfoExW`、`gethostbyname` 与对应的 `freeaddrinfo*`。
   - `GetAddrInfoExW` / `FreeAddrInfoExW` 完整兼容 `AI_EXTENDED` 扩展结构体（`ADDRINFOEX2W` ~ `ADDRINFOEX7`，通过全零超集结构 `FakeAddrInfoExNode` 与双架构 `static_assert` 偏移校验，正确填充 `ai_version` / `ai_fqdn` / `ai_canonname` / `ai_ttl`），彻底兼容依赖 WinHTTP / `webio.dll` 的应用（如 Steam WebSocket CM）。
@@ -52,7 +52,7 @@ AppProxy.sln
 │   │   └── AppProxy.Injector/    # x86/x64 挂起 APC 注入器、跨架构委派入口与 --dump-abi 契约探测
 │   ├── protocol/
 │   │   └── shared_layout.json    # C++/C# 共享内存二进制布局与 IPC 命名单一真相源
-│   ├── AppProxy.Core/            # 共享模型、AppPaths、隧道客户端、强类型共享内存（SharedLayout.g.cs）、实例计数与 Job Object 跟踪
+│   ├── AppProxy.Core/            # 共享模型、AppPaths、TCP/UDP 隧道客户端与本地中继（Socks5UdpClient / LocalUdpProxyRelay）、强类型共享内存（SharedLayout.g.cs）、实例计数与 Job Object 跟踪
 │   ├── AppProxy.Bridge/          # 独立无窗口后台代理桥接进程 (BridgeDaemonHost / BridgeUiTelemetryServer / NativeLogPipeReceiver)
 │   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面界面（Views/Pages/*PageView 与按领域拆分的 MainViewModel.*.cs）
 ├── installer/
@@ -78,7 +78,8 @@ AppProxy.sln
    - 为应用绑定目标代理节点（或选择 `Direct` 直连）。
 3. **关键应用选项说明**：
    - **忽略系统代理（`IgnoreSystemProxy`，推荐保持开启）**：即使 Windows 当前开启了全局系统代理（如 Clash / v2rayN）、配置了 `HTTP_PROXY` 环境变量或开启了全局 TUN 虚拟网卡，经 AppProxy 启动的应用也会忽略它们（配合「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`，默认开启）」自动或手动绑定物理出口网卡，并在网线拔插、切换 Wi-Fi 或 DHCP 换 IP 时自动故障转移；即使应用绑定 `Direct` 直连，在检测到活跃 TUN 时也会经物理网卡直连分流），只走 AppProxy 指定链路。
-   - **严格阻断公网 UDP（`BlockPublicUdp`，默认关闭）**：AppProxy 仅代理 TCP 流量；开启后将拒绝除回环与局域网外的公网 UDP 出站（返回 `WSAECONNREFUSED` 并上报限频 `UdpBlocked` 监控事件），防止 WebRTC STUN/TURN 等直连公网 IP 的 UDP 请求暴露真实 IP。游戏/VoIP 等依赖纯 UDP 的应用请保持关闭。
+   - **SOCKS5 UDP 转发（`EnableUdpProxy`，默认开启）**：使用 SOCKS5 代理时，通过 `UDP ASSOCIATE` 转发 UDP、QUIC 和 UDP DNS 流量。上游 SOCKS5 服务器须支持该命令。
+   - **严格阻断公网 UDP（`BlockPublicUdp`，默认关闭）**：优先于 `EnableUdpProxy`，拒绝公网 UDP 出站并返回 `WSAECONNREFUSED`，同时上报限频的 `UdpBlocked` 事件。回环流量及启用 `BypassLan` 时的局域网流量仍可绕过。
    - **远程 DNS（`RemoteDns`，推荐保持开启）**：启用 Fake-IP，防止本地 DNS 泄漏。
    - **绕过局域网（`BypassLan`）**：私网与回环地址直连，避免内网访问失败（Fake-IP 网段永远不会被绕过）。
    - **注入子进程（`InjectChildren`）**：自动向应用派生的所有子进程（含跨位数子进程）继承代理拦截。
@@ -113,7 +114,7 @@ AppProxy.sln
 - **应用启动后秒退或流量未被捕获**：多为单实例应用（如未隔离的浏览器、Electron/聊天客户端）后台托盘已有未注入实例并接管了新窗口。请先完全退出目标应用的所有后台进程，或使用浏览器多账户隔离模式启动（Chromium / Firefox 系均已自动分配独立账户 Profile 目录）。
 - **从 `v1.0.x` 升级至 `v1.1.0` 注意事项**：
   - **浏览器旧版桌面快捷方式迁移**：升级后浏览器强制采用多账户模式，旧版不带 `--account-id` 参数的桌面快捷方式不再直接静默启动，双击时会触发配置自动迁移至 `account1` 并提示重新生成账户级快捷方式；
-  - **共享内存 ABI 升级（`v1` → `v2`）**：便携版覆盖升级前请先完全退出旧版 `AppProxy.UI.exe`、`AppProxy.Bridge.exe` 及已注入应用，避免新旧二进制混用触发 `LayoutHash` 校验拦截（安装版会自动提示关闭占用进程）。
+  - **共享内存 ABI 升级（`v1/v2` → `v3`）**：便携版覆盖升级前请先完全退出旧版 `AppProxy.UI.exe`、`AppProxy.Bridge.exe` 及已注入应用，避免新旧二进制混用触发 `LayoutHash` 校验拦截（安装版会自动提示关闭占用进程）。
 - **本机同时开启了其他全局代理或 TUN 工具（如 Clash/v2rayN）**：确认对应应用的「忽略系统代理（`IgnoreSystemProxy`）」与「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`）」均已勾选，且设置页已识别到正确的物理出口网卡；可在监控面板事件日志中确认包含 `system-proxy-isolated` 与 `[Outbound: <物理网卡> (TUN Bypassed)]`。
 - **排查 Bridge 进程命令行是否泄露凭据**：在 PowerShell 中运行：
   ```powershell
@@ -184,20 +185,14 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **132 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **137 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## UDP / QUIC 注意事项与已知边界
 
 ### 1. UDP / QUIC 流量注意事项
-- **仅转发 TCP，不代理 UDP 隧道**：AppProxy 当前在本地桥接器中仅承接 TCP 连接（SOCKS5 TCP / HTTP CONNECT / Xray TCP），**不会**通过 SOCKS5 `UDP ASSOCIATE` 或其他隧道转发 UDP 数据包。
-- **默认 QUIC / DNS 快速回退机制**：
-  - 在「远程 DNS（`RemoteDns`）」开启且非直连模式下，Hook 层会对发往 **Fake-IP 网段（`198.18.0.0/15` / `fd98:0018::/96`）的 UDP/QUIC 发包**以及 **UDP 53 端口 DNS 查询**立即返回 `WSAECONNREFUSED`；
-  - 这会促使浏览器（Chromium / Firefox）与 HTTP/3 客户端迅速放弃 QUIC 并回退至 **TCP HTTPS** 走代理隧道，同时监控面板会记录限频的 `UdpBlocked` 事件（同目标 5 秒节流一次）便于排查。
-- **直连公网 IP 的 UDP 泄漏风险与 `BlockPublicUdp` 开关**：
-  - 默认情况下，如果应用**不经过域名解析**而直接向真实公网 IP 发送 UDP（例如 WebRTC STUN/TURN 探测、P2P 节点发现、部分音视频或游戏流量），Hook 层会放行直连以避免误断正常功能；
-  - 若你在高隐私场景下希望**杜绝 WebRTC 或直连公网 UDP 暴露本机真实出口 IP**，请在对应应用的「配置应用 → 严格阻断公网 UDP（`BlockPublicUdp`）」中开启该选项：开启后除回环地址（`127.0.0.0/8` / `::1`）和局域网地址（需配合 `BypassLan`）外，所有公网 UDP 出站都会被快速拒绝并上报 `UdpBlocked`。
-- **不适用场景**：
-  - 强依赖 UDP 的联机游戏加速、VoIP 语音通话、WireGuard / QUIC-only 等无法回退到 TCP 的应用，不适合仅通过 AppProxy 代理（开启 `BlockPublicUdp` 会直接中断这类 UDP 通信），请改用支持全局 TUN 或完整 UDP 转发的工具。
+- **SOCKS5 UDP 转发**通过 `UDP ASSOCIATE` 承载 QUIC、UDP DNS 和其他 UDP 流量。`EnableUdpProxy` 默认开启，且上游 SOCKS5 服务器须支持 `UDP ASSOCIATE`。共享内存 ABI（`SharedVersion`）现为 `v3`。
+- **HTTP、HTTPS 和 VLESS** 目前仅代理 TCP。UDP 转发未启用时，发往 Fake-IP 的 UDP 请求，以及非直连模式下启用 `RemoteDns` 时发往 UDP 53 端口的查询，会收到 `WSAECONNREFUSED`。支持回退的浏览器可改用 TCP HTTPS。
+- **严格阻断公网 UDP（`BlockPublicUdp`）** 优先于 `EnableUdpProxy`。开启后，公网 UDP 出站会被拒绝并上报限频的 `UdpBlocked` 事件。回环流量及启用 `BypassLan` 时的局域网流量仍可绕过。UDP 转发和严格阻断均未启用时，发往真实公网 IP 的 UDP 流量可能直连。
 
 ### 2. Windows 注入兼容性边界
 - **Microsoft Store / UWP（AppContainer）与 PPL 系统进程**：受 Windows 内核安全机制保护的 **Protected Process Light (PPL)** 系统进程及 `\WindowsApps\` 下的 **UWP / Microsoft Store AppContainer** 沙盒应用会拦截用户态注入。`TargetCompatibilityInspector` 会在编辑与启动前识别这些目标并阻断提示，请改用官网提供的独立桌面安装包版本。

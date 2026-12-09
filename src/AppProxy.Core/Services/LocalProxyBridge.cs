@@ -26,6 +26,7 @@ public sealed class LocalProxyBridge : IDisposable
     private readonly SharedMemoryService _shm;
     private readonly TcpListener _listenerV4;
     private readonly TcpListener _listenerV6;
+    private readonly LocalUdpProxyRelay _udpRelay;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<uint, SessionContext> _sessions = new();
     private long _nextConnId;
@@ -34,6 +35,8 @@ public sealed class LocalProxyBridge : IDisposable
 
     public ushort PortV4 { get; }
     public ushort PortV6 { get; }
+    public ushort UdpPortV4 => _udpRelay.UdpPortV4;
+    public ushort UdpPortV6 => _udpRelay.UdpPortV6;
     public int ActiveConnections => Volatile.Read(ref _activeConnections);
 
     public event Action<ConnectionRecord>? ConnectionCreated;
@@ -61,6 +64,15 @@ public sealed class LocalProxyBridge : IDisposable
         PortV6 = v6Port;
 
         _shm.SetBridgePorts(PortV4, PortV6);
+
+        _udpRelay = new LocalUdpProxyRelay(
+            shm,
+            sessionId => _sessions.TryGetValue(sessionId, out SessionContext? session) ? session : null,
+            () => Interlocked.Increment(ref _nextConnId),
+            record => ConnectionCreated?.Invoke(record),
+            record => ConnectionUpdated?.Invoke(record),
+            () => Interlocked.Increment(ref _activeConnections),
+            () => Interlocked.Decrement(ref _activeConnections));
 
         _ = AcceptLoopAsync(_listenerV4, ipFamily: 4, _cts.Token);
         if (PortV6 != 0)
@@ -325,7 +337,7 @@ public sealed class LocalProxyBridge : IDisposable
         return false;
     }
 
-    private static string ResolveProcessName(uint pid)
+    internal static string ResolveProcessName(uint pid)
     {
         try
         {
@@ -345,6 +357,7 @@ public sealed class LocalProxyBridge : IDisposable
         _cts.Cancel();
         try { _listenerV4.Stop(); } catch { }
         try { _listenerV6.Stop(); } catch { }
+        _udpRelay.Dispose();
         _cts.Dispose();
     }
 }

@@ -17,7 +17,8 @@ public enum NativeSessionFlags : uint
     InjectChildren = 1u << 2,
     DirectMode = 1u << 3,
     IgnoreSystemProxy = 1u << 4,
-    BlockPublicUdp = 1u << 5
+    BlockPublicUdp = 1u << 5,
+    UdpProxy = 1u << 6
 }
 
 public enum NativeTargetAddrType : byte
@@ -27,10 +28,16 @@ public enum NativeTargetAddrType : byte
     FakeIp = 3
 }
 
+public enum NativeNatProtocol : byte
+{
+    Tcp = 1,
+    Udp = 2
+}
+
 public static class SharedLayoutConstants
 {
     public const uint SharedMagic = 0x41505831u;
-    public const uint SharedVersion = 2;
+    public const uint SharedVersion = 3;
     public const int MaxSessions = 256;
     public const int MaxFakeIps = 16384;
     public const int MaxNatSlots = 4096;
@@ -39,17 +46,17 @@ public static class SharedLayoutConstants
     public const uint FakeIpMask = 0xFFFE0000u;
     public const int FakeIpDomainMaxBytes = 256;
     public const int NatTargetAddrBytes = 16;
-    public const ulong SharedLayoutHash = 0xBC395AC27BCF1869UL;
+    public const ulong SharedLayoutHash = 0xFCB26D7842BEFBFCUL;
 
-    public const int HeaderSize = 36;
+    public const int HeaderSize = 40;
     public const int SessionEntrySize = 12;
     public const int FakeIpEntrySize = 264;
     public const int NatEntrySize = 40;
 
-    public const int SessionsOffset = 36;
-    public const int FakeIpsOffset = 3108;
-    public const int NatTableOffset = 4328484;
-    public const int TotalSharedBytes = 4492324;
+    public const int SessionsOffset = 40;
+    public const int FakeIpsOffset = 3112;
+    public const int NatTableOffset = 4328488;
+    public const int TotalSharedBytes = 4492328;
 
     public const string SharedMemoryPrefix = "Local\\AppProxy_Shared_";
     public const string MutexPrefix = "Local\\AppProxy_Mutex_";
@@ -66,6 +73,8 @@ public unsafe struct NativeSharedHeader
     public uint BridgePid;
     public ushort BridgePortV4;
     public ushort BridgePortV6;
+    public ushort BridgeUdpPortV4;
+    public ushort BridgeUdpPortV6;
     public uint NextFakeIpOffset;
     public uint NextNatSlot;
 }
@@ -96,7 +105,8 @@ public unsafe struct NativeNatEntry
     public uint SessionId;
     public uint Pid;
     public ushort TargetPortHostOrder;
-    public ushort Reserved;
+    public byte Protocol;
+    public byte Reserved;
     public fixed byte TargetAddr[SharedLayoutConstants.NatTargetAddrBytes];
     public ulong TimestampMs;
 }

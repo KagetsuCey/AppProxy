@@ -57,6 +57,8 @@ public sealed class SharedMemoryService : IDisposable
                 BridgePid = _bridgeId,
                 BridgePortV4 = 0,
                 BridgePortV6 = 0,
+                BridgeUdpPortV4 = 0,
+                BridgeUdpPortV6 = 0,
                 NextFakeIpOffset = 0,
                 NextNatSlot = 0
             };
@@ -88,6 +90,17 @@ public sealed class SharedMemoryService : IDisposable
             NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
             header.BridgePortV4 = portV4;
             header.BridgePortV6 = portV6;
+            WriteStruct(0, ref header);
+        });
+    }
+
+    public void SetBridgeUdpPorts(ushort udpPortV4, ushort udpPortV6)
+    {
+        WithMutex(() =>
+        {
+            NativeSharedHeader header = ReadStruct<NativeSharedHeader>(0);
+            header.BridgeUdpPortV4 = udpPortV4;
+            header.BridgeUdpPortV6 = udpPortV6;
             WriteStruct(0, ref header);
         });
     }
@@ -183,7 +196,8 @@ public sealed class SharedMemoryService : IDisposable
         uint sessionId,
         uint pid,
         byte[] addrBytes,
-        ushort targetPort)
+        ushort targetPort,
+        NativeNatProtocol protocol = NativeNatProtocol.Tcp)
     {
         WithMutex(() =>
         {
@@ -192,12 +206,13 @@ public sealed class SharedMemoryService : IDisposable
             header.NextNatSlot = (slot + 1) % MaxNatSlots;
             WriteStruct(0, ref header);
 
-            var entry = BuildNatEntry(localPort, ipFamily, targetType, sessionId, pid, addrBytes, targetPort);
+            var entry = BuildNatEntry(localPort, ipFamily, targetType, sessionId, pid, addrBytes, targetPort, protocol);
             WriteStruct(NatOffset(slot), ref entry);
         });
     }
 
-    public NatLookupResult? LookupNatAndResolveTarget(ushort localPort, byte ipFamily)
+    public NatLookupResult? LookupNatAndResolveTarget(
+        ushort localPort, byte ipFamily, NativeNatProtocol protocol = NativeNatProtocol.Tcp)
     {
         NatLookupResult? result = null;
         ulong nowMs = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -213,6 +228,9 @@ public sealed class SharedMemoryService : IDisposable
 
                 if (entry.LocalPortHostOrder == 0) break;
                 if (entry.LocalPortHostOrder != localPort || entry.IpFamily != ipFamily) continue;
+                bool protocolMatches = entry.Protocol == (byte)protocol ||
+                                       (protocol == NativeNatProtocol.Tcp && entry.Protocol == 0);
+                if (!protocolMatches) continue;
                 if (nowMs > entry.TimestampMs && (nowMs - entry.TimestampMs) > 60_000) continue;
 
                 byte[] addrBytes = ExtractNatTargetAddr(entry);
@@ -304,7 +322,8 @@ public sealed class SharedMemoryService : IDisposable
         uint sessionId,
         uint pid,
         byte[] addrBytes,
-        ushort targetPort)
+        ushort targetPort,
+        NativeNatProtocol protocol)
     {
         var entry = new NativeNatEntry
         {
@@ -314,6 +333,7 @@ public sealed class SharedMemoryService : IDisposable
             SessionId = sessionId,
             Pid = pid,
             TargetPortHostOrder = targetPort,
+            Protocol = (byte)protocol,
             Reserved = 0,
             TimestampMs = (ulong)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         };

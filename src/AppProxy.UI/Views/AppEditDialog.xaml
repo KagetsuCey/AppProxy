@@ -212,6 +212,19 @@
 
                         <Grid>
                             <StackPanel Margin="0,0,64,0">
+                                <TextBlock Text="启用 UDP 代理 (SOCKS5)" FontWeight="SemiBold" />
+                                <TextBlock Text="SOCKS5 节点通过 UDP ASSOCIATE 转发 UDP（含 QUIC 和 DNS）。HTTP/HTTPS/VLESS 仅代理 TCP。开启下方阻断后，公网 UDP 将被拦截。"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="EnableUdpProxyToggle" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SubtleDividerBrush}" />
+
+                        <Grid>
+                            <StackPanel Margin="0,0,64,0">
                                 <TextBlock Text="严格阻断公网 UDP (防 WebRTC / UDP 泄漏)" FontWeight="SemiBold" />
                                 <TextBlock Text="仅代理 TCP 流量；开启后除回环与局域网外拒绝所有公网 UDP 出站，防止直连 IP 暴露（游戏/VoIP 等纯 UDP 应用请勿开启）"
                                            FontSize="11.5"

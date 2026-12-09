@@ -43,6 +43,7 @@ public partial class AppEditDialog : FluentWindow
         BypassLanToggle.IsChecked = ResultApp.BypassLan;
         InjectChildrenToggle.IsChecked = ResultApp.InjectChildren;
         IgnoreSystemProxyToggle.IsChecked = ResultApp.IgnoreSystemProxy;
+        EnableUdpProxyToggle.IsChecked = ResultApp.EnableUdpProxy;
         BlockPublicUdpToggle.IsChecked = ResultApp.BlockPublicUdp;
         IsolateProfileToggle.IsChecked = ResultApp.GetEffectiveIsolateProfileDir();
         MaxInstancesBox.Text = ResultApp.MaxInstances.ToString();
@@ -199,6 +200,7 @@ public partial class AppEditDialog : FluentWindow
         ResultApp.BypassLan = BypassLanToggle.IsChecked == true;
         ResultApp.InjectChildren = InjectChildrenToggle.IsChecked == true;
         ResultApp.IgnoreSystemProxy = IgnoreSystemProxyToggle.IsChecked == true;
+        ResultApp.EnableUdpProxy = EnableUdpProxyToggle.IsChecked == true;
         ResultApp.BlockPublicUdp = BlockPublicUdpToggle.IsChecked == true;
         ResultApp.MaxInstances = maxInstances;
         ResultApp.IsolateProfileDir = isBrowser || IsolateProfileToggle.IsChecked == true;

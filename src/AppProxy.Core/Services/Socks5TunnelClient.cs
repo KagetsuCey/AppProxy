@@ -17,51 +17,7 @@ public static class Socks5TunnelClient
         IPAddress? targetIp,
         CancellationToken ct)
     {
-        bool useAuth = !string.IsNullOrEmpty(proxy.Username);
-        byte[] greeting = useAuth
-            ? new byte[] { 0x05, 0x02, 0x00, 0x02 }
-            : new byte[] { 0x05, 0x01, 0x00 };
-
-        await stream.WriteAsync(greeting, ct);
-        byte[] methodResp = new byte[2];
-        await ReadExactAsync(stream, methodResp, ct);
-        if (methodResp[0] != 0x05)
-        {
-            throw new IOException($"Invalid SOCKS5 version reply: 0x{methodResp[0]:X2}");
-        }
-
-        if (methodResp[1] == 0x02)
-        {
-            if (!useAuth)
-            {
-                throw new IOException("SOCKS5 proxy requires authentication but no credentials configured.");
-            }
-            byte[] userBytes = Encoding.UTF8.GetBytes(proxy.Username);
-            byte[] passBytes = Encoding.UTF8.GetBytes(proxy.Password ?? string.Empty);
-            if (userBytes.Length > 255 || passBytes.Length > 255)
-            {
-                throw new InvalidOperationException("SOCKS5 username/password exceeds 255 bytes.");
-            }
-
-            byte[] authReq = new byte[3 + userBytes.Length + passBytes.Length];
-            authReq[0] = 0x01;
-            authReq[1] = (byte)userBytes.Length;
-            Buffer.BlockCopy(userBytes, 0, authReq, 2, userBytes.Length);
-            authReq[2 + userBytes.Length] = (byte)passBytes.Length;
-            Buffer.BlockCopy(passBytes, 0, authReq, 3 + userBytes.Length, passBytes.Length);
-
-            await stream.WriteAsync(authReq, ct);
-            byte[] authResp = new byte[2];
-            await ReadExactAsync(stream, authResp, ct);
-            if (authResp[1] != 0x00)
-            {
-                throw new IOException("SOCKS5 authentication rejected.");
-            }
-        }
-        else if (methodResp[1] != 0x00)
-        {
-            throw new IOException($"SOCKS5 unsupported auth method: 0x{methodResp[1]:X2}");
-        }
+        await NegotiateAsync(stream, proxy, ct);
 
         byte[] addrPayload;
         byte atyp;
@@ -123,14 +79,63 @@ public static class Socks5TunnelClient
         await ReadExactAsync(stream, discard, ct);
     }
 
-    private static async Task<int> ReadDomainLenAsync(Stream stream, CancellationToken ct)
+    internal static async Task NegotiateAsync(Stream stream, ProxyProfile proxy, CancellationToken ct)
+    {
+        bool useAuth = !string.IsNullOrEmpty(proxy.Username);
+        byte[] greeting = useAuth
+            ? new byte[] { 0x05, 0x02, 0x00, 0x02 }
+            : new byte[] { 0x05, 0x01, 0x00 };
+
+        await stream.WriteAsync(greeting, ct);
+        byte[] methodResp = new byte[2];
+        await ReadExactAsync(stream, methodResp, ct);
+        if (methodResp[0] != 0x05)
+        {
+            throw new IOException($"Invalid SOCKS5 version reply: 0x{methodResp[0]:X2}");
+        }
+
+        if (methodResp[1] == 0x02)
+        {
+            if (!useAuth)
+            {
+                throw new IOException("SOCKS5 proxy requires authentication but no credentials configured.");
+            }
+            byte[] userBytes = Encoding.UTF8.GetBytes(proxy.Username);
+            byte[] passBytes = Encoding.UTF8.GetBytes(proxy.Password ?? string.Empty);
+            if (userBytes.Length > 255 || passBytes.Length > 255)
+            {
+                throw new InvalidOperationException("SOCKS5 username/password exceeds 255 bytes.");
+            }
+
+            byte[] authReq = new byte[3 + userBytes.Length + passBytes.Length];
+            authReq[0] = 0x01;
+            authReq[1] = (byte)userBytes.Length;
+            Buffer.BlockCopy(userBytes, 0, authReq, 2, userBytes.Length);
+            authReq[2 + userBytes.Length] = (byte)passBytes.Length;
+            Buffer.BlockCopy(passBytes, 0, authReq, 3 + userBytes.Length, passBytes.Length);
+
+            await stream.WriteAsync(authReq, ct);
+            byte[] authResp = new byte[2];
+            await ReadExactAsync(stream, authResp, ct);
+            if (authResp[0] != 0x01 || authResp[1] != 0x00)
+            {
+                throw new IOException("SOCKS5 authentication rejected.");
+            }
+        }
+        else if (methodResp[1] != 0x00)
+        {
+            throw new IOException($"SOCKS5 unsupported auth method: 0x{methodResp[1]:X2}");
+        }
+    }
+
+    internal static async Task<int> ReadDomainLenAsync(Stream stream, CancellationToken ct)
     {
         byte[] lenBuf = new byte[1];
         await ReadExactAsync(stream, lenBuf, ct);
         return lenBuf[0];
     }
 
-    private static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    internal static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
     {
         int read = 0;
         while (read < buffer.Length)
@@ -144,7 +149,7 @@ public static class Socks5TunnelClient
         }
     }
 
-    private static string DescribeReply(byte code) => code switch
+    internal static string DescribeReply(byte code) => code switch
     {
         0x01 => "General failure",
         0x02 => "Connection not allowed",

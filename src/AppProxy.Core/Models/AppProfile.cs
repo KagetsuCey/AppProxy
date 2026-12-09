@@ -81,6 +81,10 @@ public partial class AppProfile : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
+    private bool _enableUdpProxy = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
     private bool _blockPublicUdp;
 
     private int _maxInstances = 1;
@@ -297,6 +301,7 @@ public partial class AppProfile : ObservableObject
             if (BypassLan) policies.Add("绕过局域网");
             policies.Add(IgnoreSystemProxy ? "忽略系统代理" : "跟随系统代理");
             if (BlockPublicUdp) policies.Add("阻断公网UDP");
+            if (EnableUdpProxy && !BlockPublicUdp) policies.Add("SOCKS5 UDP");
             policies.Add(MaxInstancesDisplay);
             if (HasArguments) policies.Add("启动参数");
 
@@ -319,6 +324,7 @@ public partial class AppProfile : ObservableObject
             InjectChildren = InjectChildren,
             IgnoreSystemProxy = IgnoreSystemProxy,
             BlockPublicUdp = BlockPublicUdp,
+            EnableUdpProxy = EnableUdpProxy,
             MaxInstances = MaxInstances,
             IsolateProfileDir = IsolateProfileDir,
             ProfileRootFolderName = ProfileRootFolderName,

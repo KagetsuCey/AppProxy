@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "constants": [
     { "name": "SharedMagic", "cppName": "kSharedMagic", "type": "uint32", "value": "0x41505831", "comment": "\"APX1\"" },
-    { "name": "SharedVersion", "cppName": "kSharedVersion", "type": "uint32", "value": 2, "comment": "Header includes layoutHash + totalSharedBytes" },
+    { "name": "SharedVersion", "cppName": "kSharedVersion", "type": "uint32", "value": 3, "comment": "Header includes layoutHash, totalSharedBytes, UDP bridge ports, and NatEntry.protocol" },
     { "name": "MaxSessions", "cppName": "kMaxSessions", "type": "uint32", "value": 256 },
     { "name": "MaxFakeIps", "cppName": "kMaxFakeIps", "type": "uint32", "value": 16384, "comment": "198.18.0.1 .. 198.18.64.0 (within 198.18.0.0/15)" },
     { "name": "MaxNatSlots", "cppName": "kMaxNatSlots", "type": "uint32", "value": 4096 },
@@ -32,7 +32,8 @@
         { "name": "InjectChildren", "cppName": "FLAG_INJECT_CHILDREN", "bit": 2 },
         { "name": "DirectMode", "cppName": "FLAG_DIRECT_MODE", "bit": 3 },
         { "name": "IgnoreSystemProxy", "cppName": "FLAG_IGNORE_SYSTEM_PROXY", "bit": 4 },
-        { "name": "BlockPublicUdp", "cppName": "FLAG_BLOCK_PUBLIC_UDP", "bit": 5 }
+        { "name": "BlockPublicUdp", "cppName": "FLAG_BLOCK_PUBLIC_UDP", "bit": 5 },
+        { "name": "UdpProxy", "cppName": "FLAG_UDP_PROXY", "bit": 6 }
       ]
     },
     {
@@ -45,6 +46,17 @@
         { "name": "Ipv4", "cppName": "ADDR_IPV4", "value": 1 },
         { "name": "Ipv6", "cppName": "ADDR_IPV6", "value": 2 },
         { "name": "FakeIp", "cppName": "ADDR_FAKEIP", "value": 3 }
+      ]
+    },
+    {
+      "name": "NatProtocol",
+      "cppName": "NatProtocol",
+      "csName": "NativeNatProtocol",
+      "underlying": "uint8",
+      "flags": false,
+      "members": [
+        { "name": "Tcp", "cppName": "NAT_PROTO_TCP", "value": 1 },
+        { "name": "Udp", "cppName": "NAT_PROTO_UDP", "value": 2 }
       ]
     }
   ],
@@ -60,6 +72,8 @@
         { "name": "bridgePid", "csName": "BridgePid", "type": "uint32" },
         { "name": "bridgePortV4", "csName": "BridgePortV4", "type": "uint16" },
         { "name": "bridgePortV6", "csName": "BridgePortV6", "type": "uint16" },
+        { "name": "bridgeUdpPortV4", "csName": "BridgeUdpPortV4", "type": "uint16" },
+        { "name": "bridgeUdpPortV6", "csName": "BridgeUdpPortV6", "type": "uint16" },
         { "name": "nextFakeIpOffset", "csName": "NextFakeIpOffset", "type": "uint32" },
         { "name": "nextNatSlot", "csName": "NextNatSlot", "type": "uint32" }
       ]
@@ -93,7 +107,8 @@
         { "name": "sessionId", "csName": "SessionId", "type": "uint32" },
         { "name": "pid", "csName": "Pid", "type": "uint32" },
         { "name": "targetPortHostOrder", "csName": "TargetPortHostOrder", "type": "uint16" },
-        { "name": "reserved", "csName": "Reserved", "type": "uint16" },
+        { "name": "protocol", "csName": "Protocol", "type": "uint8" },
+        { "name": "reserved", "csName": "Reserved", "type": "uint8" },
         { "name": "targetAddr", "csName": "TargetAddr", "type": "uint8", "countConst": "NatTargetAddrBytes" },
         { "name": "timestampMs", "csName": "TimestampMs", "type": "uint64" }
       ]

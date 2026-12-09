@@ -10,13 +10,18 @@ class SharedBridgeClient {
 public:
     static bool EnsureConnected();
     static bool GetBridgePorts(uint16_t& outPortV4, uint16_t& outPortV6);
+    static bool GetBridgeUdpPorts(uint16_t& outUdpPortV4, uint16_t& outUdpPortV6);
     static uint32_t GetEffectiveFlags();
 
     // Returns Fake-IPv4 in host byte order (0 on failure)
     static uint32_t AllocateOrGetFakeIp(const char* domain);
 
-    // Writes NAT entry before connect/ConnectEx executes
-    static bool RegisterNatMapping(uint16_t localPortHostOrder, uint8_t ipFamily, const sockaddr* origAddr);
+    // Writes a NAT entry before a redirected connect or datagram send.
+    static bool RegisterNatMapping(
+        uint16_t localPortHostOrder,
+        uint8_t ipFamily,
+        const sockaddr* origAddr,
+        uint8_t protocol = IPC::NAT_PROTO_TCP);
 
     // Async Named Pipe log queue
     static void StartLogWorker();

@@ -205,6 +205,13 @@ bool SharedBridgeClient::GetBridgePorts(uint16_t& outPortV4, uint16_t& outPortV6
     return outPortV4 != 0 || outPortV6 != 0;
 }
 
+bool SharedBridgeClient::GetBridgeUdpPorts(uint16_t& outUdpPortV4, uint16_t& outUdpPortV6) {
+    if (!EnsureConnected()) return false;
+    outUdpPortV4 = g_shared->bridgeUdpPortV4;
+    outUdpPortV6 = g_shared->bridgeUdpPortV6;
+    return outUdpPortV4 != 0 || outUdpPortV6 != 0;
+}
+
 uint32_t SharedBridgeClient::GetEffectiveFlags() {
     uint32_t flags = g_config.flags;
     if (!EnsureConnected()) return flags;
@@ -353,7 +360,8 @@ uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {
 bool SharedBridgeClient::RegisterNatMapping(
     uint16_t localPortHostOrder,
     uint8_t ipFamily,
-    const sockaddr* origAddr) {
+    const sockaddr* origAddr,
+    uint8_t protocol) {
     if (!origAddr || localPortHostOrder == 0 || !EnsureConnected()) {
         return false;
     }
@@ -361,6 +369,7 @@ bool SharedBridgeClient::RegisterNatMapping(
     IPC::NatEntry entry{};
     entry.localPortHostOrder = localPortHostOrder;
     entry.ipFamily = ipFamily;
+    entry.protocol = protocol;
     entry.sessionId = g_config.sessionId;
     entry.pid = g_config.currentPid;
     entry.timestampMs = GetUnixTimeMs();

@@ -10,7 +10,7 @@
 namespace AppProxy::IPC {
 
 constexpr uint32_t kSharedMagic = 0x41505831u; // "APX1"
-constexpr uint32_t kSharedVersion = 2; // Header includes layoutHash + totalSharedBytes
+constexpr uint32_t kSharedVersion = 3; // Header includes layoutHash, totalSharedBytes, UDP bridge ports, and NatEntry.protocol
 constexpr uint32_t kMaxSessions = 256;
 constexpr uint32_t kMaxFakeIps = 16384; // 198.18.0.1 .. 198.18.64.0 (within 198.18.0.0/15)
 constexpr uint32_t kMaxNatSlots = 4096;
@@ -19,9 +19,9 @@ constexpr uint32_t kFakeIpMaskPrefix = 0xC6120000u; // 198.18.0.0/15 prefix
 constexpr uint32_t kFakeIpMask = 0xFFFE0000u; // 198.18.0.0/15 mask
 constexpr uint32_t kFakeIpDomainMaxBytes = 256;
 constexpr uint32_t kNatTargetAddrBytes = 16;
-constexpr uint64_t kSharedLayoutHash = 0xBC395AC27BCF1869ULL;
-constexpr uint32_t kHeaderSize = 36u;
-constexpr uint32_t kTotalSharedBytes = 4492324u;
+constexpr uint64_t kSharedLayoutHash = 0xFCB26D7842BEFBFCULL;
+constexpr uint32_t kHeaderSize = 40u;
+constexpr uint32_t kTotalSharedBytes = 4492328u;
 
 inline constexpr uint8_t kFakeIpv6Prefix[12] = { 0xFD, 0x98, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
@@ -40,12 +40,18 @@ enum SessionFlags : uint32_t {
     FLAG_DIRECT_MODE = 1u << 3,
     FLAG_IGNORE_SYSTEM_PROXY = 1u << 4,
     FLAG_BLOCK_PUBLIC_UDP = 1u << 5,
+    FLAG_UDP_PROXY = 1u << 6,
 };
 
 enum TargetAddrType : uint8_t {
     ADDR_IPV4 = 1,
     ADDR_IPV6 = 2,
     ADDR_FAKEIP = 3,
+};
+
+enum NatProtocol : uint8_t {
+    NAT_PROTO_TCP = 1,
+    NAT_PROTO_UDP = 2,
 };
 
 #pragma pack(push, 1)
@@ -57,6 +63,8 @@ struct SharedHeader {
     uint32_t bridgePid;
     uint16_t bridgePortV4;
     uint16_t bridgePortV6;
+    uint16_t bridgeUdpPortV4;
+    uint16_t bridgeUdpPortV6;
     uint32_t nextFakeIpOffset;
     uint32_t nextNatSlot;
 };
@@ -81,7 +89,8 @@ struct NatEntry {
     uint32_t sessionId;
     uint32_t pid;
     uint16_t targetPortHostOrder;
-    uint16_t reserved;
+    uint8_t protocol;
+    uint8_t reserved;
     uint8_t targetAddr[kNatTargetAddrBytes];
     uint64_t timestampMs;
 };
@@ -94,6 +103,8 @@ struct SharedState {
     uint32_t bridgePid;
     uint16_t bridgePortV4;
     uint16_t bridgePortV6;
+    uint16_t bridgeUdpPortV4;
+    uint16_t bridgeUdpPortV6;
     uint32_t nextFakeIpOffset;
     uint32_t nextNatSlot;
     SessionEntry sessions[kMaxSessions];
@@ -102,7 +113,7 @@ struct SharedState {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(SharedHeader) == 36, "SharedHeader layout mismatch");
+static_assert(sizeof(SharedHeader) == 40, "SharedHeader layout mismatch");
 static_assert(offsetof(SharedHeader, magic) == 0, "SharedHeader::magic offset mismatch");
 static_assert(offsetof(SharedHeader, version) == 4, "SharedHeader::version offset mismatch");
 static_assert(offsetof(SharedHeader, layoutHash) == 8, "SharedHeader::layoutHash offset mismatch");
@@ -110,8 +121,10 @@ static_assert(offsetof(SharedHeader, totalSharedBytes) == 16, "SharedHeader::tot
 static_assert(offsetof(SharedHeader, bridgePid) == 20, "SharedHeader::bridgePid offset mismatch");
 static_assert(offsetof(SharedHeader, bridgePortV4) == 24, "SharedHeader::bridgePortV4 offset mismatch");
 static_assert(offsetof(SharedHeader, bridgePortV6) == 26, "SharedHeader::bridgePortV6 offset mismatch");
-static_assert(offsetof(SharedHeader, nextFakeIpOffset) == 28, "SharedHeader::nextFakeIpOffset offset mismatch");
-static_assert(offsetof(SharedHeader, nextNatSlot) == 32, "SharedHeader::nextNatSlot offset mismatch");
+static_assert(offsetof(SharedHeader, bridgeUdpPortV4) == 28, "SharedHeader::bridgeUdpPortV4 offset mismatch");
+static_assert(offsetof(SharedHeader, bridgeUdpPortV6) == 30, "SharedHeader::bridgeUdpPortV6 offset mismatch");
+static_assert(offsetof(SharedHeader, nextFakeIpOffset) == 32, "SharedHeader::nextFakeIpOffset offset mismatch");
+static_assert(offsetof(SharedHeader, nextNatSlot) == 36, "SharedHeader::nextNatSlot offset mismatch");
 static_assert(sizeof(SessionEntry) == 12, "SessionEntry layout mismatch");
 static_assert(offsetof(SessionEntry, sessionId) == 0, "SessionEntry::sessionId offset mismatch");
 static_assert(offsetof(SessionEntry, flags) == 4, "SessionEntry::flags offset mismatch");
@@ -128,7 +141,8 @@ static_assert(offsetof(NatEntry, targetType) == 3, "NatEntry::targetType offset 
 static_assert(offsetof(NatEntry, sessionId) == 4, "NatEntry::sessionId offset mismatch");
 static_assert(offsetof(NatEntry, pid) == 8, "NatEntry::pid offset mismatch");
 static_assert(offsetof(NatEntry, targetPortHostOrder) == 12, "NatEntry::targetPortHostOrder offset mismatch");
-static_assert(offsetof(NatEntry, reserved) == 14, "NatEntry::reserved offset mismatch");
+static_assert(offsetof(NatEntry, protocol) == 14, "NatEntry::protocol offset mismatch");
+static_assert(offsetof(NatEntry, reserved) == 15, "NatEntry::reserved offset mismatch");
 static_assert(offsetof(NatEntry, targetAddr) == 16, "NatEntry::targetAddr offset mismatch");
 static_assert(offsetof(NatEntry, timestampMs) == 32, "NatEntry::timestampMs offset mismatch");
 static_assert(offsetof(SharedState, magic) == offsetof(SharedHeader, magic), "SharedState header field magic mismatch");
@@ -138,11 +152,13 @@ static_assert(offsetof(SharedState, totalSharedBytes) == offsetof(SharedHeader, 
 static_assert(offsetof(SharedState, bridgePid) == offsetof(SharedHeader, bridgePid), "SharedState header field bridgePid mismatch");
 static_assert(offsetof(SharedState, bridgePortV4) == offsetof(SharedHeader, bridgePortV4), "SharedState header field bridgePortV4 mismatch");
 static_assert(offsetof(SharedState, bridgePortV6) == offsetof(SharedHeader, bridgePortV6), "SharedState header field bridgePortV6 mismatch");
+static_assert(offsetof(SharedState, bridgeUdpPortV4) == offsetof(SharedHeader, bridgeUdpPortV4), "SharedState header field bridgeUdpPortV4 mismatch");
+static_assert(offsetof(SharedState, bridgeUdpPortV6) == offsetof(SharedHeader, bridgeUdpPortV6), "SharedState header field bridgeUdpPortV6 mismatch");
 static_assert(offsetof(SharedState, nextFakeIpOffset) == offsetof(SharedHeader, nextFakeIpOffset), "SharedState header field nextFakeIpOffset mismatch");
 static_assert(offsetof(SharedState, nextNatSlot) == offsetof(SharedHeader, nextNatSlot), "SharedState header field nextNatSlot mismatch");
-static_assert(offsetof(SharedState, sessions) == 36, "SharedState::sessions offset mismatch");
-static_assert(offsetof(SharedState, fakeIps) == 3108, "SharedState::fakeIps offset mismatch");
-static_assert(offsetof(SharedState, natTable) == 4328484, "SharedState::natTable offset mismatch");
+static_assert(offsetof(SharedState, sessions) == 40, "SharedState::sessions offset mismatch");
+static_assert(offsetof(SharedState, fakeIps) == 3112, "SharedState::fakeIps offset mismatch");
+static_assert(offsetof(SharedState, natTable) == 4328488, "SharedState::natTable offset mismatch");
 static_assert(sizeof(SharedState) == kTotalSharedBytes, "SharedState total size mismatch");
 
 } // namespace AppProxy::IPC

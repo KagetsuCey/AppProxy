@@ -62,6 +62,8 @@ public class SharedLayoutAbiTests
     [Fact]
     public void SharedLayout_ManagedStructs_MatchGeneratedConstantsAndOffsets()
     {
+        Assert.Equal(40, SharedLayoutConstants.HeaderSize);
+        Assert.Equal(40, SharedLayoutConstants.NatEntrySize);
         Assert.Equal(SharedLayoutConstants.HeaderSize, Marshal.SizeOf<NativeSharedHeader>());
         Assert.Equal(SharedLayoutConstants.SessionEntrySize, Marshal.SizeOf<NativeSessionEntry>());
         Assert.Equal(SharedLayoutConstants.FakeIpEntrySize, Marshal.SizeOf<NativeFakeIpEntry>());
@@ -81,8 +83,10 @@ public class SharedLayoutAbiTests
         Assert.Equal(20, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgePid)));
         Assert.Equal(24, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgePortV4)));
         Assert.Equal(26, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgePortV6)));
-        Assert.Equal(28, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.NextFakeIpOffset)));
-        Assert.Equal(32, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.NextNatSlot)));
+        Assert.Equal(28, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgeUdpPortV4)));
+        Assert.Equal(30, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgeUdpPortV6)));
+        Assert.Equal(32, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.NextFakeIpOffset)));
+        Assert.Equal(36, (int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.NextNatSlot)));
 
         Assert.Equal(0, (int)Marshal.OffsetOf<NativeSessionEntry>(nameof(NativeSessionEntry.SessionId)));
         Assert.Equal(4, (int)Marshal.OffsetOf<NativeSessionEntry>(nameof(NativeSessionEntry.Flags)));
@@ -99,7 +103,8 @@ public class SharedLayoutAbiTests
         Assert.Equal(4, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.SessionId)));
         Assert.Equal(8, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Pid)));
         Assert.Equal(12, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.TargetPortHostOrder)));
-        Assert.Equal(14, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Reserved)));
+        Assert.Equal(14, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Protocol)));
+        Assert.Equal(15, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Reserved)));
         Assert.Equal(16, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.TargetAddr)));
         Assert.Equal(32, (int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.TimestampMs)));
     }
@@ -172,6 +177,8 @@ public class SharedLayoutAbiTests
         Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgePid)), hdr.GetProperty("bridgePid").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgePortV4)), hdr.GetProperty("bridgePortV4").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgePortV6)), hdr.GetProperty("bridgePortV6").GetInt32());
+        Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgeUdpPortV4)), hdr.GetProperty("bridgeUdpPortV4").GetInt32());
+        Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.BridgeUdpPortV6)), hdr.GetProperty("bridgeUdpPortV6").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.NextFakeIpOffset)), hdr.GetProperty("nextFakeIpOffset").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeSharedHeader>(nameof(NativeSharedHeader.NextNatSlot)), hdr.GetProperty("nextNatSlot").GetInt32());
 
@@ -193,6 +200,7 @@ public class SharedLayoutAbiTests
         Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.SessionId)), nat.GetProperty("sessionId").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Pid)), nat.GetProperty("pid").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.TargetPortHostOrder)), nat.GetProperty("targetPortHostOrder").GetInt32());
+        Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Protocol)), nat.GetProperty("protocol").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.Reserved)), nat.GetProperty("reserved").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.TargetAddr)), nat.GetProperty("targetAddr").GetInt32());
         Assert.Equal((int)Marshal.OffsetOf<NativeNatEntry>(nameof(NativeNatEntry.TimestampMs)), nat.GetProperty("timestampMs").GetInt32());
@@ -210,6 +218,7 @@ public class SharedLayoutAbiTests
         using var shm = new SharedMemoryService(bridgeId);
 
         shm.SetBridgePorts(41234, 41236);
+        shm.SetBridgeUdpPorts(41235, 41237);
         NativeSharedHeader header = shm.ReadHeaderForTest();
         Assert.Equal(SharedLayoutConstants.SharedMagic, header.Magic);
         Assert.Equal(SharedLayoutConstants.SharedVersion, header.Version);
@@ -218,6 +227,8 @@ public class SharedLayoutAbiTests
         Assert.Equal(bridgeId, header.BridgePid);
         Assert.Equal((ushort)41234, header.BridgePortV4);
         Assert.Equal((ushort)41236, header.BridgePortV6);
+        Assert.Equal((ushort)41235, header.BridgeUdpPortV4);
+        Assert.Equal((ushort)41237, header.BridgeUdpPortV6);
 
         shm.RegisterSession(1, NativeSessionFlags.RemoteDns | NativeSessionFlags.BypassLan | NativeSessionFlags.IgnoreSystemProxy);
         shm.UnregisterSession(1);

@@ -141,6 +141,7 @@ void PrintAbiDump() {
             "\"SharedHeader\":{"
                 "\"magic\":%zu,\"version\":%zu,\"layoutHash\":%zu,\"totalSharedBytes\":%zu,"
                 "\"bridgePid\":%zu,\"bridgePortV4\":%zu,\"bridgePortV6\":%zu,"
+                "\"bridgeUdpPortV4\":%zu,\"bridgeUdpPortV6\":%zu,"
                 "\"nextFakeIpOffset\":%zu,\"nextNatSlot\":%zu"
             "},"
             "\"SessionEntry\":{"
@@ -152,7 +153,7 @@ void PrintAbiDump() {
             "\"NatEntry\":{"
                 "\"localPortHostOrder\":%zu,\"ipFamily\":%zu,\"targetType\":%zu,"
                 "\"sessionId\":%zu,\"pid\":%zu,\"targetPortHostOrder\":%zu,"
-                "\"reserved\":%zu,\"targetAddr\":%zu,\"timestampMs\":%zu"
+                "\"protocol\":%zu,\"reserved\":%zu,\"targetAddr\":%zu,\"timestampMs\":%zu"
             "},"
             "\"SharedState\":{"
                 "\"sessions\":%zu,\"fakeIps\":%zu,\"natTable\":%zu"
@@ -187,6 +188,8 @@ void PrintAbiDump() {
         offsetof(SharedHeader, bridgePid),
         offsetof(SharedHeader, bridgePortV4),
         offsetof(SharedHeader, bridgePortV6),
+        offsetof(SharedHeader, bridgeUdpPortV4),
+        offsetof(SharedHeader, bridgeUdpPortV6),
         offsetof(SharedHeader, nextFakeIpOffset),
         offsetof(SharedHeader, nextNatSlot),
         offsetof(SessionEntry, sessionId),
@@ -202,6 +205,7 @@ void PrintAbiDump() {
         offsetof(NatEntry, sessionId),
         offsetof(NatEntry, pid),
         offsetof(NatEntry, targetPortHostOrder),
+        offsetof(NatEntry, protocol),
         offsetof(NatEntry, reserved),
         offsetof(NatEntry, targetAddr),
         offsetof(NatEntry, timestampMs),
