@@ -100,6 +100,28 @@ public partial class ProxyProfile : ObservableObject
 
     [ObservableProperty]
     [property: JsonIgnore]
+    [NotifyPropertyChangedFor(nameof(HasUdpTestInfo))]
+    private bool _isTestingUdp;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    [NotifyPropertyChangedFor(nameof(HasUdpTestInfo))]
+    private string _udpTestState = "Untested";
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private string _udpBadgeText = string.Empty;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private string _udpTooltipText = string.Empty;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private bool _isUdpAvailable;
+
+    [ObservableProperty]
+    [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(HasExitInfo))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
@@ -135,6 +157,10 @@ public partial class ProxyProfile : ObservableObject
 
     [JsonIgnore]
     public bool SupportsUdpProxy => Protocol is ProxyProtocol.Socks5 or ProxyProtocol.Vless;
+
+    [JsonIgnore]
+    public bool HasUdpTestInfo =>
+        IsTestingUdp || !string.Equals(UdpTestState, "Untested", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
     public string SecurityBadgeText => Protocol == ProxyProtocol.Vless
@@ -351,6 +377,11 @@ public partial class ProxyProfile : ObservableObject
         LastLatencyMs = null,
         LastTestStatus = "Untested",
         IsTesting = false,
+        IsTestingUdp = false,
+        UdpTestState = "Untested",
+        UdpBadgeText = string.Empty,
+        UdpTooltipText = string.Empty,
+        IsUdpAvailable = false,
         IsDetectingExitIp = false,
         ExitDetectError = string.Empty,
         IsExitIpCopied = false,
@@ -372,6 +403,11 @@ public partial class ProxyProfile : ObservableObject
         ExitLocation = ExitLocation,
         ExitIsp = ExitIsp,
         LastLatencyMs = LastLatencyMs,
-        LastTestStatus = LastTestStatus
+        LastTestStatus = LastTestStatus,
+        IsTestingUdp = false,
+        UdpTestState = "Untested",
+        UdpBadgeText = string.Empty,
+        UdpTooltipText = string.Empty,
+        IsUdpAvailable = false
     };
 }

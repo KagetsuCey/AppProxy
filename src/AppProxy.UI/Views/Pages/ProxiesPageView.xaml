@@ -229,7 +229,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock Text="点击卡片出口徽章可快速复制 IP"
+                    <TextBlock Text="{Binding ProxyUdpSummaryText}"
                                FontSize="10.5"
                                TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -375,6 +375,12 @@
                                Icon="{ui:SymbolIcon Globe24}"
                                Appearance="Secondary"
                                Command="{Binding DetectAllProxiesExitIpCommand}" />
+                    <ui:Button Content="全部测 UDP"
+                               Icon="{ui:SymbolIcon Pulse24}"
+                               Appearance="Secondary"
+                               Margin="6,0,0,0"
+                               ToolTip="批量检测节点的 UDP / VLESS XUDP 转发能力（含 DNS、STUN NAT 映射与 QUIC 443）"
+                               Command="{Binding TestAllProxiesUdpCommand}" />
                     <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
                     <ui:Button Content="{Binding ExportProxyButtonText}"
                                Icon="{ui:SymbolIcon ArrowUpload24}"
@@ -449,6 +455,13 @@
                                Padding="10,5"
                                Margin="0,0,6,0"
                                Command="{Binding DetectSelectedProxiesExitIpCommand}" />
+                    <ui:Button Content="测 UDP 选中"
+                               Icon="{ui:SymbolIcon Pulse24}"
+                               Appearance="Secondary"
+                               Padding="10,5"
+                               Margin="0,0,6,0"
+                               ToolTip="检测选中节点的 UDP / VLESS XUDP 转发能力"
+                               Command="{Binding TestSelectedProxiesUdpCommand}" />
                     <ui:Button Content="删除选中"
                                Icon="{ui:SymbolIcon Delete24}"
                                Appearance="Secondary"
@@ -880,6 +893,54 @@
                                                 </StackPanel>
                                             </Border>
                                         </Button>
+                                        <Border Padding="7,2"
+                                                CornerRadius="5"
+                                                BorderThickness="1"
+                                                Margin="0,0,6,2"
+                                                ToolTip="{Binding UdpTooltipText}">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasUdpTestInfo}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
+                                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
+                                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
+                                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding UdpBadgeText}" FontSize="11" FontWeight="Medium">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
                                     </WrapPanel>
                                 </StackPanel>
 
@@ -973,6 +1034,14 @@
                                                Margin="0,0,4,0"
                                                ToolTip="检测落地出口 IP 与归属地"
                                                Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                               CommandParameter="{Binding}" />
+                                    <ui:Button Content="UDP"
+                                               Appearance="Secondary"
+                                               FontSize="11.5"
+                                               Padding="8,6"
+                                               Margin="0,0,4,0"
+                                               ToolTip="检测 UDP / VLESS XUDP 转发能力（DNS、STUN Full-Cone 与 QUIC 443）"
+                                               Command="{Binding DataContext.TestProxyUdpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                CommandParameter="{Binding}" />
                                     <ui:Button Icon="{ui:SymbolIcon Link24}"
                                                Appearance="Secondary"

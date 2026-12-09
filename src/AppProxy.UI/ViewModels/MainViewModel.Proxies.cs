@@ -61,13 +61,22 @@ public partial class MainViewModel
     private int _exitDetectedProxyCount;
 
     [ObservableProperty]
+    private int _udpAvailableProxyCount;
+
+    [ObservableProperty]
+    private int _udpTestedProxyCount;
+
+    [ObservableProperty]
+    private string _proxyUdpSummaryText = "点击卡片出口徽章可快速复制 IP";
+
+    [ObservableProperty]
     private string _proxyLatencySummaryText = "尚未测速";
 
     [ObservableProperty]
     private string _proxyProtocolBreakdownText = "暂无节点";
 
     [ObservableProperty]
-    private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试握手延迟、识别出口 IP 并支持勾选导出";
+    private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出";
 
     partial void OnProxySearchTextChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxyProtocolFilterChanged(string value) => ApplyProxyFilterAndSort();
@@ -121,7 +130,8 @@ public partial class MainViewModel
                proxy.ExitIp.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.ExitLocation.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.ExitCountryCode.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
-               proxy.ExitIsp.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase);
+               proxy.ExitIsp.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
+               proxy.UdpBadgeText.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnProxiesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -254,6 +264,9 @@ public partial class MainViewModel
             nameof(ProxyProfile.LastTestStatus) or
             nameof(ProxyProfile.IsTesting) or
             nameof(ProxyProfile.ExitIp) or
+            nameof(ProxyProfile.IsTestingUdp) or
+            nameof(ProxyProfile.UdpTestState) or
+            nameof(ProxyProfile.IsUdpAvailable) or
             nameof(ProxyProfile.Protocol)))
         {
             return;
@@ -288,8 +301,8 @@ public partial class MainViewModel
     private void UpdateProxyPageSubtitle()
     {
         ProxyPageSubtitle = IsXrayCoreAvailable
-            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS 上游代理节点，测试握手延迟、识别出口 IP 并支持勾选导出"
-            : "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试握手延迟、识别出口 IP 并支持勾选导出";
+            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出"
+            : "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出";
     }
 
     private void RefreshProxyStatsAndSelection()
@@ -336,10 +349,17 @@ public partial class MainViewModel
             p.LastLatencyMs.HasValue ||
             !string.Equals(p.LastTestStatus, "Untested", StringComparison.OrdinalIgnoreCase));
         int exitDetected = all.Count(p => !string.IsNullOrWhiteSpace(p.ExitIp));
+        int udpAvailable = all.Count(p => p.IsUdpAvailable);
+        int udpTested = all.Count(p => p.HasUdpTestInfo && !p.IsTestingUdp);
 
         AvailableProxyCount = available;
         TestedProxyCount = tested;
         ExitDetectedProxyCount = exitDetected;
+        UdpAvailableProxyCount = udpAvailable;
+        UdpTestedProxyCount = udpTested;
+        ProxyUdpSummaryText = udpTested > 0
+            ? $"UDP/XUDP 检测: {udpAvailable} / {udpTested} 可用"
+            : "点击卡片出口徽章可快速复制 IP";
 
         if (total == 0)
         {
@@ -716,6 +736,105 @@ public partial class MainViewModel
         }
         RefreshProxyStatsAndSelection();
         StatusMessage = $"{scopeLabel}出口检测完成: {succeeded}/{list.Count} 个节点成功识别";
+    }
+
+    [RelayCommand]
+    private async Task TestProxyUdpAsync(ProxyProfile? proxy)
+    {
+        if (proxy is null || proxy.IsTestingUdp) return;
+        string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+            ? null
+            : PreferredOutboundInterface;
+        ProxyUdpTestResult result = await ProxyUdpTester.TestUdpAsync(
+            proxy, BypassGlobalTun, preferredNic, xrayCorePath: XrayCorePath);
+
+        if (HasActiveProxyFilter)
+        {
+            FilteredProxies.Refresh();
+        }
+        RefreshProxyStatsAndSelection();
+
+        StatusMessage = result switch
+        {
+            { Supported: true } => $"{proxy.Name} UDP 检测: {proxy.UdpBadgeText}",
+            { ProtocolUnsupported: true } => $"{proxy.Name}: 仅支持 TCP（不支持 UDP）",
+            _ => $"{proxy.Name} UDP 检测失败: {result.ErrorMessage ?? proxy.UdpBadgeText}"
+        };
+    }
+
+    [RelayCommand]
+    private Task TestAllProxiesUdpAsync() => TestProxyUdpBatchAsync(Proxies.ToList(), "全部");
+
+    [RelayCommand]
+    private Task TestSelectedProxiesUdpAsync()
+    {
+        var selected = GetSelectedProxies();
+        return selected.Count == 0
+            ? Task.CompletedTask
+            : TestProxyUdpBatchAsync(selected, "选中");
+    }
+
+    private async Task TestProxyUdpBatchAsync(IReadOnlyList<ProxyProfile> list, string scopeLabel)
+    {
+        if (list.Count == 0) return;
+
+        string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+            ? null
+            : PreferredOutboundInterface;
+        using var gate = new SemaphoreSlim(4, 4);
+        int succeeded = 0;
+
+        XraySidecarSession? batchSidecar = null;
+        try
+        {
+            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTestingUdp).ToList();
+            if (vlessProxies.Count > 1 && XrayCoreManager.ResolveXrayPath(XrayCorePath) is string xrayExe)
+            {
+                try
+                {
+                    batchSidecar = await XraySidecarSession.StartBatchAsync(
+                        xrayExe, vlessProxies, BypassGlobalTun, preferredNic, CancellationToken.None, enableUdp: true);
+                }
+                catch
+                {
+                    // Let the individual tests retry Xray startup and report node-level failures.
+                }
+            }
+
+            var tasks = list.Select(async proxy =>
+            {
+                if (proxy.IsTestingUdp) return;
+                await gate.WaitAsync();
+                try
+                {
+                    if (proxy.IsTestingUdp) return;
+                    ProxyUdpTestResult result = await ProxyUdpTester.TestUdpAsync(
+                        proxy, BypassGlobalTun, preferredNic, xrayCorePath: XrayCorePath,
+                        resolvedTransportOverride: batchSidecar?.GetLocalSocksProfile(proxy.Id));
+                    if (result.Supported)
+                    {
+                        Interlocked.Increment(ref succeeded);
+                    }
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            });
+
+            await Task.WhenAll(tasks);
+        }
+        finally
+        {
+            batchSidecar?.Dispose();
+        }
+
+        if (HasActiveProxyFilter)
+        {
+            FilteredProxies.Refresh();
+        }
+        RefreshProxyStatsAndSelection();
+        StatusMessage = $"{scopeLabel} UDP/XUDP 检测完成: {succeeded}/{list.Count} 个节点支持";
     }
 
     public List<ProxyProfile> GetSelectedProxies() =>
