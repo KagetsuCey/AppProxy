@@ -346,6 +346,18 @@ public partial class MainViewModel
         }
     }
 
+    public void OnAppQuickProxyChanged(AppProfile app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ProxyProfile? selectedProxy = app.ProxyProfileId is not null
+            ? Proxies.FirstOrDefault(p => p.Id == app.ProxyProfileId)
+            : null;
+        ProxySecurityPolicyPreset preset = ProxySecurityPolicyAdvisor.ApplyTo(app, selectedProxy);
+        SyncAppBoundProxyName(app);
+        SaveConfiguration();
+        StatusMessage = $"已将「{app.Name}」切换至 {app.BoundProxyName}，并自动应用安全策略：{preset.ShortSummary}";
+    }
+
     public void AddOrUpdateApp(AppProfile edited)
     {
         HydrateAppMetadata(edited);
@@ -391,7 +403,12 @@ public partial class MainViewModel
         };
         if (isBrowser)
         {
+            ProxySecurityPolicyAdvisor.ApplyBrowserDefaults(app);
             app.EnsureProfileRootFolderName();
+        }
+        else
+        {
+            ProxySecurityPolicyAdvisor.ApplyTo(app, defaultProxy);
         }
         AddOrUpdateApp(app);
         TargetCompatibilityResult compat = TargetCompatibilityInspector.Inspect(resolved.TargetExePath);
@@ -608,7 +625,19 @@ public partial class MainViewModel
     {
         SyncAppBoundProxyName(app);
         SaveConfiguration();
-        StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}";
+        ProxyProfile? selectedProxy = account.ProxyProfileId is not null
+            ? Proxies.FirstOrDefault(p => p.Id == account.ProxyProfileId)
+            : null;
+        if (selectedProxy is not null &&
+            ProxySecurityPolicyAdvisor.Recommend(selectedProxy).BlockPublicUdp &&
+            !app.BlockPublicUdp)
+        {
+            StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}（安全提示：该节点建议在「{app.Name}」设置中开启「严格阻断公网 UDP」）";
+        }
+        else
+        {
+            StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}";
+        }
     }
 }
 

@@ -52,7 +52,7 @@ AppProxy.sln
 │   │   └── AppProxy.Injector/    # x86/x64 挂起 APC 注入器、跨架构委派入口与 --dump-abi 契约探测
 │   ├── protocol/
 │   │   └── shared_layout.json    # C++/C# 共享内存二进制布局与 IPC 命名单一真相源
-│   ├── AppProxy.Core/            # 共享模型、AppPaths、TCP/UDP 隧道客户端与本地中继（Socks5UdpClient / LocalUdpProxyRelay / ProxyUdpTester）、强类型共享内存（SharedLayout.g.cs）、实例计数与 Job Object 跟踪
+│   ├── AppProxy.Core/            # 共享模型、AppPaths、TCP/UDP 隧道客户端与本地中继（Socks5UdpClient / LocalUdpProxyRelay / ProxyUdpTester）、安全策略推荐（ProxySecurityPolicyAdvisor）、强类型共享内存（SharedLayout.g.cs）、实例计数与 Job Object 跟踪
 │   ├── AppProxy.Bridge/          # 独立无窗口后台代理桥接进程 (BridgeDaemonHost / BridgeUiTelemetryServer / NativeLogPipeReceiver)
 │   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面界面（Views/Pages/*PageView 与按领域拆分的 MainViewModel.*.cs）
 ├── installer/
@@ -68,6 +68,8 @@ AppProxy.sln
 
 ## 重要操作指南
 
+> 如需了解高隐私防泄露配置（加密协议选择、UDP 阻断 vs XUDP 取舍、多账号浏览器防关联、WebRTC 与本地凭据保护），请参阅 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)。
+
 ### 1. 日常使用操作
 
 1. **配置代理节点**：
@@ -75,7 +77,7 @@ AppProxy.sln
    - 若需直接导入/使用 `vless://`（含 REALITY / TLS）节点，请先前往「系统设置 → Xray-core 托管内核」指定本地 `xray.exe` 路径或点击「一键下载 Xray-core」；若无法直连 GitHub，可在上方「下载代理」下拉框中选择已配置好的代理节点后下载或更新。
 2. **添加目标应用**：
    - 支持直接将 `.exe` 或桌面/开始菜单 `.lnk` 快捷方式拖放到应用列表（自动解析目标路径、参数、工作目录、图标与 x86/x64 架构；自动识别 Squirrel/Electron 的 `Update.exe --processStart`）。
-   - 为应用绑定目标代理节点（或选择 `Direct` 直连）。
+   - 为应用绑定目标代理节点（或选择 `Direct` 直连）。在编辑弹窗选择节点、应用卡片下拉切换节点或拖放新增应用时，系统会根据节点协议与地址（VLESS 开启 Fake-IP + XUDP；本机回环 SOCKS5 开启 Fake-IP + UDP；公网明文 SOCKS5 与 HTTP/HTTPS 开启 Fake-IP + 严格阻断公网 UDP；Direct 关闭 Fake-IP 与公网 UDP 阻断；新增浏览器默认开启严格阻断公网 UDP）**自动勾选推荐的安全隐私配置**，并在弹窗顶部展示语义提示横幅与一键「应用推荐」按钮（打开已有应用的编辑弹窗时会保留原自定义开关）。
 3. **关键应用选项说明**：
    - **忽略系统代理（`IgnoreSystemProxy`，推荐保持开启）**：即使 Windows 当前开启了全局系统代理（如 Clash / v2rayN）、配置了 `HTTP_PROXY` 环境变量或开启了全局 TUN 虚拟网卡，经 AppProxy 启动的应用也会忽略它们（配合「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`，默认开启）」自动或手动绑定物理出口网卡，并在网线拔插、切换 Wi-Fi 或 DHCP 换 IP 时自动故障转移；即使应用绑定 `Direct` 直连，在检测到活跃 TUN 时也会经物理网卡直连分流），只走 AppProxy 指定链路。
    - **UDP 代理转发（SOCKS5 / VLESS，`EnableUdpProxy`，默认开启）**：使用 SOCKS5 节点时通过 `UDP ASSOCIATE`、使用 VLESS 节点时通过 Xray `XUDP` 加密隧道转发 UDP、QUIC 和 UDP DNS 流量（上游 SOCKS5 须支持 `UDP ASSOCIATE`；VLESS 通过本地 Xray 加密隧道封装，无需服务端额外映射 UDP 端口）；HTTP 与 HTTPS 节点仅代理 TCP。
@@ -185,7 +187,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **146 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、节点 UDP/XUDP 检测 `ProxyUdpTesterTests`（HTTP/HTTPS 仅 TCP、缺少 Xray、SOCKS5/VLESS XUDP Full-Cone/Symmetric 与 QUIC 443 探测、`UDP ASSOCIATE` 拒绝及 `ProxiesPageView` STA 渲染绑定冒烟）、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **149 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、节点 UDP/XUDP 检测 `ProxyUdpTesterTests`（HTTP/HTTPS 仅 TCP、缺少 Xray、SOCKS5/VLESS XUDP Full-Cone/Symmetric 与 QUIC 443 探测、`UDP ASSOCIATE` 拒绝及 `ProxiesPageView` STA 渲染绑定冒烟）、按节点类型自动勾选安全策略 `ProxySecurityPolicyTests`（全协议与回环/公网矩阵、`MainViewModel` 快捷切换/浏览器默认提示及 `AppEditDialog` STA 自动勾选与自定义保留）、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## UDP / QUIC 注意事项与已知边界
 

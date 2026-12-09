@@ -44,8 +44,7 @@ public partial class AppsPageView : UserControl
         if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
         if (combo.DataContext is AppProfile app)
         {
-            App.ViewModel.SyncAppBoundProxyName(app);
-            App.ViewModel.SaveConfiguration();
+            App.ViewModel.OnAppQuickProxyChanged(app);
         }
     }
 

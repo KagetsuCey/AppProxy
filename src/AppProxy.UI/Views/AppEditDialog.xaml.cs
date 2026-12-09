@@ -12,6 +12,10 @@ public partial class AppEditDialog : FluentWindow
 {
     private sealed record ProxyChoice(Guid? Id, string DisplayName);
     private readonly bool _isEditMode;
+    private readonly Dictionary<Guid, ProxyProfile> _proxiesById;
+    private bool _isInitializing = true;
+    private bool _autoAppliedCurrentProxy;
+    private bool _browserPolicyApplied;
     private bool _isolateToggledByUser;
 
     public AppProfile ResultApp { get; private set; }
@@ -25,7 +29,12 @@ public partial class AppEditDialog : FluentWindow
         _isolateToggledByUser = _isEditMode;
 
         var choices = new List<ProxyChoice> { new(null, "直连 (Direct - 不走代理)") };
-        choices.AddRange(proxies.Select(p => new ProxyChoice(p.Id, $"{p.Name} ({p.ProtocolDisplay} {p.EndpointDisplay})")));
+        _proxiesById = new Dictionary<Guid, ProxyProfile>();
+        foreach (var proxy in proxies)
+        {
+            _proxiesById.TryAdd(proxy.Id, proxy);
+            choices.Add(new ProxyChoice(proxy.Id, $"{proxy.Name} ({proxy.ProtocolDisplay} {proxy.EndpointDisplay})"));
+        }
         ProxyCombo.ItemsSource = choices;
 
         NameBox.Text = ResultApp.Name;
@@ -47,8 +56,25 @@ public partial class AppEditDialog : FluentWindow
         BlockPublicUdpToggle.IsChecked = ResultApp.BlockPublicUdp;
         IsolateProfileToggle.IsChecked = ResultApp.GetEffectiveIsolateProfileDir();
         MaxInstancesBox.Text = ResultApp.MaxInstances.ToString();
+        _isInitializing = false;
+
+        if (!_isEditMode)
+        {
+            if (AppProfile.IsSupportedBrowserExe(ExePathBox.Text.Trim()))
+            {
+                ApplyPresetToToggles(ProxySecurityPolicyAdvisor.RecommendForBrowser());
+                _browserPolicyApplied = true;
+            }
+            else
+            {
+                ApplyPresetToToggles(ProxySecurityPolicyAdvisor.Recommend(GetSelectedProxy()));
+                _autoAppliedCurrentProxy = true;
+            }
+        }
+
         UpdateStepperButtonState();
         UpdateBrowserModeUi();
+        UpdateProxySecurityBanner();
     }
 
     private void UpdateBrowserModeUi()
@@ -64,7 +90,88 @@ public partial class AppEditDialog : FluentWindow
         BrowserAccountHintBanner.Visibility = isBrowser ? Visibility.Visible : Visibility.Collapsed;
         IsolateProfileSection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
         MaxInstancesSection.Visibility = isBrowser ? Visibility.Collapsed : Visibility.Visible;
+        if (!_isEditMode && isBrowser && !_browserPolicyApplied)
+        {
+            ApplyPresetToToggles(ProxySecurityPolicyAdvisor.RecommendForBrowser());
+            _browserPolicyApplied = true;
+            UpdateProxySecurityBanner();
+        }
+
         UpdateCompatibilityBanner(exePath);
+    }
+
+    private ProxyProfile? GetSelectedProxy() =>
+        (ProxyCombo.SelectedItem as ProxyChoice)?.Id is Guid id && _proxiesById.TryGetValue(id, out var proxy)
+            ? proxy
+            : null;
+
+    private void ApplyPresetToToggles(ProxySecurityPolicyPreset preset)
+    {
+        RemoteDnsToggle.IsChecked = preset.RemoteDns;
+        BypassLanToggle.IsChecked = preset.BypassLan;
+        InjectChildrenToggle.IsChecked = preset.InjectChildren;
+        IgnoreSystemProxyToggle.IsChecked = preset.IgnoreSystemProxy;
+        EnableUdpProxyToggle.IsChecked = preset.EnableUdpProxy;
+        BlockPublicUdpToggle.IsChecked = preset.BlockPublicUdp;
+    }
+
+    private bool TogglesMatchPreset(ProxySecurityPolicyPreset preset) =>
+        (RemoteDnsToggle.IsChecked == true) == preset.RemoteDns &&
+        (BypassLanToggle.IsChecked == true) == preset.BypassLan &&
+        (InjectChildrenToggle.IsChecked == true) == preset.InjectChildren &&
+        (IgnoreSystemProxyToggle.IsChecked == true) == preset.IgnoreSystemProxy &&
+        (EnableUdpProxyToggle.IsChecked == true) == preset.EnableUdpProxy &&
+        (BlockPublicUdpToggle.IsChecked == true) == preset.BlockPublicUdp;
+
+    private void OnProxySelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_isInitializing || !IsInitialized) return;
+
+        ApplyRecommendedProxyPolicy();
+    }
+
+    private void OnApplyRecommendedPolicyClick(object sender, RoutedEventArgs e) => ApplyRecommendedProxyPolicy();
+
+    private void ApplyRecommendedProxyPolicy()
+    {
+        ApplyPresetToToggles(ProxySecurityPolicyAdvisor.Recommend(GetSelectedProxy()));
+        _autoAppliedCurrentProxy = true;
+        UpdateProxySecurityBanner();
+    }
+
+    private void OnPolicyToggleChanged(object sender, RoutedEventArgs e)
+    {
+        _autoAppliedCurrentProxy = false;
+        UpdateProxySecurityBanner();
+    }
+
+    private void UpdateProxySecurityBanner()
+    {
+        if (ProxySecurityBanner is null || ProxySecurityTitleText is null || ProxySecurityDetailText is null ||
+            ApplyRecommendedPolicyBtn is null) return;
+
+        ProxySecurityPolicyPreset preset = ProxySecurityPolicyAdvisor.Recommend(GetSelectedProxy());
+        bool matches = TogglesMatchPreset(preset);
+        var (bgKey, borderKey, fgKey) = preset.Severity switch
+        {
+            ProxySecuritySeverity.Safe => ("SemanticSuccessBgBrush", "SemanticSuccessBorderBrush", "SemanticSuccessBrush"),
+            ProxySecuritySeverity.Info => ("SemanticInfoBgBrush", "SemanticInfoBorderBrush", "SemanticInfoBrush"),
+            ProxySecuritySeverity.Warning => ("SemanticWarningBgBrush", "SemanticWarningBorderBrush", "SemanticWarningBrush"),
+            _ => ("SemanticNeutralBgBrush", "SemanticNeutralBorderBrush", "TextFillColorPrimaryBrush")
+        };
+
+        if (TryFindResource(bgKey) is System.Windows.Media.Brush bg) ProxySecurityBanner.Background = bg;
+        if (TryFindResource(borderKey) is System.Windows.Media.Brush border) ProxySecurityBanner.BorderBrush = border;
+        if (TryFindResource(fgKey) is System.Windows.Media.Brush fg) ProxySecurityTitleText.Foreground = fg;
+
+        ProxySecurityTitleText.Text = (matches, _autoAppliedCurrentProxy) switch
+        {
+            (true, true) => $"已自动勾选安全隐私配置 · {preset.Title}",
+            (true, false) => $"当前配置符合推荐 · {preset.Title}",
+            _ => $"推荐安全配置 · {preset.Title}（当前已自定义）"
+        };
+        ProxySecurityDetailText.Text = preset.Detail;
+        ApplyRecommendedPolicyBtn.Visibility = matches ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateCompatibilityBanner(string exePath)
