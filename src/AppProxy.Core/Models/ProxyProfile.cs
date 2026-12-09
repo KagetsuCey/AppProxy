@@ -14,11 +14,24 @@ public enum ProxyProtocol
 
 public partial class ProxyProfile : ObservableObject
 {
+    public const string UngroupedDisplayName = "未分组";
+
     [ObservableProperty]
     private Guid _id = Guid.NewGuid();
 
     [ObservableProperty]
     private string _name = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGroupName))]
+    [NotifyPropertyChangedFor(nameof(EffectiveGroupName))]
+    private string _groupName = string.Empty;
+
+    [JsonIgnore]
+    public bool HasGroupName => !string.IsNullOrWhiteSpace(GroupName);
+
+    [JsonIgnore]
+    public string EffectiveGroupName => HasGroupName ? GroupName.Trim() : UngroupedDisplayName;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
@@ -364,6 +377,7 @@ public partial class ProxyProfile : ObservableObject
         Name = string.IsNullOrWhiteSpace(customName)
             ? BuildDuplicateName(Name, existingNames)
             : customName.Trim(),
+        GroupName = GroupName,
         Protocol = Protocol,
         Host = Host,
         Port = Port,
@@ -392,6 +406,7 @@ public partial class ProxyProfile : ObservableObject
     {
         Id = Id,
         Name = Name,
+        GroupName = GroupName,
         Protocol = Protocol,
         Host = Host,
         Port = Port,

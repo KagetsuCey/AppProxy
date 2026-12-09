@@ -114,6 +114,8 @@ public partial class ProxyBatchExportDialog : FluentWindow
 
         ProxyProfile p = item.Profile;
         return p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               (p.GroupName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+               p.EffectiveGroupName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                p.Host.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                p.EndpointDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                p.ProtocolDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||

@@ -121,7 +121,11 @@
 
             <!-- Parse Options -->
             <Grid Grid.Row="3" Margin="0,10,0,10">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="纯文本默认协议:" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="Medium" />
                     <ComboBox x:Name="DefaultProtocolCombo"
                               Width="156"
@@ -133,12 +137,29 @@
                 </StackPanel>
 
                 <CheckBox x:Name="SkipDuplicatesCheckBox"
+                          Grid.Row="0"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Center"
                           IsChecked="True"
                           Content="跳过已存在的重复节点"
                           Checked="OnInputOrOptionChanged"
                           Unchecked="OnInputOrOptionChanged" />
+
+                <StackPanel Grid.Row="1" Margin="0,8,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="TargetGroupLabel" Text="导入到分组（可选）" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="Medium" />
+                    <ComboBox x:Name="TargetGroupCombo"
+                              Width="156"
+                              IsEditable="True"
+                              IsTextSearchEnabled="False"
+                              AutomationProperties.LabeledBy="{Binding ElementName=TargetGroupLabel}" />
+                </StackPanel>
+                <CheckBox x:Name="AutoGroupImportedCheckBox"
+                          Grid.Row="1"
+                          Margin="0,8,0,0"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Center"
+                          Content="导入后自动智能分组"
+                          ToolTip="未指定目标分组时，对导入的未分组节点自动分组" />
             </Grid>
 
             <!-- Parse Summary + Errors -->

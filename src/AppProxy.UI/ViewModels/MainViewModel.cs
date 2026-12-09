@@ -29,6 +29,14 @@ public sealed partial class ProxyChoiceItem : ObservableObject
     }
 }
 
+public sealed partial class ProxyGroupFilterItem(string key, string displayName) : ObservableObject
+{
+    public string Key { get; } = key;
+
+    [ObservableProperty]
+    private string _displayName = displayName;
+}
+
 public partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly ConfigService _configService;
@@ -39,6 +47,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<ProxyProfile> Proxies { get; } = new();
     public ObservableCollection<ProxyChoiceItem> ProxyChoices { get; } = new();
+    public ObservableCollection<ProxyGroupFilterItem> ProxyGroupFilterChoices { get; } = new();
     public ObservableCollection<ProxyChoiceItem> XrayDownloadProxyChoices { get; } = new();
     public ObservableCollection<AppProfile> Apps { get; } = new();
     public ObservableCollection<ConnectionRecord> Connections { get; } = new();
@@ -98,16 +107,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         AppViewMode = NormalizeAppViewMode(_config.AppsViewMode);
         AppSortMode = NormalizeAppSortMode(_config.AppsSortMode);
         IsAppsOverviewCollapsed = _config.IsAppsOverviewCollapsed;
+        IsProxiesGroupedView = _config.IsProxiesGroupedView;
+        ProxyAutoGroupRule = ProxyAutoGrouper.ParseStrategy(_config.ProxyAutoGroupRule).ToString();
+        _collapsedProxyGroups.UnionWith((_config.CollapsedProxyGroups ?? [])
+            .Select(g => g?.Trim()).OfType<string>().Where(g => g.Length > 0));
         RefreshOutboundInterfacesCore();
         PhysicalNetworkSelector.NetworkChanged += OnPhysicalNetworkChanged;
         _ = Task.Run(() => ProcessInstanceCounter.CleanupLegacyLockFiles());
 
         foreach (var proxy in _config.Proxies)
         {
-            proxy.PropertyChanged += OnProxyItemPropertyChanged;
+            ObserveProxy(proxy);
             Proxies.Add(proxy);
         }
-        Proxies.CollectionChanged += OnProxiesCollectionChanged;
         XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
         RefreshProxyChoices();
 
@@ -124,7 +136,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ApplyAppFilterAndSort();
 
         FilteredProxies = CollectionViewSource.GetDefaultView(Proxies);
+        Proxies.CollectionChanged += OnProxiesCollectionChanged;
         FilteredProxies.Filter = FilterProxyPredicate;
+        RefreshProxyGroupFilterChoices();
+        ApplyProxyFilterAndSort();
 
         FilteredConnections = CollectionViewSource.GetDefaultView(Connections);
         FilteredConnections.Filter = FilterConnectionPredicate;
@@ -133,7 +148,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         FilteredProcessEvents.Filter = FilterProcessEventPredicate;
 
         UpdateProxyPageSubtitle();
-        RefreshProxyStatsAndSelection();
         RefreshBridgeSummary();
 
         _uiFlushTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -212,6 +226,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void SaveConfiguration()
     {
         _config.Proxies = Proxies.ToList();
+        _config.IsProxiesGroupedView = IsProxiesGroupedView;
+        _config.ProxyAutoGroupRule = ProxyAutoGroupRule;
+        _config.CollapsedProxyGroups = _collapsedProxyGroups.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase).ToList();
         _config.Apps = Apps.ToList();
         _config.AppsViewMode = AppViewMode;
         _config.AppsSortMode = AppSortMode;
@@ -256,6 +273,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         PhysicalNetworkSelector.NetworkChanged -= OnPhysicalNetworkChanged;
+        Proxies.CollectionChanged -= OnProxiesCollectionChanged;
+        foreach (ProxyProfile proxy in _observedProxies) proxy.PropertyChanged -= OnProxyItemPropertyChanged;
+        _observedProxies.Clear();
         _uiFlushTimer.Stop();
         _launcher.Dispose();
     }

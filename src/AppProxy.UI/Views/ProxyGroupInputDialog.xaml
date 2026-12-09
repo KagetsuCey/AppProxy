@@ -1,0 +1,32 @@
+<ui:FluentWindow x:Class="AppProxy.UI.Views.ProxyGroupInputDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Width="420"
+                 SizeToContent="Height"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica">
+    <StackPanel>
+        <ui:TitleBar Title="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                     ShowMaximize="False"
+                     ShowMinimize="False" />
+        <StackPanel Margin="20,12,20,16">
+            <TextBlock x:Name="PromptTextBlock" TextWrapping="Wrap" Margin="0,0,0,8" />
+            <ComboBox x:Name="GroupCombo"
+                      IsEditable="True"
+                      IsTextSearchEnabled="False"
+                      AutomationProperties.LabeledBy="{Binding ElementName=PromptTextBlock}" />
+            <TextBlock x:Name="ValidationTextBlock"
+                       Foreground="{DynamicResource SemanticErrorBrush}"
+                       Margin="0,6,0,0"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <ui:Button Content="取消" Appearance="Secondary" IsCancel="True" MinWidth="80" Margin="0,0,8,0" />
+                <ui:Button Content="确定" Appearance="Primary" IsDefault="True" MinWidth="80" Click="OnConfirmClick" />
+            </StackPanel>
+        </StackPanel>
+    </StackPanel>
+</ui:FluentWindow>

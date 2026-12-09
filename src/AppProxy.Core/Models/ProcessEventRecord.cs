@@ -18,6 +18,9 @@ public sealed class ProcessEventRecord
 public sealed class AppConfig
 {
     public List<ProxyProfile> Proxies { get; set; } = new();
+    public bool IsProxiesGroupedView { get; set; }
+    public string ProxyAutoGroupRule { get; set; } = "Smart";
+    public List<string> CollapsedProxyGroups { get; set; } = new();
     public List<AppProfile> Apps { get; set; } = new();
     public string AppsViewMode { get; set; } = "Card";
     public string AppsSortMode { get; set; } = "Default";

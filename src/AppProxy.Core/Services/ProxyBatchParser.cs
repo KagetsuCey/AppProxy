@@ -38,7 +38,9 @@ public static class ProxyBatchParser
         string Username,
         string Password,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        VlessSettings? Vless = null);
+        VlessSettings? Vless = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? GroupName = null);
 
     public static ProxyBatchParseResult Parse(
         string? input,
@@ -253,7 +255,8 @@ public static class ProxyBatchParser
                 p.Port,
                 p.Username ?? string.Empty,
                 p.Password ?? string.Empty,
-                p.Protocol == ProxyProtocol.Vless ? p.Vless?.Clone() : null))
+                p.Protocol == ProxyProtocol.Vless ? p.Vless?.Clone() : null,
+                string.IsNullOrWhiteSpace(p.GroupName) ? null : p.GroupName.Trim()))
             .ToList();
         return JsonSerializer.Serialize(items, IndentedJsonOptions);
     }
@@ -321,6 +324,7 @@ public static class ProxyBatchParser
                 {
                     Id = Guid.NewGuid(),
                     Protocol = item.Protocol,
+                    GroupName = ProxyAutoGrouper.NormalizeGroupName(item.GroupName),
                     Host = host,
                     Port = item.Port,
                     Username = item.Protocol == ProxyProtocol.Vless ? string.Empty : (item.Username?.Trim() ?? string.Empty),

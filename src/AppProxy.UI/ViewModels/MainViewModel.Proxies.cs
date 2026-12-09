@@ -18,6 +18,23 @@ public partial class MainViewModel
     private readonly Dictionary<Guid, int> _exitIpCopyVersions = new();
     private bool _suppressProxyCollectionRefresh;
     private bool _isSyncingSelectionState;
+    private readonly HashSet<string> _collapsedProxyGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<ProxyProfile> _observedProxies = new();
+    private bool _isSyncingGroupFilter;
+
+    public event EventHandler? ProxyGroupExpansionChanged;
+
+    [ObservableProperty]
+    private string _proxyGroupFilter = "All";
+
+    [ObservableProperty]
+    private bool _isProxiesGroupedView;
+
+    [ObservableProperty]
+    private string _proxyAutoGroupRule = "Smart";
+
+    [ObservableProperty]
+    private int _proxyGroupCount;
 
     public bool IsRefreshingProxyChoices { get; private set; }
 
@@ -84,6 +101,18 @@ public partial class MainViewModel
     partial void OnProxySearchTextChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxyProtocolFilterChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxySortModeChanged(string value) => ApplyProxyFilterAndSort();
+
+    partial void OnProxyGroupFilterChanged(string value)
+    {
+        if (!_isSyncingGroupFilter) ApplyProxyFilterAndSort();
+    }
+
+    partial void OnIsProxiesGroupedViewChanged(bool value)
+    {
+        if (_isInitializing || _suppressProxyCollectionRefresh) return;
+        ApplyProxyFilterAndSort();
+        SaveConfiguration();
+    }
     partial void OnIsXrayCoreAvailableChanged(bool value)
     {
         UpdateProxyPageSubtitle();
@@ -114,6 +143,16 @@ public partial class MainViewModel
     {
         if (obj is not ProxyProfile proxy) return false;
 
+        if (!string.Equals(ProxyGroupFilter, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            string groupName = ProxyAutoGrouper.NormalizeGroupName(proxy.GroupName);
+            bool matchesGroup = string.Equals(ProxyGroupFilter, "Ungrouped", StringComparison.OrdinalIgnoreCase)
+                ? groupName.Length == 0
+                : groupName.Length > 0 && string.Equals(GetNamedGroupFilterKey(groupName),
+                    ProxyGroupFilter, StringComparison.OrdinalIgnoreCase);
+            if (!matchesGroup) return false;
+        }
+
         if (!string.Equals(ProxyProtocolFilter, "All", StringComparison.OrdinalIgnoreCase))
         {
             if (!Enum.TryParse<ProxyProtocol>(ProxyProtocolFilter, ignoreCase: true, out var requiredProto) ||
@@ -125,6 +164,8 @@ public partial class MainViewModel
 
         if (string.IsNullOrWhiteSpace(ProxySearchText)) return true;
         return proxy.Name.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
+               (proxy.GroupName?.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+               proxy.EffectiveGroupName.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.Host.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.EndpointDisplay.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.ProtocolDisplay.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
@@ -139,26 +180,126 @@ public partial class MainViewModel
 
     private void OnProxiesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.OldItems is not null)
+        if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            foreach (ProxyProfile oldItem in e.OldItems.OfType<ProxyProfile>())
+            foreach (ProxyProfile oldItem in _observedProxies)
             {
                 oldItem.PropertyChanged -= OnProxyItemPropertyChanged;
             }
+            _observedProxies.Clear();
+            foreach (ProxyProfile proxy in Proxies) ObserveProxy(proxy);
         }
-
-        if (e.NewItems is not null)
+        else if (e.Action != NotifyCollectionChangedAction.Move)
         {
-            foreach (ProxyProfile newItem in e.NewItems.OfType<ProxyProfile>())
+            if (e.OldItems is not null)
             {
-                newItem.PropertyChanged += OnProxyItemPropertyChanged;
+                foreach (ProxyProfile oldItem in e.OldItems.OfType<ProxyProfile>())
+                {
+                    if (!Proxies.Contains(oldItem) && _observedProxies.Remove(oldItem))
+                    {
+                        oldItem.PropertyChanged -= OnProxyItemPropertyChanged;
+                    }
+                }
+            }
+            if (e.NewItems is not null)
+            {
+                foreach (ProxyProfile newItem in e.NewItems.OfType<ProxyProfile>()) ObserveProxy(newItem);
             }
         }
 
         if (!_suppressProxyCollectionRefresh)
         {
             RefreshProxyChoices();
+            RefreshProxyViewAfterCollectionChange();
+        }
+    }
+
+    private void ObserveProxy(ProxyProfile proxy)
+    {
+        if (_observedProxies.Add(proxy)) proxy.PropertyChanged += OnProxyItemPropertyChanged;
+    }
+
+    private void RefreshProxyViewAfterCollectionChange()
+    {
+        string previousFilter = ProxyGroupFilter;
+        RefreshProxyGroupFilterChoices();
+        if (IsProxiesGroupedView || previousFilter != ProxyGroupFilter)
+        {
+            ApplyProxyFilterAndSort();
+        }
+        else
+        {
             RefreshProxyStatsAndSelection();
+        }
+    }
+
+    private static string GetNamedGroupFilterKey(string groupName) => $"group:{groupName.Trim()}";
+
+    private void RefreshProxyGroupFilterChoices() => RefreshProxyGroupFilterChoices(ProxyGroupFilter);
+
+    private void RefreshProxyGroupFilterChoices(string? selectedKey)
+    {
+        var groupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int ungroupedCount = 0;
+        foreach (ProxyProfile proxy in Proxies)
+        {
+            string group = ProxyAutoGrouper.NormalizeGroupName(proxy.GroupName);
+            if (group.Length == 0)
+            {
+                ungroupedCount++;
+            }
+            else
+            {
+                groupCounts[group] = groupCounts.GetValueOrDefault(group) + 1;
+            }
+        }
+
+        var desired = new List<(string Key, string DisplayName)> { ("All", "全部分组") };
+        foreach (string group in groupCounts.Keys.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase))
+        {
+            desired.Add((GetNamedGroupFilterKey(group), $"{group} ({groupCounts[group]})"));
+        }
+        if (ungroupedCount > 0 && groupCounts.Count > 0)
+        {
+            desired.Add(("Ungrouped", $"未分组 ({ungroupedCount})"));
+        }
+
+        var desiredKeys = desired.Select(choice => choice.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _isSyncingGroupFilter = true;
+        try
+        {
+            for (int i = 0; i < desired.Count; i++)
+            {
+                (string key, string displayName) = desired[i];
+                int current = i;
+                while (current < ProxyGroupFilterChoices.Count && ProxyGroupFilterChoices[current].Key != key)
+                {
+                    current++;
+                }
+                if (current == ProxyGroupFilterChoices.Count)
+                {
+                    ProxyGroupFilterChoices.Insert(i, new ProxyGroupFilterItem(key, displayName));
+                }
+                else
+                {
+                    if (current != i) ProxyGroupFilterChoices.Move(current, i);
+                    ProxyGroupFilterChoices[i].DisplayName = displayName;
+                }
+            }
+
+            for (int i = ProxyGroupFilterChoices.Count - 1; i >= desired.Count; i--)
+            {
+                ProxyGroupFilterChoices.RemoveAt(i);
+            }
+
+            ProxyGroupCount = groupCounts.Count;
+            ProxyGroupFilter = selectedKey is not null && desiredKeys.TryGetValue(selectedKey, out string? keyToKeep)
+                ? keyToKeep
+                : "All";
+        }
+        finally
+        {
+            _isSyncingGroupFilter = false;
         }
     }
 
@@ -256,6 +397,14 @@ public partial class MainViewModel
 
     private void OnProxyItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ProxyProfile.GroupName))
+        {
+            if (_suppressProxyCollectionRefresh) return;
+            RefreshProxyGroupFilterChoices();
+            ApplyProxyFilterAndSort();
+            return;
+        }
+
         if (e.PropertyName == nameof(ProxyProfile.IsSelected) && _isSyncingSelectionState)
         {
             return;
@@ -287,17 +436,40 @@ public partial class MainViewModel
 
     private void ApplyProxyFilterAndSort()
     {
-        if (FilteredProxies is ListCollectionView lcv)
+        using (FilteredProxies.DeferRefresh())
         {
-            lcv.CustomSort = ProxySortMode switch
+            var groups = FilteredProxies.GroupDescriptions;
+            if (groups is not null)
             {
-                "Latency" => ProxyLatencyComparer.Instance,
-                "Name" => ProxyNameComparer.Instance,
-                _ => null
-            };
+                if (!IsProxiesGroupedView)
+                {
+                    groups.Clear();
+                }
+                else if (groups.Count != 1 ||
+                         groups[0] is not PropertyGroupDescription { PropertyName: nameof(ProxyProfile.EffectiveGroupName) })
+                {
+                    groups.Clear();
+                    groups.Add(new PropertyGroupDescription(nameof(ProxyProfile.EffectiveGroupName))
+                    {
+                        StringComparison = StringComparison.OrdinalIgnoreCase
+                    });
+                }
+            }
+
+            if (FilteredProxies is ListCollectionView lcv)
+            {
+                IComparer? secondarySort = ProxySortMode switch
+                {
+                    "Latency" => ProxyLatencyComparer.Instance,
+                    "Name" => ProxyNameComparer.Instance,
+                    _ => null
+                };
+                lcv.CustomSort = IsProxiesGroupedView
+                    ? new ProxyGroupAwareComparer(secondarySort, Proxies)
+                    : secondarySort;
+            }
         }
 
-        FilteredProxies.Refresh();
         RefreshProxyStatsAndSelection();
     }
 
@@ -317,7 +489,8 @@ public partial class MainViewModel
         int visibleCount = visible.Count;
 
         bool activeFilter = !string.IsNullOrWhiteSpace(ProxySearchText) ||
-                            !string.Equals(ProxyProtocolFilter, "All", StringComparison.OrdinalIgnoreCase);
+                            !string.Equals(ProxyProtocolFilter, "All", StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(ProxyGroupFilter, "All", StringComparison.OrdinalIgnoreCase);
 
         FilteredProxyCount = visibleCount;
         HasActiveProxyFilter = activeFilter;
@@ -405,6 +578,35 @@ public partial class MainViewModel
         }
     }
 
+    private sealed class ProxyGroupAwareComparer : IComparer
+    {
+        private readonly IComparer? _secondarySort;
+        private readonly Dictionary<ProxyProfile, int> _originalOrder = new();
+
+        public ProxyGroupAwareComparer(IComparer? secondarySort, IEnumerable<ProxyProfile> proxies)
+        {
+            _secondarySort = secondarySort;
+            int index = 0;
+            foreach (ProxyProfile proxy in proxies)
+            {
+                _originalOrder.TryAdd(proxy, index++);
+            }
+        }
+
+        public int Compare(object? x, object? y)
+        {
+            if (x is not ProxyProfile a || y is not ProxyProfile b) return 0;
+            if (a.HasGroupName != b.HasGroupName) return a.HasGroupName ? -1 : 1;
+
+            int groupOrder = StringComparer.CurrentCultureIgnoreCase.Compare(a.EffectiveGroupName, b.EffectiveGroupName);
+            if (groupOrder != 0) return groupOrder;
+
+            return _secondarySort?.Compare(a, b) ??
+                _originalOrder.GetValueOrDefault(a, int.MaxValue)
+                    .CompareTo(_originalOrder.GetValueOrDefault(b, int.MaxValue));
+        }
+    }
+
     private sealed class ProxyLatencyComparer : IComparer
     {
         public static readonly ProxyLatencyComparer Instance = new();
@@ -481,7 +683,7 @@ public partial class MainViewModel
             SyncAppBoundProxyName(app);
         }
         RefreshProxyChoices();
-        RefreshProxyStatsAndSelection();
+        RefreshProxyViewAfterCollectionChange();
         SaveConfiguration();
         StatusMessage = $"Saved proxy: {edited.Name}";
     }
@@ -516,6 +718,7 @@ public partial class MainViewModel
                 {
                     Id = Guid.NewGuid(),
                     Protocol = candidate.Protocol,
+                    GroupName = ProxyAutoGrouper.NormalizeGroupName(candidate.GroupName),
                     Host = candidate.Host.Trim(),
                     Port = candidate.Port,
                     Username = candidate.Username.Trim(),
@@ -546,7 +749,7 @@ public partial class MainViewModel
         if (added > 0)
         {
             RefreshProxyChoices();
-            RefreshProxyStatsAndSelection();
+            RefreshProxyViewAfterCollectionChange();
             SaveConfiguration();
         }
 
@@ -851,6 +1054,191 @@ public partial class MainViewModel
     public List<Guid> GetSelectedProxyIds() =>
         Proxies.Where(p => p.IsSelected).Select(p => p.Id).ToList();
 
+    public IReadOnlyList<string> GetExistingProxyGroupNames() =>
+        Proxies.Select(p => ProxyAutoGrouper.NormalizeGroupName(p.GroupName))
+            .Where(group => group.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(group => group, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+
+    public bool IsProxyGroupCollapsed(string? groupName) =>
+        _collapsedProxyGroups.Contains(GetEffectiveGroupName(groupName));
+
+    public void SetProxyGroupCollapsed(string? groupName, bool isCollapsed, bool persist = true)
+    {
+        string effectiveName = GetEffectiveGroupName(groupName);
+        bool changed = isCollapsed
+            ? _collapsedProxyGroups.Add(effectiveName)
+            : _collapsedProxyGroups.Remove(effectiveName);
+        if (!changed) return;
+
+        ProxyGroupExpansionChanged?.Invoke(this, EventArgs.Empty);
+        if (persist) SaveConfiguration();
+    }
+
+    private static string GetEffectiveGroupName(string? groupName)
+    {
+        string normalized = ProxyAutoGrouper.NormalizeGroupName(groupName);
+        return normalized.Length > 0 ? normalized : ProxyProfile.UngroupedDisplayName;
+    }
+
+    [RelayCommand]
+    private void ToggleProxyGroupedView() => IsProxiesGroupedView = !IsProxiesGroupedView;
+
+    [RelayCommand]
+    private void ExpandAllProxyGroups()
+    {
+        if (_collapsedProxyGroups.Count == 0) return;
+
+        _collapsedProxyGroups.Clear();
+        ProxyGroupExpansionChanged?.Invoke(this, EventArgs.Empty);
+        SaveConfiguration();
+    }
+
+    [RelayCommand]
+    private void CollapseAllProxyGroups()
+    {
+        _collapsedProxyGroups.UnionWith(Proxies.Select(p => p.EffectiveGroupName));
+        ProxyGroupExpansionChanged?.Invoke(this, EventArgs.Empty);
+        SaveConfiguration();
+    }
+
+    public ProxyAutoGroupResult AutoGroupProxies(
+        ProxyAutoGroupStrategy strategy,
+        bool onlyUngrouped = false,
+        IEnumerable<ProxyProfile>? targetProxies = null)
+    {
+        ProxyProfile[] targets = (targetProxies ?? Proxies).Distinct().ToArray();
+        ProxyAutoGroupResult result;
+        _suppressProxyCollectionRefresh = true;
+        try
+        {
+            result = ProxyAutoGrouper.ApplyAutoGrouping(targets, strategy, onlyUngrouped);
+            ProxyAutoGroupRule = strategy.ToString();
+            if (Proxies.Any(p => p.HasGroupName)) IsProxiesGroupedView = true;
+        }
+        finally
+        {
+            _suppressProxyCollectionRefresh = false;
+        }
+
+        RefreshProxyGroupFilterChoices();
+        ApplyProxyFilterAndSort();
+        SaveConfiguration();
+        StatusMessage = $"自动分组完成，已更新 {result.UpdatedCount} 个节点，保留 {result.SkippedCustomCount} 个已有分组节点";
+        return result;
+    }
+
+    public int AssignGroupToProxies(IEnumerable<ProxyProfile> proxies, string? groupName)
+    {
+        string normalized = ProxyAutoGrouper.NormalizeGroupName(groupName);
+        int changed = UpdateProxyGroupNames(proxies, normalized);
+        if (changed == 0) return 0;
+
+        FinishProxyGroupChange(ProxyGroupFilter, $"已将 {changed} 个节点移至「{GetEffectiveGroupName(normalized)}」");
+        return changed;
+    }
+
+    public int RenameProxyGroup(string oldGroupName, string newGroupName)
+    {
+        string oldName = ProxyAutoGrouper.NormalizeGroupName(oldGroupName);
+        string newName = ProxyAutoGrouper.NormalizeGroupName(newGroupName);
+        if (oldName.Length == 0 || newName.Length == 0) return 0;
+
+        int changed = UpdateProxyGroupNames(GetProxiesInNamedGroup(oldName), newName);
+        if (changed == 0) return 0;
+
+        bool expansionChanged = _collapsedProxyGroups.Remove(oldName);
+        if (expansionChanged) _collapsedProxyGroups.Add(newName);
+
+        string filterKey = string.Equals(ProxyGroupFilter, GetNamedGroupFilterKey(oldName), StringComparison.OrdinalIgnoreCase)
+            ? GetNamedGroupFilterKey(newName)
+            : ProxyGroupFilter;
+        FinishProxyGroupChange(filterKey, $"已将分组「{oldName}」重命名为「{newName}」", expansionChanged);
+        return changed;
+    }
+
+    public int UngroupProxyGroup(string groupName)
+    {
+        string normalized = ProxyAutoGrouper.NormalizeGroupName(groupName);
+        if (normalized.Length == 0) return 0;
+
+        int changed = UpdateProxyGroupNames(GetProxiesInNamedGroup(normalized), string.Empty);
+        if (changed == 0) return 0;
+
+        bool expansionChanged = _collapsedProxyGroups.Remove(normalized);
+        FinishProxyGroupChange(ProxyGroupFilter, $"已取消「{normalized}」中 {changed} 个节点的分组", expansionChanged);
+        return changed;
+    }
+
+    public int ClearAllProxyGroups()
+    {
+        int changed = UpdateProxyGroupNames(Proxies, string.Empty);
+        bool expansionChanged = _collapsedProxyGroups.Count > 0;
+        if (changed == 0 && !expansionChanged) return 0;
+
+        _collapsedProxyGroups.Clear();
+        FinishProxyGroupChange("All", $"已清除 {changed} 个节点的分组", expansionChanged);
+        return changed;
+    }
+
+    private IEnumerable<ProxyProfile> GetProxiesInNamedGroup(string groupName) =>
+        Proxies.Where(p => string.Equals(p.EffectiveGroupName, groupName, StringComparison.OrdinalIgnoreCase));
+
+    private int UpdateProxyGroupNames(IEnumerable<ProxyProfile> proxies, string groupName)
+    {
+        ProxyProfile[] targets = proxies.Where(p => !string.Equals(p.GroupName, groupName, StringComparison.Ordinal))
+            .Distinct()
+            .ToArray();
+        _suppressProxyCollectionRefresh = true;
+        try
+        {
+            foreach (ProxyProfile proxy in targets) proxy.GroupName = groupName;
+        }
+        finally
+        {
+            _suppressProxyCollectionRefresh = false;
+        }
+        return targets.Length;
+    }
+
+    private void FinishProxyGroupChange(string filterKey, string status, bool expansionChanged = false)
+    {
+        RefreshProxyGroupFilterChoices(filterKey);
+        ApplyProxyFilterAndSort();
+        if (expansionChanged) ProxyGroupExpansionChanged?.Invoke(this, EventArgs.Empty);
+        SaveConfiguration();
+        StatusMessage = status;
+    }
+
+    private List<ProxyProfile> GetVisibleProxiesInGroup(string? groupName)
+    {
+        string effectiveName = GetEffectiveGroupName(groupName);
+        return FilteredProxies.Cast<ProxyProfile>()
+            .Where(p => string.Equals(p.EffectiveGroupName, effectiveName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    public void ToggleGroupSelection(string groupName)
+    {
+        var visible = GetVisibleProxiesInGroup(groupName);
+        bool select = visible.Any(p => !p.IsSelected);
+        _isSyncingSelectionState = true;
+        try
+        {
+            foreach (ProxyProfile proxy in visible) proxy.IsSelected = select;
+        }
+        finally
+        {
+            _isSyncingSelectionState = false;
+        }
+        RefreshProxyStatsAndSelection();
+    }
+
+    [RelayCommand]
+    private Task TestGroupProxiesAsync(string? groupName) =>
+        TestProxyBatchAsync(GetVisibleProxiesInGroup(groupName), $"「{GetEffectiveGroupName(groupName)}」分组");
+
     [RelayCommand]
     private void ClearProxySelection()
     {
@@ -874,6 +1262,7 @@ public partial class MainViewModel
     {
         ProxySearchText = string.Empty;
         ProxyProtocolFilter = "All";
+        ProxyGroupFilter = "All";
         ProxySortMode = "Default";
     }
 
@@ -940,8 +1329,8 @@ public partial class MainViewModel
         }
 
         RefreshProxyChoices();
+        RefreshProxyViewAfterCollectionChange();
         SaveConfiguration();
-        RefreshProxyStatsAndSelection();
         StatusMessage = $"已删除 {selected.Count} 个选中代理节点";
         return selected.Count;
     }
@@ -982,8 +1371,8 @@ public partial class MainViewModel
         }
 
         RefreshProxyChoices();
+        RefreshProxyViewAfterCollectionChange();
         SaveConfiguration();
-        RefreshProxyStatsAndSelection();
         StatusMessage = $"Removed proxy: {proxy.Name}";
     }
 

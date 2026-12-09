@@ -18,10 +18,15 @@ public partial class ProxyEditDialog : FluentWindow
 
     public ProxyProfile ResultProxy { get; private set; }
 
-    public ProxyEditDialog(ProxyProfile? existing, bool isCloneMode = false, bool xrayAvailable = false)
+    public ProxyEditDialog(
+        ProxyProfile? existing,
+        bool isCloneMode = false,
+        bool xrayAvailable = false,
+        IEnumerable<string>? existingGroups = null)
     {
         _xrayAvailable = xrayAvailable;
         InitializeComponent();
+        GroupCombo.ItemsSource = existingGroups;
 
         ResultProxy = existing?.Clone() ?? new ProxyProfile();
 
@@ -62,9 +67,10 @@ public partial class ProxyEditDialog : FluentWindow
         }
     }
 
-    private void PopulateFieldsFromProfile(ProxyProfile profile)
+    private void PopulateFieldsFromProfile(ProxyProfile profile, bool preserveGroupIfEmpty = false)
     {
         NameBox.Text = profile.Name;
+        if (!preserveGroupIfEmpty || profile.HasGroupName) GroupCombo.Text = profile.GroupName;
         HostBox.Text = profile.Host;
         PortBox.Text = profile.Port.ToString();
         UsernameBox.Text = profile.Username;
@@ -229,7 +235,7 @@ public partial class ProxyEditDialog : FluentWindow
             return;
         }
 
-        PopulateFieldsFromProfile(parsed);
+        PopulateFieldsFromProfile(parsed, preserveGroupIfEmpty: true);
 
         string okMsg = totalCount > 1
             ? $"✓ 已解析第 1 条链接并填充（{parsed.ProtocolDisplay} · {parsed.Host}:{parsed.Port}）；共检测到 {totalCount} 条，多节点请使用「批量导入」"
@@ -311,6 +317,7 @@ public partial class ProxyEditDialog : FluentWindow
         ResultProxy.Host = host;
         ResultProxy.Port = port;
         ResultProxy.Name = string.IsNullOrWhiteSpace(NameBox.Text) ? $"{ResultProxy.ProtocolDisplay} {host}:{port}" : NameBox.Text.Trim();
+        ResultProxy.GroupName = ProxyAutoGrouper.NormalizeGroupName(GroupCombo.Text);
 
         if (newProto == ProxyProtocol.Vless)
         {

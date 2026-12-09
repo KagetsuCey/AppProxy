@@ -24,14 +24,20 @@ public partial class ProxyBatchImportDialog : FluentWindow
 
     public IReadOnlyList<ProxyProfile> ImportedProxies { get; private set; } = [];
     public bool SkipDuplicates { get; private set; } = true;
+    public string TargetGroupName { get; private set; } = string.Empty;
+    public bool AutoGroupImported { get; private set; }
 
-    public ProxyBatchImportDialog(IEnumerable<ProxyProfile> existingProxies, bool xrayAvailable = false)
+    public ProxyBatchImportDialog(
+        IEnumerable<ProxyProfile> existingProxies,
+        bool xrayAvailable = false,
+        IEnumerable<string>? existingGroups = null)
     {
         _xrayAvailable = xrayAvailable;
         InitializeComponent();
         _existingKeys = new HashSet<string>(
             existingProxies.Select(ProxyBatchParser.BuildDedupeKey),
             StringComparer.Ordinal);
+        TargetGroupCombo.ItemsSource = existingGroups;
 
         if (_xrayAvailable)
         {
@@ -176,6 +182,20 @@ public partial class ProxyBatchImportDialog : FluentWindow
 
     private void OnImportClick(object sender, RoutedEventArgs e)
     {
+        TargetGroupName = ProxyAutoGrouper.NormalizeGroupName(TargetGroupCombo.Text);
+        AutoGroupImported = AutoGroupImportedCheckBox.IsChecked == true;
+        if (TargetGroupName.Length > 0)
+        {
+            foreach (ProxyProfile proxy in _importable.Where(p => !p.HasGroupName))
+            {
+                proxy.GroupName = TargetGroupName;
+            }
+        }
+        else if (AutoGroupImported)
+        {
+            ProxyAutoGrouper.ApplyAutoGrouping(_importable, onlyUngrouped: true);
+        }
+
         ImportedProxies = _importable.ToArray();
         SkipDuplicates = SkipDuplicatesCheckBox.IsChecked == true;
         DialogResult = true;

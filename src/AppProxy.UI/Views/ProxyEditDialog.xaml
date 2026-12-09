@@ -141,6 +141,13 @@
                         <TextBlock Text="节点名称" FontWeight="SemiBold" Margin="0,0,0,4" />
                         <ui:TextBox x:Name="NameBox" PlaceholderText="例如: HK SOCKS5" Margin="0,0,0,12" />
 
+                        <TextBlock x:Name="GroupLabel" Text="所属分组（可选，留空为未分组）" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox x:Name="GroupCombo"
+                                  IsEditable="True"
+                                  IsTextSearchEnabled="False"
+                                  AutomationProperties.LabeledBy="{Binding ElementName=GroupLabel}"
+                                  Margin="0,0,0,12" />
+
                         <TextBlock Text="代理协议" FontWeight="SemiBold" Margin="0,0,0,4" />
                         <ComboBox x:Name="ProtocolCombo" SelectionChanged="OnProtocolSelectionChanged">
                             <ComboBoxItem Content="SOCKS5" Tag="Socks5" />
