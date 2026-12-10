@@ -39,33 +39,6 @@
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
 
-                        <!-- Bound Proxy Pill -->
-                        <Border Margin="8,0,0,0">
-                            <Border.Style>
-                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                    <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                            <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" FontWeight="Medium">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Border>
 
                         <!-- Optional Notes Pill -->
                         <Border Margin="6,0,0,0" ToolTip="{Binding Notes}">
@@ -237,36 +210,6 @@
                                     </TextBlock>
                                 </Border>
 
-                                <!-- Bound Proxy Pill -->
-                                <Border Margin="6,0,0,0">
-                                    <Border.Style>
-                                        <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                            <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" FontWeight="Medium">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding ProxyProfileId}" Value="{x:Null}">
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </Border>
                             </WrapPanel>
 
                             <!-- Row 2: Exe Path -->
@@ -749,12 +692,6 @@
                                                    FontSize="10.5" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource SemanticInfoBrush}" />
                                     </Border>
-                                    <Border x:Name="CompactProxyPill" Style="{StaticResource CompactPillBadgeStyle}"
-                                            Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding BoundProxyName}" FontSize="10.5" MaxWidth="76"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </Border>
                                     <ui:Button x:Name="CompactAccountToggle" Visibility="Collapsed"
                                                Appearance="Secondary" Padding="5,1" Margin="6,0,0,0"
                                                Background="{DynamicResource AppAccentSoftBrush}"
@@ -846,7 +783,6 @@
                     <Setter TargetName="CompactArchText" Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                    <Setter TargetName="CompactProxyPill" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="CompactProxySelector" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="CompactLaunchButton" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="CompactShortcutButton" Property="Visibility" Value="Collapsed" />
@@ -906,85 +842,8 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="应用管理" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
-                    <Button Padding="0"
-                            Margin="10,0,0,0"
-                            BorderThickness="0"
-                            Background="Transparent"
-                            Cursor="Hand"
-                            VerticalAlignment="Center">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Command" Value="{Binding OpenProxiesPageCommand}" />
-                                <Setter Property="ToolTip" Value="前往「代理节点」查看或管理上游代理" />
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border x:Name="PillHost" Background="Transparent">
-                                                <ContentPresenter />
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="PillHost" Property="Opacity" Value="0.85" />
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                        <Setter Property="Command" Value="{Binding OpenMonitorPageCommand}" />
-                                        <Setter Property="ToolTip" Value="点击前往「实时监控」查看运行中的桥接与连接" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                        <Border Padding="8,2.5" CornerRadius="6" BorderThickness="1">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Ellipse Width="6.5" Height="6.5" Margin="0,0,6,0" VerticalAlignment="Center">
-                                    <Ellipse.Style>
-                                        <Style TargetType="Ellipse">
-                                            <Setter Property="Fill" Value="{DynamicResource AppAccentBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                                    <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Ellipse.Style>
-                                </Ellipse>
-                                <TextBlock FontSize="11" FontWeight="SemiBold">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Text" Value="{Binding Proxies.Count, StringFormat='可用代理 {0} 个'}" />
-                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                                    <Setter Property="Text" Value="{Binding ActiveBridgesCount, StringFormat='运行中 · {0} 个桥接'}" />
-                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </StackPanel>
-                        </Border>
-                    </Button>
-                </StackPanel>
-                <TextBlock Text="配置目标应用与隔离策略（支持拖入 .exe 或 .lnk），启动时自动通过 Early-Bird APC 注入接管 TCP、Fake-IP DNS 与子进程树"
+                <TextBlock Text="应用管理" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
+                <TextBlock Text="管理目标应用与浏览器多账户代理，支持拖入 .exe 或 .lnk 快速添加"
                            Style="{StaticResource PageSubtitleTextStyle}" />
             </StackPanel>
             <ui:Button Grid.Column="1"
@@ -995,7 +854,7 @@
                        VerticalAlignment="Center" />
         </Grid>
 
-        <!-- Row 1: Compact 4-Column Apps Overview Strip -->
+        <!-- Row 1: Compact 3-Column Apps Overview Strip -->
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.Style>
                 <Style TargetType="Grid">
@@ -1008,8 +867,6 @@
                 </Style>
             </Grid.Style>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="*" />
@@ -1104,61 +961,6 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </Border>
-
-            <!-- KPI 4: Live Bridge Runtime -->
-            <Button Grid.Column="6"
-                    Padding="0"
-                    BorderThickness="0"
-                    Background="Transparent"
-                    HorizontalContentAlignment="Stretch"
-                    VerticalContentAlignment="Stretch"
-                    Cursor="Hand"
-                    ToolTip="点击前往「实时监控」查看活跃桥接与连接"
-                    Command="{Binding OpenMonitorPageCommand}">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="TileHost" CornerRadius="10" Padding="12,9" BorderThickness="1">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <ContentPresenter />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TileHost" Property="Opacity" Value="0.88" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Button.Template>
-                <StackPanel>
-                    <TextBlock Text="实时运行态" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="{Binding ActiveBridgesCount, StringFormat='{}{0} 个活跃桥接'}" FontSize="14" FontWeight="Bold" Margin="0,3,0,2">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                    <TextBlock Text="{Binding ActiveConnectionsCount, StringFormat='当前活跃连接 {0} 条'}"
-                               FontSize="10.5"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-            </Button>
         </Grid>
 
         <!-- Row 2: Unified Filter Toolbar -->
@@ -1166,7 +968,7 @@
             <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" MinWidth="150" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -1176,7 +978,7 @@
                                 PlaceholderText="搜索应用名称、路径、账户或代理..."
                                 Icon="{ui:SymbolIcon Search24}"
                                 VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1" Width="122" Margin="8,0,0,0"
+                    <ComboBox Grid.Column="1" Width="144" Margin="8,0,0,0"
                               VerticalAlignment="Center" SelectedValuePath="Tag"
                               SelectedValue="{Binding AppBindingFilter, Mode=TwoWay}" ToolTip="按应用类型或代理绑定筛选">
                         <ComboBoxItem Content="全部应用" Tag="All" />
@@ -1185,14 +987,14 @@
                         <ComboBoxItem Content="已绑定代理" Tag="Proxied" />
                         <ComboBoxItem Content="直连 (Direct)" Tag="Direct" />
                     </ComboBox>
-                    <ComboBox Grid.Column="2" Width="100" Margin="6,0,0,0"
+                    <ComboBox Grid.Column="2" Width="118" Margin="6,0,0,0"
                               VerticalAlignment="Center" SelectedValuePath="Tag"
                               SelectedValue="{Binding AppArchFilter, Mode=TwoWay}" ToolTip="按架构筛选">
                         <ComboBoxItem Content="全部架构" Tag="All" />
                         <ComboBoxItem Content="x64" Tag="x64" />
                         <ComboBoxItem Content="x86" Tag="x86" />
                     </ComboBox>
-                    <ComboBox Grid.Column="3" Width="106" Margin="6,0,0,0"
+                    <ComboBox Grid.Column="3" Width="130" Margin="6,0,0,0"
                               VerticalAlignment="Center" SelectedValuePath="Tag"
                               SelectedValue="{Binding AppSortMode, Mode=TwoWay}" ToolTip="应用排序">
                         <ComboBoxItem Content="默认顺序" Tag="Default" />

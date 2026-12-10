@@ -14,51 +14,7 @@
         <!-- Row 0: Header Bar -->
         <Grid Grid.Row="0" Margin="0,0,0,12">
             <StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="实时监控" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
-                    <Border Margin="10,0,0,0" Padding="8,2.5" CornerRadius="6" BorderThickness="1" VerticalAlignment="Center">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="6.5" Height="6.5" Margin="0,0,6,0" VerticalAlignment="Center">
-                                <Ellipse.Style>
-                                    <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                                <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Ellipse.Style>
-                            </Ellipse>
-                            <TextBlock FontSize="11" FontWeight="SemiBold">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Text" Value="待命 · 等待启动应用" />
-                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                                <Setter Property="Text" Value="{Binding ActiveBridgesCount, StringFormat='监控中 · {0} 个活跃桥接'}" />
-                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                <TextBlock Text="实时监控" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
                 <TextBlock Text="查看注入应用发起的实时网络连接、流量统计与进程注入/Fake-IP 解析事件"
                            Style="{StaticResource PageSubtitleTextStyle}" />
             </StackPanel>
@@ -94,7 +50,6 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="活跃桥接实例" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock Text="{Binding ActiveBridgesCount}" FontSize="19" FontWeight="Bold" Margin="0,2,0,1" />
-                        <TextBlock Text="独立后台桥接进程" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     <Border Width="34"
                             Height="34"
@@ -148,7 +103,6 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="累计上传流量" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock Text="{Binding TotalBytesUpFormatted}" FontSize="19" FontWeight="Bold" Margin="0,2,0,1" />
-                        <TextBlock Text="全部会话上行字节" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     <Border Width="34"
                             Height="34"
@@ -169,7 +123,6 @@
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="累计下载流量" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock Text="{Binding TotalBytesDownFormatted}" FontSize="19" FontWeight="Bold" Margin="0,2,0,1" />
-                        <TextBlock Text="全部会话下行字节" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     <Border Width="34"
                             Height="34"
@@ -279,12 +232,33 @@
                     <ui:Button Content="清空连接"
                                Icon="{ui:SymbolIcon Broom24}"
                                Appearance="Secondary"
-                               Margin="0,0,6,0"
-                               Command="{Binding ClearConnectionsCommand}" />
+                               Command="{Binding ClearConnectionsCommand}">
+                        <ui:Button.Style>
+                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedMonitorTabIndex}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ui:Button.Style>
+                    </ui:Button>
                     <ui:Button Content="清空事件"
                                Icon="{ui:SymbolIcon Delete24}"
                                Appearance="Secondary"
-                               Command="{Binding ClearProcessEventsCommand}" />
+                               Command="{Binding ClearProcessEventsCommand}">
+                        <ui:Button.Style>
+                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedMonitorTabIndex}" Value="1">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ui:Button.Style>
+                    </ui:Button>
                 </StackPanel>
             </Grid>
         </Border>

@@ -1006,7 +1006,7 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Compact 4-Column Proxy Overview Strip -->
+        <!-- Row 1: Compact 3-Column Proxy Overview Strip -->
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.Style>
                 <Style TargetType="Grid">
@@ -1019,8 +1019,6 @@
                 </Style>
             </Grid.Style>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="10" />
                 <ColumnDefinition Width="*" />
@@ -1054,18 +1052,9 @@
             </Border>
 
             <!-- KPI 2: Connectivity & Fastest Latency -->
-            <Border Grid.Column="2" CornerRadius="10" Padding="12,9" BorderThickness="1">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                        <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding AvailableProxyCount}" Value="0">
-                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
+            <Border Grid.Column="2" CornerRadius="10" Padding="12,9" BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                 <StackPanel>
                     <TextBlock Text="连通测速" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="{Binding ProxyLatencySummaryText}"
@@ -1092,18 +1081,9 @@
             </Border>
 
             <!-- KPI 3: Exit IP Detection -->
-            <Border Grid.Column="4" CornerRadius="10" Padding="12,9" BorderThickness="1">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                        <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding ExitDetectedProxyCount}" Value="0">
-                                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
+            <Border Grid.Column="4" CornerRadius="10" Padding="12,9" BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                 <StackPanel>
                     <TextBlock Text="落地出口" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="{Binding ExitDetectedProxyCount, StringFormat='{}{0} 个已识别'}"
@@ -1127,76 +1107,6 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
             </Border>
-
-            <!-- KPI 4: Xray-core Runtime (Clickable to Settings) -->
-            <Button Grid.Column="6"
-                    Padding="0"
-                    BorderThickness="0"
-                    Background="Transparent"
-                    HorizontalContentAlignment="Stretch"
-                    VerticalContentAlignment="Stretch"
-                    Cursor="Hand"
-                    ToolTip="前往系统设置管理 Xray-core 内核"
-                    Command="{Binding OpenSettingsPageCommand}">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="TileHost" CornerRadius="10" Padding="12,9" BorderThickness="1">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
-                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
-                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <ContentPresenter />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TileHost" Property="Opacity" Value="0.88" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Button.Template>
-                <StackPanel>
-                    <TextBlock Text="Xray-core 内核" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="{Binding XrayCoreBadgeText}" FontSize="14" FontWeight="Bold" Margin="0,3,0,2" TextTrimming="CharacterEllipsis">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
-                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
-                                        <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                    <TextBlock FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="点击前往设置配置 / 下载" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsXrayCoreAvailable}" Value="True">
-                                        <Setter Property="Text" Value="支持 VLESS / REALITY / TLS" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </StackPanel>
-            </Button>
         </Grid>
 
         <!-- Row 2: Unified Proxy Select, Filter, Sort & Action Toolbar -->
@@ -1204,7 +1114,7 @@
             <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" MinWidth="150" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -1218,7 +1128,7 @@
                                 VerticalAlignment="Center" />
 
                     <ComboBox Grid.Column="1"
-                              Width="120"
+                              Width="152"
                               Margin="6,0,0,0"
                               VerticalAlignment="Center"
                               ItemsSource="{Binding ProxyGroupFilterChoices}"
@@ -1228,7 +1138,7 @@
                               ToolTip="按分组筛选" />
 
                     <ComboBox Grid.Column="2"
-                              Width="104"
+                              Width="120"
                               Margin="6,0,0,0"
                               VerticalAlignment="Center"
                               SelectedValuePath="Tag"
@@ -1242,7 +1152,7 @@
                     </ComboBox>
 
                     <ComboBox Grid.Column="3"
-                              Width="104"
+                              Width="120"
                               Margin="6,0,0,0"
                               VerticalAlignment="Center"
                               SelectedValuePath="Tag"
@@ -1335,7 +1245,17 @@
                                    Margin="0,2,0,2"
                                    ToolTip="批量检测节点的 UDP / VLESS XUDP 转发能力（含 DNS、STUN NAT 映射与 QUIC 443）"
                                    Command="{Binding TestAllProxiesUdpCommand}" />
-                        <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
+                        <Border>
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource ToolbarVerticalDividerStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasSelectedProxies}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                        </Border>
                         <ui:Button Content="{Binding ExportProxyButtonText}"
                                    Icon="{ui:SymbolIcon ArrowUpload24}"
                                    Padding="9,5"
@@ -1347,7 +1267,7 @@
                                     <Setter Property="Appearance" Value="Secondary" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding HasSelectedProxies}" Value="True">
-                                            <Setter Property="Appearance" Value="Primary" />
+                                            <Setter Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using AppProxy.UI.ViewModels;
 
 namespace AppProxy.UI.Views.Pages;
 
@@ -15,66 +16,69 @@ public partial class AppsPageView : UserControl
 
     private Window? OwnerWindow => Window.GetWindow(this);
 
-    private static AppProfile? FindOwnerApp(BrowserAccountProfile account) =>
-        App.ViewModel.Apps.FirstOrDefault(a => a.BrowserAccounts.Contains(account));
+    private MainViewModel? ViewModel => DataContext as MainViewModel ?? (Application.Current is App ? App.ViewModel : null);
+
+    private static AppProfile? FindOwnerApp(MainViewModel vm, BrowserAccountProfile account) =>
+        vm.Apps.FirstOrDefault(a => a.BrowserAccounts.Contains(account));
 
     private void OnAddAppClick(object sender, RoutedEventArgs e)
     {
-        var dlg = new AppEditDialog(null, App.ViewModel.Proxies) { Owner = OwnerWindow };
+        if (ViewModel is not { } vm) return;
+        var dlg = new AppEditDialog(null, vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
-            App.ViewModel.AddOrUpdateApp(dlg.ResultApp);
+            vm.AddOrUpdateApp(dlg.ResultApp);
         }
     }
 
     private void OnEditAppClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not AppProfile app) return;
-        var dlg = new AppEditDialog(app, App.ViewModel.Proxies) { Owner = OwnerWindow };
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not AppProfile app) return;
+        var dlg = new AppEditDialog(app, vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
-            App.ViewModel.AddOrUpdateApp(dlg.ResultApp);
+            vm.AddOrUpdateApp(dlg.ResultApp);
         }
     }
 
     private void OnQuickProxyChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || App.ViewModel.IsRefreshingProxyChoices) return;
+        if (!IsLoaded || ViewModel is not { } vm || vm.IsRefreshingProxyChoices) return;
         if (sender is not ComboBox combo || !combo.IsLoaded) return;
         if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
         if (combo.DataContext is AppProfile app)
         {
-            App.ViewModel.OnAppQuickProxyChanged(app);
+            vm.OnAppQuickProxyChanged(app);
         }
     }
 
     private void OnAddBrowserAccountClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not AppProfile app) return;
-        var dlg = new BrowserAccountEditDialog(app, null, App.ViewModel.Proxies) { Owner = OwnerWindow };
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not AppProfile app) return;
+        var dlg = new BrowserAccountEditDialog(app, null, vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
-            App.ViewModel.AddOrUpdateBrowserAccount(app, dlg.ResultAccount);
+            vm.AddOrUpdateBrowserAccount(app, dlg.ResultAccount);
         }
     }
 
     private void OnEditBrowserAccountClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
-        AppProfile? owner = FindOwnerApp(account);
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
-        var dlg = new BrowserAccountEditDialog(owner, account, App.ViewModel.Proxies) { Owner = OwnerWindow };
+        var dlg = new BrowserAccountEditDialog(owner, account, vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
-            App.ViewModel.AddOrUpdateBrowserAccount(owner, dlg.ResultAccount);
+            vm.AddOrUpdateBrowserAccount(owner, dlg.ResultAccount);
         }
     }
 
     private void OnDeleteBrowserAccountClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
-        AppProfile? owner = FindOwnerApp(account);
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
         Window? ownerWin = OwnerWindow;
@@ -116,46 +120,46 @@ public partial class AppsPageView : UserControl
             deleteProfileData = purgeConfirm == MessageBoxResult.Yes;
         }
 
-        App.ViewModel.DeleteBrowserAccount(owner, account, deleteProfileData);
+        vm.DeleteBrowserAccount(owner, account, deleteProfileData);
     }
 
     private async void OnLaunchBrowserAccountClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
-        AppProfile? owner = FindOwnerApp(account);
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
-        await App.ViewModel.LaunchBrowserAccountAsync(owner, account);
+        await vm.LaunchBrowserAccountAsync(owner, account);
     }
 
     private void OnCreateBrowserAccountShortcutClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
-        AppProfile? owner = FindOwnerApp(account);
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
-        App.ViewModel.CreateBrowserAccountDesktopShortcut(owner, account);
+        vm.CreateBrowserAccountDesktopShortcut(owner, account);
     }
 
     private void OnOpenBrowserAccountDirClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
-        AppProfile? owner = FindOwnerApp(account);
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
-        App.ViewModel.OpenBrowserAccountProfileDir(owner, account);
+        vm.OpenBrowserAccountProfileDir(owner, account);
     }
 
     private void OnBrowserAccountProxyChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || App.ViewModel.IsRefreshingProxyChoices) return;
+        if (!IsLoaded || ViewModel is not { } vm || vm.IsRefreshingProxyChoices) return;
         if (sender is not ComboBox combo || !combo.IsLoaded) return;
         if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
         if (combo.DataContext is not BrowserAccountProfile account) return;
-        AppProfile? owner = FindOwnerApp(account);
+        AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
-        App.ViewModel.OnBrowserAccountProxySelectionChanged(owner, account);
+        vm.OnBrowserAccountProxySelectionChanged(owner, account);
     }
 
     private void OnAppsDragOver(object sender, DragEventArgs e)
@@ -180,11 +184,11 @@ public partial class AppsPageView : UserControl
     private void OnAppsDrop(object sender, DragEventArgs e)
     {
         AppsDropOverlay.Visibility = Visibility.Collapsed;
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        if (ViewModel is { } vm && e.Data.GetData(DataFormats.FileDrop) is string[] files)
         {
             foreach (string file in files)
             {
-                App.ViewModel.AddQuickAppFromPath(file);
+                vm.AddQuickAppFromPath(file);
             }
         }
     }

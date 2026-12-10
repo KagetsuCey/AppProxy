@@ -96,7 +96,7 @@ public partial class MainViewModel
     private string _proxyCountDisplayText = string.Empty;
 
     [ObservableProperty]
-    private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出";
+    private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出";
 
     [ObservableProperty]
     private string _proxyViewMode = "Card";
@@ -505,8 +505,8 @@ public partial class MainViewModel
     private void UpdateProxyPageSubtitle()
     {
         ProxyPageSubtitle = IsXrayCoreAvailable
-            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出"
-            : "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出";
+            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出"
+            : "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出";
     }
 
     private void RefreshProxyStatsAndSelection()
