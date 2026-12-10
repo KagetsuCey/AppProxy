@@ -22,12 +22,17 @@ public class StabilityAndSecurityTests
     {
         Exception? threadEx = null;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string tempDir = Path.Combine(Path.GetTempPath(), $"appproxy-vm-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
 
-        var staThread = new Thread(() =>
+        try
         {
-            try
+            var staThread = new Thread(() =>
             {
-                using var vm = new MainViewModel();
+                try
+                {
+                    var configService = new ConfigService(Path.Combine(tempDir, "config.json"));
+                    using var vm = new MainViewModel(configService, startBridgeDiscovery: false);
                 const uint bridgeA = 50001;
                 const uint bridgeB = 50002;
                 const int perBridge = 180;
@@ -102,26 +107,31 @@ public class StabilityAndSecurityTests
                 Assert.Equal(perBridge, bridgeAConns.Count);
                 Assert.Equal(perBridge, bridgeBConns.Count);
                 Assert.All(bridgeAConns, c => Assert.Equal("Closed", c.Status));
-                Assert.All(bridgeBConns, c => Assert.Equal("Active", c.Status));
-            }
-            catch (Exception ex)
-            {
-                threadEx = ex;
-            }
-            finally
-            {
-                tcs.TrySetResult();
-            }
-        });
+                    Assert.All(bridgeBConns, c => Assert.Equal("Active", c.Status));
+                }
+                catch (Exception ex)
+                {
+                    threadEx = ex;
+                }
+                finally
+                {
+                    tcs.TrySetResult();
+                }
+            });
 
-        staThread.SetApartmentState(ApartmentState.STA);
-        staThread.Start();
-        await tcs.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        staThread.Join(3000);
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+            await tcs.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            staThread.Join(3000);
 
-        if (threadEx is not null)
+            if (threadEx is not null)
+            {
+                throw threadEx;
+            }
+        }
+        finally
         {
-            throw threadEx;
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
 

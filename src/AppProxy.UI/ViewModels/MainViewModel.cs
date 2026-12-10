@@ -78,11 +78,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _testProbePort = 80;
 
-    public MainViewModel() : this(new ConfigService())
+    public MainViewModel() : this(new ConfigService(), startBridgeDiscovery: true)
     {
     }
 
-    internal MainViewModel(ConfigService configService)
+    internal MainViewModel(ConfigService configService, bool startBridgeDiscovery = false)
     {
         _configService = configService;
         _config = _configService.Load();
@@ -92,7 +92,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _configService.Save(_config);
         }
 
-        _launcher = new AppLauncherService();
+        _launcher = new AppLauncherService(startBridgeDiscovery);
         _launcher.ConnectionUpserted += EnqueueConnectionUpsert;
         _launcher.ProcessEventReceived += ev => _pendingEvents.Enqueue(ev);
         _launcher.BridgeStatusUpdated += _ => Volatile.Write(ref _bridgeSummaryDirty, 1);

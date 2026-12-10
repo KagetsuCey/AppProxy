@@ -23,9 +23,12 @@ public sealed class AppLauncherService : IDisposable
 
     public IReadOnlyCollection<BridgeStatusDto> ActiveBridges => _activeBridges.Values.ToArray();
 
-    public AppLauncherService()
+    public AppLauncherService(bool startBridgeDiscovery = true)
     {
-        StartBridgeDiscoveryLoop();
+        if (startBridgeDiscovery)
+        {
+            StartBridgeDiscoveryLoop();
+        }
     }
 
     public async Task<(bool Ok, uint Pid, string Message)> LaunchAppAsync(
