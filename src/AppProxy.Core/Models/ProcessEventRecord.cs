@@ -23,6 +23,7 @@ public sealed class AppConfig
     public List<string> CollapsedProxyGroups { get; set; } = new();
     public List<AppProfile> Apps { get; set; } = new();
     public string AppsViewMode { get; set; } = "Card";
+    public string ProxiesViewMode { get; set; } = "Card";
     public string AppsSortMode { get; set; } = "Default";
     public bool IsAppsOverviewCollapsed { get; set; }
     public bool IsDarkTheme { get; set; } = true;

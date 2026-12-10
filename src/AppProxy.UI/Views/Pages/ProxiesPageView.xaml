@@ -2,6 +2,898 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="CardProxyItemTemplate">
+            <Border Padding="14,11">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="180" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Selection CheckBox -->
+                    <CheckBox Grid.Column="0"
+                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                              VerticalAlignment="Center"
+                              Margin="0,0,10,0"
+                              ToolTip="选中节点以进行批量导出、测速或管理" />
+
+                    <!-- Protocol Icon Badge -->
+                    <Border Grid.Column="1"
+                            Width="40"
+                            Height="40"
+                            CornerRadius="10"
+                            Margin="0,0,12,0"
+                            VerticalAlignment="Center"
+                            BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <ui:SymbolIcon FontSize="19">
+                            <ui:SymbolIcon.Style>
+                                <Style TargetType="ui:SymbolIcon">
+                                    <Setter Property="Symbol" Value="Globe24" />
+                                    <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:SymbolIcon.Style>
+                        </ui:SymbolIcon>
+                    </Border>
+
+                    <!-- Node Info -->
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="320"
+                                       VerticalAlignment="Center" />
+
+                            <!-- Protocol Pill -->
+                            <Border Margin="8,2,0,2">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding ProtocolDisplay}" FontSize="10.5" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+
+                            <Border Margin="6,2,0,2">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding HasGroupName}" Value="True" />
+                                                    <Condition Binding="{Binding DataContext.IsProxiesGroupedView, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding EffectiveGroupName}" FontSize="10.5" MaxWidth="150"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+
+                            <!-- Security Pill (REALITY / TLS for VLESS) -->
+                            <Border Margin="6,2,0,2"
+                                    Background="{DynamicResource SemanticPurpleBgBrush}"
+                                    BorderBrush="{DynamicResource SemanticPurpleBorderBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasSecurityBadge}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding SecurityBadgeText}"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemanticPurpleBrush}" />
+                            </Border>
+
+                            <!-- Auth Pill -->
+                            <Border Margin="6,2,0,2"
+                                    Background="{DynamicResource SemanticWarningBgBrush}"
+                                    BorderBrush="{DynamicResource SemanticWarningBorderBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasAuth}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="认证"
+                                           FontSize="10.5"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource SemanticWarningBrush}" />
+                            </Border>
+
+                            <!-- Missing Xray-core Warning Pill -->
+                            <Border Margin="6,2,0,2"
+                                    Background="{DynamicResource SemanticWarningBgBrush}"
+                                    BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                    ToolTip="当前未就绪 Xray-core 内核，请前往系统设置配置 xray.exe">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding RequiresXrayCore}" Value="True" />
+                                                    <Condition Binding="{Binding DataContext.IsXrayCoreAvailable, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="缺少 Xray"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemanticWarningBrush}" />
+                            </Border>
+                        </WrapPanel>
+
+                        <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <Border Style="{StaticResource CompactPillBadgeStyle}"
+                                    Margin="0,0,6,2"
+                                    Padding="7,2">
+                                <TextBlock Text="{Binding EndpointDisplay}"
+                                           FontFamily="Consolas"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+
+                            <!-- VLESS Transport / SNI Summary Pill -->
+                            <Border Margin="0,0,6,2"
+                                    Padding="7,2"
+                                    ToolTip="{Binding VlessSummaryText}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasVlessSummary}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding VlessSummaryText}"
+                                           FontFamily="Consolas"
+                                           FontSize="11"
+                                           MaxWidth="220"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+
+                            <!-- Exit IP & Region Pill -->
+                            <Button Padding="0"
+                                    Margin="0,0,6,2"
+                                    BorderThickness="0"
+                                    Background="Transparent"
+                                    VerticalAlignment="Center"
+                                    ToolTip="{Binding ExitTooltipText}"
+                                    Click="OnCopyProxyExitIpClick">
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="Cursor" Value="Arrow" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="PillHost" Background="Transparent">
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="PillHost" Property="Opacity" Value="0.86" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="PillHost" Property="Opacity" Value="0.7" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasExitInfo}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
+                                                <Setter Property="Cursor" Value="Hand" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                <Setter Property="Cursor" Value="Hand" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <Border Padding="7,2" CornerRadius="5" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
+                                                    <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ExitBadgeText}" FontSize="11" FontWeight="Medium">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
+                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
+                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <ui:SymbolIcon Symbol="Copy24"
+                                                       FontSize="11"
+                                                       Margin="5,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource SemanticTealBrush}">
+                                            <ui:SymbolIcon.Style>
+                                                <Style TargetType="ui:SymbolIcon">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:SymbolIcon.Style>
+                                        </ui:SymbolIcon>
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+                            <Border Padding="7,2"
+                                    CornerRadius="5"
+                                    BorderThickness="1"
+                                    Margin="0,0,6,2"
+                                    ToolTip="{Binding UdpTooltipText}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasUdpTestInfo}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding UdpBadgeText}" FontSize="11" FontWeight="Medium">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <!-- Latency and Node Actions -->
+                    <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Border MinWidth="74"
+                                    Padding="8,3.5"
+                                    CornerRadius="11"
+                                    BorderThickness="1"
+                                    Margin="0,0,6,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                        <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding LatencyDisplay}" FontSize="12" FontWeight="SemiBold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+
+                            <ui:Button Content="测速"
+                                       Icon="{ui:SymbolIcon ArrowSync24}"
+                                       Appearance="Secondary"
+                                       Padding="9,5"
+                                       Margin="0,0,4,0"
+                                       Command="{Binding DataContext.TestProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button Content="UDP"
+                                       Icon="{ui:SymbolIcon Pulse24}"
+                                       Appearance="Secondary"
+                                       FontSize="11.5"
+                                       Padding="8,5"
+                                       Margin="0,0,4,0"
+                                       ToolTip="检测 UDP / VLESS XUDP 转发能力（DNS、STUN Full-Cone 与 QUIC 443）"
+                                       Command="{Binding DataContext.TestProxyUdpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button Icon="{ui:SymbolIcon Globe24}"
+                                       Appearance="Secondary"
+                                       Padding="7,5"
+                                       ToolTip="检测落地出口 IP 与归属地"
+                                       Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,6,0,0">
+                            <ui:Button Icon="{ui:SymbolIcon Link24}"
+                                       Appearance="Secondary"
+                                       Padding="7,4"
+                                       Margin="0,0,4,0"
+                                       ToolTip="复制节点链接 (URI)"
+                                       Command="{Binding DataContext.CopySingleProxyUriCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                            <ui:Button Icon="{ui:SymbolIcon DocumentCopy24}"
+                                       Appearance="Secondary"
+                                       Padding="7,4"
+                                       Margin="0,0,4,0"
+                                       ToolTip="克隆代理节点"
+                                       Click="OnCloneProxyClick" />
+                            <ui:Button Icon="{ui:SymbolIcon Edit24}"
+                                       Appearance="Secondary"
+                                       Padding="7,4"
+                                       Margin="0,0,4,0"
+                                       ToolTip="编辑代理节点"
+                                       Click="OnEditProxyClick" />
+                            <ui:Button Icon="{ui:SymbolIcon Delete24}"
+                                       Appearance="Secondary"
+                                       Padding="7,4"
+                                       ToolTip="删除代理节点"
+                                       Command="{Binding DataContext.DeleteProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                       CommandParameter="{Binding}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CompactProxyItemTemplate">
+            <Border Padding="10,6" Margin="0,0,0,5" CornerRadius="8">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="150" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" Margin="0,0,8,0"
+                              VerticalAlignment="Center" ToolTip="选中节点" />
+                    <Grid Grid.Column="1" VerticalAlignment="Center" Background="Transparent"
+                          ClipToBounds="True" ToolTip="{Binding CompactDetailsTooltip}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" MaxWidth="186" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Margin="0">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                    <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding ProtocolDisplay}" FontSize="10.5" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="180" Margin="6,0,0,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding EndpointDisplay}" FontFamily="Consolas" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" Margin="6,0,0,0" VerticalAlignment="Center" />
+                        <Border Grid.Column="3" Margin="6,0,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasGroupName}" Value="True" />
+                                                <Condition Binding="{Binding DataContext.IsProxiesGroupedView, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding EffectiveGroupName}" FontSize="10.5" MaxWidth="54"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                        <Border Grid.Column="4" Margin="6,0,0,0"
+                                Background="{DynamicResource SemanticWarningBgBrush}"
+                                BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
+                                ToolTip="当前未就绪 Xray-core 内核，请前往系统设置配置 xray.exe">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding RequiresXrayCore}" Value="True" />
+                                                <Condition Binding="{Binding DataContext.IsXrayCoreAvailable, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="缺少 Xray"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SemanticWarningBrush}" />
+                        </Border>
+                        <Button Grid.Column="5" Padding="0" MaxWidth="115"
+                                Margin="6,0,0,0"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                VerticalAlignment="Center"
+                                ToolTip="{Binding ExitTooltipText}"
+                                Click="OnCopyProxyExitIpClick">
+                            <Button.Style>
+                                <Style TargetType="Button">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Setter Property="Cursor" Value="Arrow" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="PillHost" Background="Transparent">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="PillHost" Property="Opacity" Value="0.86" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsPressed" Value="True">
+                                                        <Setter TargetName="PillHost" Property="Opacity" Value="0.7" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasExitInfo}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
+                                            <Setter Property="Cursor" Value="Hand" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                            <Setter Property="Cursor" Value="Hand" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Border Padding="7,2" CornerRadius="5" BorderThickness="1">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding ExitBadgeText}" TextTrimming="CharacterEllipsis" FontSize="11" FontWeight="Medium">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                        </Button>
+                        <Border Grid.Column="6" Padding="7,2"
+                                CornerRadius="5"
+                                BorderThickness="1"
+                                Margin="6,0,0,0"
+                                MaxWidth="96"
+                                ToolTip="{Binding UdpTooltipText}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasUdpTestInfo}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding UdpBadgeText}" TextTrimming="CharacterEllipsis" FontSize="11" FontWeight="Medium">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+                    </Grid>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <Border MinWidth="60"
+                            Padding="6,2"
+                            CornerRadius="11"
+                            BorderThickness="1"
+                            Margin="0,0,4,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Margin="0,0,4,0" VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <TextBlock Text="{Binding LatencyDisplay}" FontSize="11" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+                    <ui:Button Icon="{ui:SymbolIcon ArrowSync24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0,0,3,0" ToolTip="测速" AutomationProperties.Name="测速"
+                               Command="{Binding DataContext.TestProxyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding}" />
+                    <ui:Button Icon="{ui:SymbolIcon Pulse24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0,0,3,0" ToolTip="UDP" AutomationProperties.Name="UDP"
+                               Command="{Binding DataContext.TestProxyUdpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding}" />
+                    <ui:Button Icon="{ui:SymbolIcon Globe24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0,0,3,0" ToolTip="查出口" AutomationProperties.Name="查出口"
+                               Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding}" />
+                    <ui:Button Icon="{ui:SymbolIcon Link24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0,0,3,0" ToolTip="复制链接" AutomationProperties.Name="复制链接"
+                               Command="{Binding DataContext.CopySingleProxyUriCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding}" />
+                    <ui:Button Icon="{ui:SymbolIcon DocumentCopy24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0,0,3,0" ToolTip="克隆" AutomationProperties.Name="克隆"
+                               Click="OnCloneProxyClick" />
+                    <ui:Button Icon="{ui:SymbolIcon Edit24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0,0,3,0" ToolTip="编辑" AutomationProperties.Name="编辑"
+                               Click="OnEditProxyClick" />
+                    <ui:Button Icon="{ui:SymbolIcon Delete24}" Appearance="Secondary" Padding="6,4"
+                               Margin="0" ToolTip="删除" AutomationProperties.Name="删除"
+                               Command="{Binding DataContext.DeleteProxyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               CommandParameter="{Binding}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
     <Grid>
 
         <Grid.RowDefinitions>
@@ -461,6 +1353,35 @@
                                 </Style>
                             </ui:Button.Style>
                         </ui:Button>
+                        <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                            <ui:Button x:Name="CardProxiesViewButton" Content="卡片" Icon="{ui:SymbolIcon Grid20}" Padding="8,4" Margin="0,0,2,0"
+                                       Command="{Binding SetProxiesViewModeCommand}" CommandParameter="Card">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Appearance" Value="Secondary" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCardProxiesView}" Value="True">
+                                                <Setter Property="Appearance" Value="Primary" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button x:Name="CompactProxiesViewButton" Content="紧凑" Icon="{ui:SymbolIcon List20}" Padding="8,4"
+                                       Command="{Binding SetProxiesViewModeCommand}" CommandParameter="Compact">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Appearance" Value="Secondary" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactProxiesView}" Value="True">
+                                                <Setter Property="Appearance" Value="Primary" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                        </StackPanel>
                     </WrapPanel>
                 </DockPanel>
             </StackPanel>
@@ -761,536 +1682,18 @@
             </ItemsControl.GroupStyle>
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <Border Padding="14,11">
-                        <Border.Style>
-                            <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
+                    <ContentControl Content="{Binding}" Focusable="False" IsTabStop="False">
+                        <ContentControl.Style>
+                            <Style TargetType="ContentControl">
+                                <Setter Property="ContentTemplate" Value="{StaticResource CardProxyItemTemplate}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                        <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                                        <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
+                                    <DataTrigger Binding="{Binding DataContext.IsCompactProxiesView, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource CompactProxyItemTemplate}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
-                        </Border.Style>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" MinWidth="180" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <!-- Selection CheckBox -->
-                            <CheckBox Grid.Column="0"
-                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                      VerticalAlignment="Center"
-                                      Margin="0,0,10,0"
-                                      ToolTip="选中节点以进行批量导出、测速或管理" />
-
-                            <!-- Protocol Icon Badge -->
-                            <Border Grid.Column="1"
-                                    Width="40"
-                                    Height="40"
-                                    CornerRadius="10"
-                                    Margin="0,0,12,0"
-                                    VerticalAlignment="Center"
-                                    BorderThickness="1">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
-                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <ui:SymbolIcon FontSize="19">
-                                    <ui:SymbolIcon.Style>
-                                        <Style TargetType="ui:SymbolIcon">
-                                            <Setter Property="Symbol" Value="Globe24" />
-                                            <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
-                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
-                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                    <Setter Property="Symbol" Value="ShieldCheckmark24" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
-                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
-                                                    <Setter Property="Symbol" Value="ShieldCheckmark24" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </ui:SymbolIcon.Style>
-                                </ui:SymbolIcon>
-                            </Border>
-
-                            <!-- Node Info -->
-                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}"
-                                               FontSize="14"
-                                               FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis"
-                                               MaxWidth="320"
-                                               VerticalAlignment="Center" />
-
-                                    <!-- Protocol Pill -->
-                                    <Border Margin="8,2,0,2">
-                                        <Border.Style>
-                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticPurpleBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticPurpleBorderBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding ProtocolDisplay}" FontSize="10.5" FontWeight="SemiBold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticPurpleBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTP">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="HTTPS">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Border>
-
-                                    <Border Margin="6,2,0,2">
-                                        <Border.Style>
-                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <MultiDataTrigger>
-                                                        <MultiDataTrigger.Conditions>
-                                                            <Condition Binding="{Binding HasGroupName}" Value="True" />
-                                                            <Condition Binding="{Binding DataContext.IsProxiesGroupedView, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
-                                                        </MultiDataTrigger.Conditions>
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </MultiDataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding EffectiveGroupName}" FontSize="10.5" MaxWidth="150"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </Border>
-
-                                    <!-- Security Pill (REALITY / TLS for VLESS) -->
-                                    <Border Margin="6,2,0,2"
-                                            Background="{DynamicResource SemanticPurpleBgBrush}"
-                                            BorderBrush="{DynamicResource SemanticPurpleBorderBrush}">
-                                        <Border.Style>
-                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasSecurityBadge}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding SecurityBadgeText}"
-                                                   FontSize="10.5"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource SemanticPurpleBrush}" />
-                                    </Border>
-
-                                    <!-- Auth Pill -->
-                                    <Border Margin="6,2,0,2"
-                                            Background="{DynamicResource SemanticWarningBgBrush}"
-                                            BorderBrush="{DynamicResource SemanticWarningBorderBrush}">
-                                        <Border.Style>
-                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasAuth}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="认证"
-                                                   FontSize="10.5"
-                                                   FontWeight="Medium"
-                                                   Foreground="{DynamicResource SemanticWarningBrush}" />
-                                    </Border>
-
-                                    <!-- Missing Xray-core Warning Pill -->
-                                    <Border Margin="6,2,0,2"
-                                            Background="{DynamicResource SemanticWarningBgBrush}"
-                                            BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
-                                            ToolTip="当前未就绪 Xray-core 内核，请前往系统设置配置 xray.exe">
-                                        <Border.Style>
-                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <MultiDataTrigger>
-                                                        <MultiDataTrigger.Conditions>
-                                                            <Condition Binding="{Binding RequiresXrayCore}" Value="True" />
-                                                            <Condition Binding="{Binding DataContext.IsXrayCoreAvailable, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
-                                                        </MultiDataTrigger.Conditions>
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </MultiDataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="缺少 Xray"
-                                                   FontSize="10.5"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource SemanticWarningBrush}" />
-                                    </Border>
-                                </WrapPanel>
-
-                                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                    <Border Style="{StaticResource CompactPillBadgeStyle}"
-                                            Margin="0,0,6,2"
-                                            Padding="7,2">
-                                        <TextBlock Text="{Binding EndpointDisplay}"
-                                                   FontFamily="Consolas"
-                                                   FontSize="11.5"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </Border>
-
-                                    <!-- VLESS Transport / SNI Summary Pill -->
-                                    <Border Margin="0,0,6,2"
-                                            Padding="7,2"
-                                            ToolTip="{Binding VlessSummaryText}">
-                                        <Border.Style>
-                                            <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasVlessSummary}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding VlessSummaryText}"
-                                                   FontFamily="Consolas"
-                                                   FontSize="11"
-                                                   MaxWidth="220"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </Border>
-
-                                    <!-- Exit IP & Region Pill -->
-                                    <Button Padding="0"
-                                            Margin="0,0,6,2"
-                                            BorderThickness="0"
-                                            Background="Transparent"
-                                            VerticalAlignment="Center"
-                                            ToolTip="{Binding ExitTooltipText}"
-                                            Click="OnCopyProxyExitIpClick">
-                                        <Button.Style>
-                                            <Style TargetType="Button">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Setter Property="Cursor" Value="Arrow" />
-                                                <Setter Property="Template">
-                                                    <Setter.Value>
-                                                        <ControlTemplate TargetType="Button">
-                                                            <Border x:Name="PillHost" Background="Transparent">
-                                                                <ContentPresenter />
-                                                            </Border>
-                                                            <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="PillHost" Property="Opacity" Value="0.86" />
-                                                                </Trigger>
-                                                                <Trigger Property="IsPressed" Value="True">
-                                                                    <Setter TargetName="PillHost" Property="Opacity" Value="0.7" />
-                                                                </Trigger>
-                                                            </ControlTemplate.Triggers>
-                                                        </ControlTemplate>
-                                                    </Setter.Value>
-                                                </Setter>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasExitInfo}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
-                                                        <Setter Property="Cursor" Value="Hand" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
-                                                        <Setter Property="Cursor" Value="Hand" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                        <Border Padding="7,2" CornerRadius="5" BorderThickness="1">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
-                                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
-                                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
-                                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding ExitBadgeText}" FontSize="11" FontWeight="Medium">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Copied">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Detecting">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Error">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <ui:SymbolIcon Symbol="Copy24"
-                                                               FontSize="11"
-                                                               Margin="5,0,0,0"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource SemanticTealBrush}">
-                                                    <ui:SymbolIcon.Style>
-                                                        <Style TargetType="ui:SymbolIcon">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding ExitBadgeState}" Value="Ok">
-                                                                    <Setter Property="Visibility" Value="Visible" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </ui:SymbolIcon.Style>
-                                                </ui:SymbolIcon>
-                                            </StackPanel>
-                                        </Border>
-                                    </Button>
-                                    <Border Padding="7,2"
-                                            CornerRadius="5"
-                                            BorderThickness="1"
-                                            Margin="0,0,6,2"
-                                            ToolTip="{Binding UdpTooltipText}">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasUdpTestInfo}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding UdpBadgeText}" FontSize="11" FontWeight="Medium">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Ok">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Testing">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding UdpTestState}" Value="Error">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Border>
-                                </WrapPanel>
-                            </StackPanel>
-
-                            <!-- Latency and Node Actions -->
-                            <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="14,0,0,0">
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Border MinWidth="74"
-                                            Padding="8,3.5"
-                                            CornerRadius="11"
-                                            BorderThickness="1"
-                                            Margin="0,0,6,0">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                            <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                <Ellipse.Style>
-                                                    <Style TargetType="Ellipse">
-                                                        <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
-                                                                <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
-                                                                <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
-                                                                <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
-                                                                <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Ellipse.Style>
-                                            </Ellipse>
-                                            <TextBlock Text="{Binding LatencyDisplay}" FontSize="12" FontWeight="SemiBold">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
-                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
-                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
-                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
-                                                                <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <ui:Button Content="测速"
-                                               Icon="{ui:SymbolIcon ArrowSync24}"
-                                               Appearance="Secondary"
-                                               Padding="9,5"
-                                               Margin="0,0,4,0"
-                                               Command="{Binding DataContext.TestProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               CommandParameter="{Binding}" />
-                                    <ui:Button Content="UDP"
-                                               Icon="{ui:SymbolIcon Pulse24}"
-                                               Appearance="Secondary"
-                                               FontSize="11.5"
-                                               Padding="8,5"
-                                               Margin="0,0,4,0"
-                                               ToolTip="检测 UDP / VLESS XUDP 转发能力（DNS、STUN Full-Cone 与 QUIC 443）"
-                                               Command="{Binding DataContext.TestProxyUdpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               CommandParameter="{Binding}" />
-                                    <ui:Button Icon="{ui:SymbolIcon Globe24}"
-                                               Appearance="Secondary"
-                                               Padding="7,5"
-                                               ToolTip="检测落地出口 IP 与归属地"
-                                               Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               CommandParameter="{Binding}" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,6,0,0">
-                                    <ui:Button Icon="{ui:SymbolIcon Link24}"
-                                               Appearance="Secondary"
-                                               Padding="7,4"
-                                               Margin="0,0,4,0"
-                                               ToolTip="复制节点链接 (URI)"
-                                               Command="{Binding DataContext.CopySingleProxyUriCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               CommandParameter="{Binding}" />
-                                    <ui:Button Icon="{ui:SymbolIcon DocumentCopy24}"
-                                               Appearance="Secondary"
-                                               Padding="7,4"
-                                               Margin="0,0,4,0"
-                                               ToolTip="克隆代理节点"
-                                               Click="OnCloneProxyClick" />
-                                    <ui:Button Icon="{ui:SymbolIcon Edit24}"
-                                               Appearance="Secondary"
-                                               Padding="7,4"
-                                               Margin="0,0,4,0"
-                                               ToolTip="编辑代理节点"
-                                               Click="OnEditProxyClick" />
-                                    <ui:Button Icon="{ui:SymbolIcon Delete24}"
-                                               Appearance="Secondary"
-                                               Padding="7,4"
-                                               ToolTip="删除代理节点"
-                                               Command="{Binding DataContext.DeleteProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                               CommandParameter="{Binding}" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                        </ContentControl.Style>
+                    </ContentControl>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>

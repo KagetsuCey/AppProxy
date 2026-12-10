@@ -20,11 +20,13 @@ public partial class ProxyProfile : ObservableObject
     private Guid _id = Guid.NewGuid();
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _name = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasGroupName))]
     [NotifyPropertyChangedFor(nameof(EffectiveGroupName))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _groupName = string.Empty;
 
     [JsonIgnore]
@@ -38,18 +40,24 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
     [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
     [NotifyPropertyChangedFor(nameof(SupportsUdpProxy))]
+    [NotifyPropertyChangedFor(nameof(HasAuth))]
+    [NotifyPropertyChangedFor(nameof(RequiresXrayCore))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private ProxyProtocol _protocol = ProxyProtocol.Socks5;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EndpointDisplay))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _host = "127.0.0.1";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EndpointDisplay))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private int _port = 1080;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAuth))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _username = string.Empty;
 
     [ObservableProperty]
@@ -63,6 +71,7 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
     [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
     [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private VlessSettings? _vless;
 
     [ObservableProperty]
@@ -74,12 +83,14 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeState))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _exitIp = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasExitInfo))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _exitCountryCode = string.Empty;
 
     [ObservableProperty]
@@ -87,42 +98,50 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeState))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _exitLocation = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _exitIsp = string.Empty;
 
     [ObservableProperty]
     [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(LatencyDisplay))]
     [NotifyPropertyChangedFor(nameof(LatencyLevel))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private int? _lastLatencyMs;
 
     [ObservableProperty]
     [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(LatencyDisplay))]
     [NotifyPropertyChangedFor(nameof(LatencyLevel))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _lastTestStatus = "Untested";
 
     [ObservableProperty]
     [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(LatencyDisplay))]
     [NotifyPropertyChangedFor(nameof(LatencyLevel))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private bool _isTesting;
 
     [ObservableProperty]
     [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(HasUdpTestInfo))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private bool _isTestingUdp;
 
     [ObservableProperty]
     [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(HasUdpTestInfo))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _udpTestState = "Untested";
 
     [ObservableProperty]
     [property: JsonIgnore]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _udpBadgeText = string.Empty;
 
     [ObservableProperty]
@@ -139,6 +158,7 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeState))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private bool _isDetectingExitIp;
 
     [ObservableProperty]
@@ -147,12 +167,14 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitTooltipText))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeState))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private string _exitDetectError = string.Empty;
 
     [ObservableProperty]
     [property: JsonIgnore]
     [NotifyPropertyChangedFor(nameof(ExitBadgeText))]
     [NotifyPropertyChangedFor(nameof(ExitBadgeState))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private bool _isExitIpCopied;
 
     [JsonIgnore]
@@ -337,6 +359,33 @@ public partial class ProxyProfile : ObservableObject
             return !string.IsNullOrWhiteSpace(ExitDetectError)
                 ? $"上次检测失败: {ExitDetectError}"
                 : string.Empty;
+        }
+    }
+
+    [JsonIgnore]
+    public string CompactDetailsTooltip
+    {
+        get
+        {
+            string security = HasSecurityBadge ? $" {SecurityBadgeText}" : string.Empty;
+            string group = HasGroupName ? $" · 分组: {EffectiveGroupName}" : string.Empty;
+            string auth = HasAuth ? " · 认证" : string.Empty;
+            string vless = HasVlessSummary ? $" · {VlessSummaryText}" : string.Empty;
+            var lines = new List<string>(5)
+            {
+                $"{Name} ({ProtocolDisplay}{security}){group}",
+                $"{EndpointDisplay}{auth}{vless}",
+                $"延迟: {LatencyDisplay}"
+            };
+
+            if (HasExitInfo)
+            {
+                string isp = string.IsNullOrWhiteSpace(ExitIsp) ? string.Empty : $" · {ExitIsp}";
+                lines.Add($"出口: {ExitBadgeText}{isp}");
+            }
+
+            if (HasUdpTestInfo) lines.Add($"UDP: {UdpBadgeText}");
+            return string.Join(Environment.NewLine, lines);
         }
     }
 

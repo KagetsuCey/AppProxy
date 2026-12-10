@@ -98,6 +98,35 @@ public partial class MainViewModel
     [ObservableProperty]
     private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游代理节点，测试延迟与 UDP/XUDP、识别出口 IP 并支持勾选导出";
 
+    [ObservableProperty]
+    private string _proxyViewMode = "Card";
+
+    [ObservableProperty]
+    private bool _isCompactProxiesView;
+
+    [ObservableProperty]
+    private bool _isCardProxiesView = true;
+
+    private static string NormalizeProxyViewMode(string? mode) =>
+        string.Equals(mode, "Compact", StringComparison.OrdinalIgnoreCase) ? "Compact" : "Card";
+
+    partial void OnProxyViewModeChanged(string value)
+    {
+        string normalized = NormalizeProxyViewMode(value);
+        if (value != normalized)
+        {
+            ProxyViewMode = normalized;
+            return;
+        }
+
+        IsCompactProxiesView = normalized == "Compact";
+        IsCardProxiesView = !IsCompactProxiesView;
+        if (!_isInitializing) SaveConfiguration();
+    }
+
+    [RelayCommand]
+    private void SetProxiesViewMode(string? mode) => ProxyViewMode = NormalizeProxyViewMode(mode);
+
     partial void OnProxySearchTextChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxyProtocolFilterChanged(string value) => ApplyProxyFilterAndSort();
     partial void OnProxySortModeChanged(string value) => ApplyProxyFilterAndSort();

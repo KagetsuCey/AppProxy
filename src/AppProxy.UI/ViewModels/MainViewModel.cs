@@ -105,6 +105,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         PreferredOutboundInterface = _config.PreferredOutboundInterface ?? string.Empty;
         XrayCorePath = _config.XrayCorePath ?? string.Empty;
         AppViewMode = NormalizeAppViewMode(_config.AppsViewMode);
+        ProxyViewMode = NormalizeProxyViewMode(_config.ProxiesViewMode);
         AppSortMode = NormalizeAppSortMode(_config.AppsSortMode);
         IsAppsOverviewCollapsed = _config.IsAppsOverviewCollapsed;
         IsProxiesGroupedView = _config.IsProxiesGroupedView;
@@ -231,6 +232,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.CollapsedProxyGroups = _collapsedProxyGroups.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase).ToList();
         _config.Apps = Apps.ToList();
         _config.AppsViewMode = AppViewMode;
+        _config.ProxiesViewMode = ProxyViewMode;
         _config.AppsSortMode = AppSortMode;
         _config.IsAppsOverviewCollapsed = IsAppsOverviewCollapsed;
         _config.IsDarkTheme = IsDarkTheme;
