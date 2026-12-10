@@ -396,7 +396,20 @@ public class SharedLayoutAbiTests
                 await Task.Delay(30);
             }
             Assert.True(File.Exists(doneFile), "Injected probe did not complete cleanly");
-            Assert.Equal("ok", File.ReadAllText(doneFile).Trim());
+            string doneText = string.Empty;
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                try
+                {
+                    doneText = File.ReadAllText(doneFile).Trim();
+                    break;
+                }
+                catch (IOException) when (attempt < 19)
+                {
+                    await Task.Delay(30);
+                }
+            }
+            Assert.Equal("ok", doneText);
 
             DateTime waitDeadline = DateTime.UtcNow.AddSeconds(3);
             bool sawAbiError = false;
