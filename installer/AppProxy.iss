@@ -3,7 +3,7 @@
 ; Users can customize the install folder or switch to all-users installation via the setup mode dialog.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.2.0"
 #endif
 
 #ifndef SourceDir

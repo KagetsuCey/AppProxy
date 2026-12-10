@@ -115,7 +115,7 @@ AppProxy.sln
 ### 4. 常见问题排查
 
 - **应用启动后秒退或流量未被捕获**：多为单实例应用（如未隔离的浏览器、Electron/聊天客户端）后台托盘已有未注入实例并接管了新窗口。请先完全退出目标应用的所有后台进程，或使用浏览器多账户隔离模式启动（Chromium / Firefox 系均已自动分配独立账户 Profile 目录）。
-- **从 `v1.0.x` 升级至 `v1.1.0` 注意事项**：
+- **从 `v1.0.x` / `v1.1.0` 升级至 `v1.2.0` 注意事项**：
   - **浏览器旧版桌面快捷方式迁移**：升级后浏览器强制采用多账户模式，旧版不带 `--account-id` 参数的桌面快捷方式不再直接静默启动，双击时会触发配置自动迁移至 `account1` 并提示重新生成账户级快捷方式；
   - **共享内存 ABI 升级（`v1/v2` → `v3`）**：便携版覆盖升级前请先完全退出旧版 `AppProxy.UI.exe`、`AppProxy.Bridge.exe` 及已注入应用，避免新旧二进制混用触发 `LayoutHash` 校验拦截（安装版会自动提示关闭占用进程）。
 - **本机同时开启了其他全局代理或 TUN 工具（如 Clash/v2rayN）**：确认对应应用的「忽略系统代理（`IgnoreSystemProxy`）」与「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`）」均已勾选，且设置页已识别到正确的物理出口网卡；可在监控面板事件日志中确认包含 `system-proxy-isolated` 与 `[Outbound: <物理网卡> (TUN Bypassed)]`。
@@ -157,7 +157,7 @@ scripts\package.bat
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.1.0
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.0
 ```
 
 打包完成后，将在 `artifacts\release\` 生成：
