@@ -206,8 +206,8 @@ else {
     Write-Host "`n[2/6] Skipping tests (-SkipTests)." -ForegroundColor DarkGray
 }
 
-# 3. Publish Self-Contained Bridge & UI (win-x64)
-Write-Host "`n[3/6] Publishing Self-Contained win-x64 Bridge & UI..." -ForegroundColor Yellow
+# 3. Publish Framework-Dependent Single-File Bridge & UI (win-x64)
+Write-Host "`n[3/6] Publishing Framework-Dependent Single-File win-x64 Bridge & UI..." -ForegroundColor Yellow
 
 $publishRoot = Join-Path $Root "artifacts\publish"
 $bridgePubDir = Join-Path $publishRoot "bridge"
@@ -226,7 +226,9 @@ New-Item -ItemType Directory -Path $bridgePubDir, $uiPubDir, $stageDir, $release
 & dotnet publish "src\AppProxy.Bridge\AppProxy.Bridge.csproj" `
     -c Release `
     -r win-x64 `
-    --self-contained true `
+    --self-contained false `
+    -p:PublishSingleFile=true `
+    -p:SatelliteResourceLanguages=en `
     -p:DebugType=None `
     -p:DebugSymbols=false `
     -p:AppProxyVersion=$AppVersion `
@@ -236,7 +238,9 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish AppProxy.Bridge failed." }
 & dotnet publish "src\AppProxy.UI\AppProxy.UI.csproj" `
     -c Release `
     -r win-x64 `
-    --self-contained true `
+    --self-contained false `
+    -p:PublishSingleFile=true `
+    -p:SatelliteResourceLanguages=en `
     -p:DebugType=None `
     -p:DebugSymbols=false `
     -p:SkipCopyBridgeOnBuild=true `
@@ -244,7 +248,7 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish AppProxy.Bridge failed." }
     -o $uiPubDir
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish AppProxy.UI failed." }
 
-# 4. Assemble Clean Staging Folder (Shared .NET 8 Runtime + Native x86/x64)
+# 4. Assemble Clean Staging Folder (Framework-Dependent Single-File + Native x86/x64)
 Write-Host "`n[4/6] Assembling Clean Staging Directory..." -ForegroundColor Yellow
 
 Copy-DirectoryMerged -SourceDir $bridgePubDir -DestDir $stageDir
@@ -290,17 +294,7 @@ foreach ($strayPath in @(
 
 $requiredStageFiles = @(
     "AppProxy.UI.exe",
-    "AppProxy.UI.dll",
-    "AppProxy.UI.deps.json",
-    "AppProxy.UI.runtimeconfig.json",
     "AppProxy.Bridge.exe",
-    "AppProxy.Bridge.dll",
-    "AppProxy.Bridge.deps.json",
-    "AppProxy.Bridge.runtimeconfig.json",
-    "AppProxy.Core.dll",
-    "coreclr.dll",
-    "hostfxr.dll",
-    "hostpolicy.dll",
     "native\AppProxy.Hook.x64.dll",
     "native\AppProxy.Injector.x64.exe",
     "native\AppProxy.Hook.x86.dll",
@@ -315,6 +309,29 @@ foreach ($rel in $requiredStageFiles) {
         throw "Staging verification failed; missing expected file: $full"
     }
 }
+
+$unexpectedRootFiles = Get-ChildItem -Path $stageDir -File | Where-Object {
+    $_.Extension -eq ".dll" -or
+    $_.Name.EndsWith(".deps.json", [System.StringComparison]::OrdinalIgnoreCase) -or
+    $_.Name.EndsWith(".runtimeconfig.json", [System.StringComparison]::OrdinalIgnoreCase)
+}
+if ($unexpectedRootFiles) {
+    $names = ($unexpectedRootFiles | Select-Object -ExpandProperty Name) -join ", "
+    throw "Staging verification failed; unexpected managed/runtime files found in staging root: $names"
+}
+
+$unexpectedDirs = Get-ChildItem -Path $stageDir -Directory | Where-Object {
+    $_.Name -ne "native"
+}
+if ($unexpectedDirs) {
+    $names = ($unexpectedDirs | Select-Object -ExpandProperty Name) -join ", "
+    throw "Staging verification failed; unexpected subdirectories (e.g. satellite language folders) found in staging: $names"
+}
+
+$stagedFiles = Get-ChildItem -Path $stageDir -Recurse -File
+$stagedFileCount = $stagedFiles.Count
+$stagedTotalBytes = ($stagedFiles | Measure-Object -Property Length -Sum).Sum
+$stagedSizeMb = [Math]::Round($stagedTotalBytes / 1MB, 2)
 
 # 5. Create Portable ZIP Archive
 Write-Host "`n[5/6] Creating Portable ZIP Archive..." -ForegroundColor Yellow
@@ -403,7 +420,7 @@ $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
 
 Write-Host "`n========================================" -ForegroundColor Cyan
 Write-Host " Packaging Summary" -ForegroundColor Cyan
-Write-Host "  Staging Dir : $stageDir"
+Write-Host "  Staging Dir : $stageDir ($stagedFileCount files, $stagedSizeMb MB)"
 Write-Host "  Portable ZIP: $zipPath"
 if ($builtSetup) {
     Write-Host "  Installer   : $setupPath"

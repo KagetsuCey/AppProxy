@@ -120,4 +120,24 @@ public class ArchitectureGuardTests
         string peInspectorSource = File.ReadAllText(peInspectorPath);
         Assert.Contains(nameof(PeArchitectureDetector), peInspectorSource, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void PackagingConfiguration_UsesFrameworkDependentSingleFileAndSuppressesSatelliteLanguages()
+    {
+        string repoRoot = ResolveRepoRoot();
+
+        string propsPath = Path.Combine(repoRoot, "Directory.Build.props");
+        XDocument propsDoc = XDocument.Load(propsPath);
+        string? satelliteLangs = propsDoc.Descendants("SatelliteResourceLanguages")
+            .Select(e => e.Value.Trim())
+            .FirstOrDefault(v => !string.IsNullOrEmpty(v));
+        Assert.Equal("en", satelliteLangs);
+
+        string packageScriptPath = Path.Combine(repoRoot, "scripts", "package.ps1");
+        string packageScript = File.ReadAllText(packageScriptPath);
+        Assert.Contains("--self-contained false", packageScript, StringComparison.Ordinal);
+        Assert.Contains("-p:PublishSingleFile=true", packageScript, StringComparison.Ordinal);
+        Assert.DoesNotContain("--self-contained true", packageScript, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"coreclr.dll\"", packageScript, StringComparison.Ordinal);
+    }
 }

@@ -16,5 +16,6 @@
     <Product>AppProxy</Product>
     <Company>AppProxy</Company>
     <Authors>AppProxy</Authors>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 </Project>

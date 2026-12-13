@@ -62,7 +62,7 @@ AppProxy.sln
 └── scripts/
     ├── generate_shared_layout.ps1 # 从 shared_layout.json 同步生成 C++/C# 共享内存布局与 LayoutHash
     ├── build.bat                 # 一键生成布局契约、构建 x86/x64 原生模块、Bridge、UI 与运行全部自动化测试
-    ├── package.bat               # 一键自包含打包（便携版 ZIP + Inno Setup 安装包 .exe）
+    ├── package.bat               # 一键精简打包（框架依赖单文件，便携版 ZIP + Inno Setup 安装包 .exe）
     └── package.ps1               # Release 打包、校验与 SHA-256 生成主脚本
 ```
 
@@ -129,8 +129,8 @@ AppProxy.sln
 ## 构建与打包
 
 ### 环境要求
-- Windows 10 / 11 (x64)
-- Visual Studio 2022+（需包含 **使用 C++ 的桌面开发** x86/x64 工具链 与 **.NET 桌面开发 / .NET 8 SDK**）
+- **运行发布包**：Windows 10 / 11 (x64) + [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)
+- **源码编译打包**：Visual Studio 2022+（需包含 **使用 C++ 的桌面开发** x86/x64 工具链 与 **.NET 桌面开发 / .NET 8 SDK**）
 - *可选（仅生成 `.exe` 安装包时需要）*：[Inno Setup 7](https://jrsoftware.org/isinfo.php)（`ISCC.exe`，支持 `winget install --id JRSoftware.InnoSetup.7 -e -s winget`、`scoop install inno-setup` 或放置到 `tools\InnoSetup7\ISCC.exe`）
 
 ### 开发构建与自动化测试
@@ -147,7 +147,7 @@ dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release --filter "Full
 ```
 
 ### 发布打包（便携版 ZIP + 安装包）
-在工作区根目录运行（产出 .NET 8 自包含 `win-x64` 发布件，目标机器无需预装 .NET 运行时）：
+在工作区根目录运行（产出**框架依赖单文件** `win-x64` 发布件，不打包 .NET 8 运行时与多语言附属资源文件夹；目标机器需预先安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)，包根目录仅包含 `AppProxy.UI.exe`、`AppProxy.Bridge.exe`、`LICENSE`、`THIRD-PARTY-NOTICES.txt` 与 `native\` 下的 x86/x64 原生二进制）：
 
 ```bat
 scripts\package.bat
@@ -187,8 +187,9 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.0
 5. **桥接启动兼容与打包数据注意**：
    - `AppProxy.UI` 默认使用 `--launch-stdin` 匿名管道隐藏代理凭据，同时必须保留 `--launch-app-id <Guid> [--account-id <AccountGuid>]`（桌面快捷方式）与 `--launch-b64`（测试/脚本兼容）。
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
+   - **精简打包不变量**：`Directory.Build.props` 设置了 `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>` 以抑制多语言附属资源文件夹生成；`scripts\package.ps1` 采用框架依赖单文件发布（`--self-contained false -p:PublishSingleFile=true`，不启用需要自包含的 `EnableCompressionInSingleFile`），并校验 `artifacts\package\AppProxy\` 根目录无 `.dll` / `.deps.json` / `.runtimeconfig.json` 且仅保留 `native\` 子目录。切勿在 `.csproj` 中无条件开启 `PublishSingleFile`，以免影响常规构建与 `PeInspectorTests` 对 `AppProxy.Bridge.runtimeconfig.json` 的检测。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **208 项**自动化测试（覆盖核心单元、架构边界守卫 `ArchitectureGuardTests`、4 页面冗余清理与布局零截断零绑定报错回归测试 `PageViewsCleanupTests`（含实时监控按标签页动态切换清空按钮、工具栏导出按钮显隐切换及 700px/960px 下基于 `FormattedText` 校验筛选/排序 `ComboBox` 中文标签不截断且搜索框保持最小宽度）、节点分组与 6 种自动分组策略 / 词边界防误匹配 / 配置与 JSON 往返 / ViewModel 筛选重命名解散折叠持久化及平铺与分组双模式 700px/960px STA 布局零重叠零绑定报错测试 `ProxyGroupingTests`、代理节点紧凑视图 / `CompactDetailsTooltip` 格式化与通知 / `ProxiesViewMode` 持久化与规范化及平铺与分组双模式 700px/960px STA 行高对比、零重叠与零绑定报错测试 `ProxyCompactViewTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、节点 UDP/XUDP 检测 `ProxyUdpTesterTests`（HTTP/HTTPS 仅 TCP、缺少 Xray、SOCKS5/VLESS XUDP Full-Cone/Symmetric 与 QUIC 443 探测、`UDP ASSOCIATE` 拒绝及 `ProxiesPageView` STA 渲染绑定冒烟与 700px/960px 布局零重叠回归测试）、按节点类型自动勾选安全策略 `ProxySecurityPolicyTests`（全协议与回环/公网矩阵、`MainViewModel` 快捷切换/浏览器默认提示及 `AppEditDialog` STA 自动勾选与自定义保留）、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **209 项**自动化测试（覆盖核心单元、架构边界及精简打包守卫 `ArchitectureGuardTests`（含框架依赖单文件打包与多语言目录抑制校验）、4 页面冗余清理与布局零截断零绑定报错回归测试 `PageViewsCleanupTests`（含实时监控按标签页动态切换清空按钮、工具栏导出按钮显隐切换及 700px/960px 下基于 `FormattedText` 校验筛选/排序 `ComboBox` 中文标签不截断且搜索框保持最小宽度）、节点分组与 6 种自动分组策略 / 词边界防误匹配 / 配置与 JSON 往返 / ViewModel 筛选重命名解散折叠持久化及平铺与分组双模式 700px/960px STA 布局零重叠零绑定报错测试 `ProxyGroupingTests`、代理节点紧凑视图 / `CompactDetailsTooltip` 格式化与通知 / `ProxiesViewMode` 持久化与规范化及平铺与分组双模式 700px/960px STA 行高对比、零重叠与零绑定报错测试 `ProxyCompactViewTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、节点 UDP/XUDP 检测 `ProxyUdpTesterTests`（HTTP/HTTPS 仅 TCP、缺少 Xray、SOCKS5/VLESS XUDP Full-Cone/Symmetric 与 QUIC 443 探测、`UDP ASSOCIATE` 拒绝及 `ProxiesPageView` STA 渲染绑定冒烟与 700px/960px 布局零重叠回归测试）、按节点类型自动勾选安全策略 `ProxySecurityPolicyTests`（全协议与回环/公网矩阵、`MainViewModel` 快捷切换/浏览器默认提示及 `AppEditDialog` STA 自动勾选与自定义保留）、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## UDP / QUIC 注意事项与已知边界
 
