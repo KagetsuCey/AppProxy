@@ -17,20 +17,27 @@ public static class Socks5TunnelClient
         IPAddress? targetIp,
         CancellationToken ct)
     {
+        if (targetPort is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetPort), targetPort, "Target port must be between 1 and 65535.");
+        }
+
         await NegotiateAsync(stream, proxy, ct);
 
         byte[] addrPayload;
         byte atyp;
         if (targetIp is not null)
         {
-            byte[] rawIp = targetIp.GetAddressBytes();
-            atyp = targetIp.AddressFamily == AddressFamily.InterNetwork ? (byte)0x01 : (byte)0x04;
+            IPAddress effectiveIp = targetIp.IsIPv4MappedToIPv6 ? targetIp.MapToIPv4() : targetIp;
+            byte[] rawIp = effectiveIp.GetAddressBytes();
+            atyp = effectiveIp.AddressFamily == AddressFamily.InterNetwork ? (byte)0x01 : (byte)0x04;
             addrPayload = rawIp;
         }
         else if (IPAddress.TryParse(targetHost, out var parsedIp))
         {
-            byte[] rawIp = parsedIp.GetAddressBytes();
-            atyp = parsedIp.AddressFamily == AddressFamily.InterNetwork ? (byte)0x01 : (byte)0x04;
+            IPAddress effectiveIp = parsedIp.IsIPv4MappedToIPv6 ? parsedIp.MapToIPv4() : parsedIp;
+            byte[] rawIp = effectiveIp.GetAddressBytes();
+            atyp = effectiveIp.AddressFamily == AddressFamily.InterNetwork ? (byte)0x01 : (byte)0x04;
             addrPayload = rawIp;
         }
         else

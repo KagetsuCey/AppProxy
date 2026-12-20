@@ -146,10 +146,15 @@ public class ProxyUdpTesterTests
                 {
                     window.Show();
                     window.UpdateLayout();
-                    var udpButton = Assert.Single(VisualDescendants(view).OfType<Wpf.Ui.Controls.Button>(),
-                        button => Equals(button.Content, "UDP"));
-                    Assert.Same(vm.TestProxyUdpCommand, udpButton.Command);
-                    Assert.Same(httpProxy, udpButton.CommandParameter);
+                    var actionsButton = Assert.Single(VisualDescendants(view).OfType<Wpf.Ui.Controls.Button>(),
+                        button => button.Name == "CardProxyActionsButton" && button.IsVisible);
+                    Assert.NotNull(actionsButton);
+                    var actionMenu = new ContextMenu();
+                    view.PopulateProxyActionsMenu(actionMenu, vm, httpProxy);
+                    var udpMenuItem = Assert.Single(actionMenu.Items.OfType<MenuItem>(),
+                        item => Equals(item.Header, "检测 UDP / XUDP"));
+                    Assert.Same(vm.TestProxyUdpCommand, udpMenuItem.Command);
+                    Assert.Same(httpProxy, udpMenuItem.CommandParameter);
 
                     await vm.TestProxyUdpCommand.ExecuteAsync(httpProxy);
                     window.UpdateLayout();

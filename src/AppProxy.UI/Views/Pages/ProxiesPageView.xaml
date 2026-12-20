@@ -4,7 +4,11 @@
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
     <UserControl.Resources>
         <DataTemplate x:Key="CardProxyItemTemplate">
-            <Border Padding="14,11">
+            <Border Padding="14,11"
+                    ContextMenuOpening="OnProxyItemContextMenuOpening">
+                <Border.ContextMenu>
+                    <ContextMenu />
+                </Border.ContextMenu>
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
                         <Style.Triggers>
@@ -404,140 +408,105 @@
                     </StackPanel>
 
                     <!-- Latency and Node Actions -->
-                    <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="14,0,0,0">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Border MinWidth="74"
-                                    Padding="8,3.5"
-                                    CornerRadius="11"
-                                    BorderThickness="1"
-                                    Margin="0,0,6,0">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
-                                        <Ellipse.Style>
-                                            <Style TargetType="Ellipse">
-                                                <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
-                                                        <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
-                                                        <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
-                                                        <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
-                                                        <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Ellipse.Style>
-                                    </Ellipse>
-                                    <TextBlock Text="{Binding LatencyDisplay}" FontSize="12" FontWeight="SemiBold">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
-                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
-                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
-                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
-                                                        <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </StackPanel>
-                            </Border>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <Border MinWidth="74"
+                                Padding="8,3.5"
+                                CornerRadius="11"
+                                BorderThickness="1"
+                                Margin="0,0,8,0">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticWarningBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticWarningBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticWarningBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                    <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding LatencyDisplay}" FontSize="12" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Good">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Medium">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Bad">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding LatencyLevel}" Value="Testing">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
 
-                            <ui:Button Content="测速"
-                                       Icon="{ui:SymbolIcon ArrowSync24}"
-                                       Appearance="Secondary"
-                                       Padding="9,5"
-                                       Margin="0,0,4,0"
-                                       Command="{Binding DataContext.TestProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
-                            <ui:Button Content="UDP"
-                                       Icon="{ui:SymbolIcon Pulse24}"
-                                       Appearance="Secondary"
-                                       FontSize="11.5"
-                                       Padding="8,5"
-                                       Margin="0,0,4,0"
-                                       ToolTip="检测 UDP / VLESS XUDP 转发能力（DNS、STUN Full-Cone 与 QUIC 443）"
-                                       Command="{Binding DataContext.TestProxyUdpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
-                            <ui:Button Icon="{ui:SymbolIcon Globe24}"
-                                       Appearance="Secondary"
-                                       Padding="7,5"
-                                       ToolTip="检测落地出口 IP 与归属地"
-                                       Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,6,0,0">
-                            <ui:Button Icon="{ui:SymbolIcon Link24}"
-                                       Appearance="Secondary"
-                                       Padding="7,4"
-                                       Margin="0,0,4,0"
-                                       ToolTip="复制节点链接 (URI)"
-                                       Command="{Binding DataContext.CopySingleProxyUriCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
-                            <ui:Button Icon="{ui:SymbolIcon DocumentCopy24}"
-                                       Appearance="Secondary"
-                                       Padding="7,4"
-                                       Margin="0,0,4,0"
-                                       ToolTip="克隆代理节点"
-                                       Click="OnCloneProxyClick" />
-                            <ui:Button Icon="{ui:SymbolIcon Edit24}"
-                                       Appearance="Secondary"
-                                       Padding="7,4"
-                                       Margin="0,0,4,0"
-                                       ToolTip="编辑代理节点"
-                                       Click="OnEditProxyClick" />
-                            <ui:Button Icon="{ui:SymbolIcon Delete24}"
-                                       Appearance="Secondary"
-                                       Padding="7,4"
-                                       ToolTip="删除代理节点"
-                                       Command="{Binding DataContext.DeleteProxyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
-                        </StackPanel>
+                        <ui:Button x:Name="CardProxyActionsButton"
+                                   Appearance="Secondary"
+                                   Padding="9,5"
+                                   ToolTip="节点操作（也可右键点击卡片调出）"
+                                   AutomationProperties.Name="节点操作"
+                                   Click="OnProxyActionsMenuButtonClick">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="15" VerticalAlignment="Center" />
+                                <TextBlock Text="操作" FontSize="12" Margin="5,0,4,0" VerticalAlignment="Center" />
+                                <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ui:Button>
                     </StackPanel>
                 </Grid>
             </Border>
         </DataTemplate>
 
         <DataTemplate x:Key="CompactProxyItemTemplate">
-            <Border Padding="10,6" Margin="0,0,0,5" CornerRadius="8">
+            <Border Padding="10,6" Margin="0,0,0,5" CornerRadius="8"
+                    ContextMenuOpening="OnProxyItemContextMenuOpening">
+                <Border.ContextMenu>
+                    <ContextMenu />
+                </Border.ContextMenu>
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
                         <Style.Triggers>
@@ -792,7 +761,7 @@
                             Padding="6,2"
                             CornerRadius="11"
                             BorderThickness="1"
-                            Margin="0,0,4,0">
+                            Margin="0,0,6,0">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
@@ -862,32 +831,17 @@
                             </TextBlock>
                         </StackPanel>
                     </Border>
-                    <ui:Button Icon="{ui:SymbolIcon ArrowSync24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0,0,3,0" ToolTip="测速" AutomationProperties.Name="测速"
-                               Command="{Binding DataContext.TestProxyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                               CommandParameter="{Binding}" />
-                    <ui:Button Icon="{ui:SymbolIcon Pulse24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0,0,3,0" ToolTip="UDP" AutomationProperties.Name="UDP"
-                               Command="{Binding DataContext.TestProxyUdpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                               CommandParameter="{Binding}" />
-                    <ui:Button Icon="{ui:SymbolIcon Globe24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0,0,3,0" ToolTip="查出口" AutomationProperties.Name="查出口"
-                               Command="{Binding DataContext.DetectProxyExitIpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                               CommandParameter="{Binding}" />
-                    <ui:Button Icon="{ui:SymbolIcon Link24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0,0,3,0" ToolTip="复制链接" AutomationProperties.Name="复制链接"
-                               Command="{Binding DataContext.CopySingleProxyUriCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                               CommandParameter="{Binding}" />
-                    <ui:Button Icon="{ui:SymbolIcon DocumentCopy24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0,0,3,0" ToolTip="克隆" AutomationProperties.Name="克隆"
-                               Click="OnCloneProxyClick" />
-                    <ui:Button Icon="{ui:SymbolIcon Edit24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0,0,3,0" ToolTip="编辑" AutomationProperties.Name="编辑"
-                               Click="OnEditProxyClick" />
-                    <ui:Button Icon="{ui:SymbolIcon Delete24}" Appearance="Secondary" Padding="6,4"
-                               Margin="0" ToolTip="删除" AutomationProperties.Name="删除"
-                               Command="{Binding DataContext.DeleteProxyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                               CommandParameter="{Binding}" />
+                    <ui:Button x:Name="CompactProxyActionsButton"
+                               Appearance="Secondary"
+                               Padding="7,4"
+                               ToolTip="节点操作（也可右键点击行调出）"
+                               AutomationProperties.Name="节点操作"
+                               Click="OnProxyActionsMenuButtonClick">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="14" VerticalAlignment="Center" />
+                            <ui:SymbolIcon Symbol="ChevronDown16" FontSize="10" Margin="3,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:Button>
                     </StackPanel>
                 </Grid>
             </Border>

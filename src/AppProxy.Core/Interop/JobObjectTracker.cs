@@ -38,8 +38,10 @@ public sealed class JobObjectTracker : IDisposable
     private const uint CREATE_SUSPENDED = 0x00000004;
     private const uint CREATE_NO_WINDOW = 0x08000000;
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     private const uint STARTF_USESTDHANDLES = 0x00000100;
     private const uint HANDLE_FLAG_INHERIT = 0x00000001;
+    internal static readonly IntPtr PROC_THREAD_ATTRIBUTE_HANDLE_LIST = new(0x00020002);
 
     private static readonly IntPtr InvalidHandleValue = new(-1);
 
@@ -60,7 +62,7 @@ public sealed class JobObjectTracker : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct STARTUPINFOW
+    internal struct STARTUPINFOW
     {
         public int cb;
         public IntPtr lpReserved;
@@ -141,6 +143,39 @@ public sealed class JobObjectTracker : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetHandleInformation(SafeFileHandle hObject, uint dwMask, uint dwFlags);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct STARTUPINFOEXW
+    {
+        public STARTUPINFOW StartupInfo;
+        public IntPtr lpAttributeList;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool InitializeProcThreadAttributeList(
+        IntPtr lpAttributeList,
+        int dwAttributeCount,
+        int dwFlags,
+        ref nuint lpSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UpdateProcThreadAttribute(
+        IntPtr lpAttributeList,
+        uint dwFlags,
+        IntPtr Attribute,
+        IntPtr lpValue,
+        nuint cbSize,
+        IntPtr lpPreviousValue,
+        IntPtr lpReturnSize);
+
+    [DllImport("kernel32.dll")]
+    internal static extern void DeleteProcThreadAttributeList(IntPtr lpAttributeList);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CancelIoEx(SafeFileHandle hFile, IntPtr lpOverlapped);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateProcessW(
@@ -152,7 +187,7 @@ public sealed class JobObjectTracker : IDisposable
         uint dwCreationFlags,
         IntPtr lpEnvironment,
         string? lpCurrentDirectory,
-        ref STARTUPINFOW lpStartupInfo,
+        ref STARTUPINFOEXW lpStartupInfo,
         out PROCESS_INFORMATION lpProcessInformation);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -181,7 +216,7 @@ public sealed class JobObjectTracker : IDisposable
 
     private readonly object _jobSync = new();
     private IntPtr _hJob;
-    private readonly IntPtr _hIocp;
+    private IntPtr _hIocp;
     private readonly Thread? _iocpThread;
     private readonly ConcurrentDictionary<uint, byte> _trackedPids = new();
     private readonly TaskCompletionSource _allExitedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -303,13 +338,14 @@ public sealed class JobObjectTracker : IDisposable
 
             var si = new STARTUPINFOW
             {
-                cb = Marshal.SizeOf<STARTUPINFOW>(),
+                cb = Marshal.SizeOf<STARTUPINFOEXW>(),
                 dwFlags = STARTF_USESTDHANDLES,
                 hStdInput = IntPtr.Zero,
                 hStdOutput = stdoutWrite.DangerousGetHandle(),
                 hStdError = stderrWrite.DangerousGetHandle()
             };
 
+            IntPtr[] inheritHandles = [stdoutWrite.DangerousGetHandle(), stderrWrite.DangerousGetHandle()];
             var cmdLine = new StringBuilder($"\"{exePath}\"");
             if (!string.IsNullOrWhiteSpace(arguments))
             {
@@ -317,19 +353,29 @@ public sealed class JobObjectTracker : IDisposable
             }
 
             IntPtr envBlock = BuildUnicodeEnvironmentBlock(extraEnv, removeEnvKeys);
+            IntPtr handleArrayPtr = IntPtr.Zero;
+            IntPtr attrListPtr = IntPtr.Zero;
+            bool attrListInitialized = false;
             PROCESS_INFORMATION pi;
             try
             {
+                (attrListPtr, handleArrayPtr, attrListInitialized) = CreateInheritHandleList(inheritHandles);
+                var siEx = new STARTUPINFOEXW
+                {
+                    StartupInfo = si,
+                    lpAttributeList = attrListPtr
+                };
+
                 bool created = CreateProcessW(
                     exePath,
                     cmdLine,
                     IntPtr.Zero,
                     IntPtr.Zero,
                     bInheritHandles: true,
-                    CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                     envBlock,
                     string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
-                    ref si,
+                    ref siEx,
                     out pi);
 
                 if (!created)
@@ -339,6 +385,9 @@ public sealed class JobObjectTracker : IDisposable
             }
             finally
             {
+                if (attrListInitialized) DeleteProcThreadAttributeList(attrListPtr);
+                if (attrListPtr != IntPtr.Zero) Marshal.FreeHGlobal(attrListPtr);
+                if (handleArrayPtr != IntPtr.Zero) Marshal.FreeHGlobal(handleArrayPtr);
                 if (envBlock != IntPtr.Zero)
                 {
                     Marshal.FreeHGlobal(envBlock);
@@ -364,6 +413,12 @@ public sealed class JobObjectTracker : IDisposable
             }
 
             using var procHandle = new SafeProcessHandle(pi.hProcess, ownsHandle: true);
+            using CancellationTokenRegistration cancelOutReg = ct.CanBeCanceled
+                ? ct.Register(static h => { try { CancelIoEx((SafeFileHandle)h!, IntPtr.Zero); } catch { } }, stdoutRead)
+                : default;
+            using CancellationTokenRegistration cancelErrReg = ct.CanBeCanceled
+                ? ct.Register(static h => { try { CancelIoEx((SafeFileHandle)h!, IntPtr.Zero); } catch { } }, stderrRead)
+                : default;
 
             using var outStream = new FileStream(stdoutRead, FileAccess.Read, 4096, isAsync: false);
             using var errStream = new FileStream(stderrRead, FileAccess.Read, 4096, isAsync: false);
@@ -389,35 +444,81 @@ public sealed class JobObjectTracker : IDisposable
         }
     }
 
-    private static Task WaitForProcessHandleAsync(SafeProcessHandle handle, CancellationToken ct)
+    internal static (IntPtr AttrListPtr, IntPtr HandleArrayPtr, bool Initialized) CreateInheritHandleList(IntPtr[] handles)
     {
-        var waitHandle = new ProcessWaitHandle(handle);
+        nuint listSize = 0;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref listSize);
+        if (listSize == 0)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        IntPtr attrListPtr = Marshal.AllocHGlobal((int)listSize);
+        IntPtr handleArrayPtr = IntPtr.Zero;
+        bool initialized = false;
+        try
+        {
+            if (!InitializeProcThreadAttributeList(attrListPtr, 1, 0, ref listSize))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            initialized = true;
+
+            int arrayBytes = handles.Length * IntPtr.Size;
+            handleArrayPtr = Marshal.AllocHGlobal(arrayBytes);
+            Marshal.Copy(handles, 0, handleArrayPtr, handles.Length);
+
+            if (!UpdateProcThreadAttribute(
+                    attrListPtr,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    handleArrayPtr,
+                    (nuint)arrayBytes,
+                    IntPtr.Zero,
+                    IntPtr.Zero))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            return (attrListPtr, handleArrayPtr, true);
+        }
+        catch
+        {
+            if (initialized) DeleteProcThreadAttributeList(attrListPtr);
+            if (attrListPtr != IntPtr.Zero) Marshal.FreeHGlobal(attrListPtr);
+            if (handleArrayPtr != IntPtr.Zero) Marshal.FreeHGlobal(handleArrayPtr);
+            throw;
+        }
+    }
+
+    private static async Task WaitForProcessHandleAsync(SafeProcessHandle handle, CancellationToken ct)
+    {
+        using var waitHandle = new ProcessWaitHandle(handle);
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         RegisteredWaitHandle? reg = null;
         CancellationTokenRegistration ctr = default;
 
-        reg = ThreadPool.RegisterWaitForSingleObject(
-            waitHandle,
-            static (state, _) => ((TaskCompletionSource)state!).TrySetResult(),
-            tcs,
-            Timeout.Infinite,
-            executeOnlyOnce: true);
-
-        if (ct.CanBeCanceled)
+        try
         {
-            ctr = ct.Register(static state => ((TaskCompletionSource)state!).TrySetCanceled(), tcs);
-        }
+            reg = ThreadPool.RegisterWaitForSingleObject(
+                waitHandle,
+                static (state, _) => ((TaskCompletionSource)state!).TrySetResult(),
+                tcs,
+                Timeout.Infinite,
+                executeOnlyOnce: true);
 
-        return tcs.Task.ContinueWith(
-            _ =>
+            if (ct.CanBeCanceled)
             {
-                reg?.Unregister(null);
-                ctr.Dispose();
-                waitHandle.Dispose();
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+                ctr = ct.Register(static state => ((TaskCompletionSource)state!).TrySetCanceled(), tcs);
+            }
+
+            await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            ctr.Dispose();
+            reg?.Unregister(null);
+        }
     }
 
     public uint[] GetActiveProcessIds()
@@ -490,20 +591,36 @@ public sealed class JobObjectTracker : IDisposable
             return;
         }
 
-        if (Interlocked.Exchange(ref _watchdogStarted, 1) != 0)
+        CancellationTokenSource cts;
+        CancellationToken token;
+        lock (_jobSync)
         {
-            return;
+            if (_disposed != 0 || _allExitedTcs.Task.IsCompleted)
+            {
+                return;
+            }
+            if (Interlocked.Exchange(ref _watchdogStarted, 1) != 0)
+            {
+                return;
+            }
+
+            cts = new CancellationTokenSource();
+            _watchdogCts = cts;
+            token = cts.Token;
         }
 
-        var cts = new CancellationTokenSource();
-        _watchdogCts = cts;
-        _ = Task.Run(() => TargetWatchdogLoopAsync(options, cts.Token), CancellationToken.None);
+        _ = Task.Run(() => TargetWatchdogLoopAsync(options, token), CancellationToken.None);
     }
 
     private void SignalAllProcessesExited()
     {
         _allExitedTcs.TrySetResult();
-        try { _watchdogCts?.Cancel(); } catch { }
+        CancellationTokenSource? cts;
+        lock (_jobSync)
+        {
+            cts = _watchdogCts;
+        }
+        try { cts?.Cancel(); } catch { }
     }
 
     private async Task TargetWatchdogLoopAsync(JobTargetMonitorOptions options, CancellationToken ct)
@@ -850,14 +967,24 @@ public sealed class JobObjectTracker : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        try { _watchdogCts?.Cancel(); } catch { }
-        try { _watchdogCts?.Dispose(); } catch { }
-        _watchdogCts = null;
+        CancellationTokenSource? watchdogCts;
+        lock (_jobSync)
+        {
+            watchdogCts = _watchdogCts;
+            _watchdogCts = null;
+        }
+        try { watchdogCts?.Cancel(); } catch { }
+        try { watchdogCts?.Dispose(); } catch { }
 
         if (_hIocp != IntPtr.Zero)
         {
             PostQueuedCompletionStatus(_hIocp, 0, UIntPtr.Zero, IntPtr.Zero);
+            if (_iocpThread is not null && !ReferenceEquals(_iocpThread, Thread.CurrentThread))
+            {
+                try { _iocpThread.Join(TimeSpan.FromSeconds(2)); } catch { }
+            }
             CloseHandle(_hIocp);
+            _hIocp = IntPtr.Zero;
         }
 
         lock (_jobSync)
@@ -881,6 +1008,7 @@ public static class DetachedProcessLauncher
     private const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
     private const uint CREATE_NEW_PROCESS_GROUP = 0x00000200;
     private const uint CREATE_NO_WINDOW = 0x08000000;
+    private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     private const uint STARTF_USESTDHANDLES = 0x00000100;
     private const uint HANDLE_FLAG_INHERIT = 0x00000001;
     private const int ERROR_ACCESS_DENIED = 5;
@@ -895,7 +1023,7 @@ public static class DetachedProcessLauncher
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct STARTUPINFOW
+    internal struct STARTUPINFOW
     {
         public int cb;
         public IntPtr lpReserved;
@@ -937,6 +1065,13 @@ public static class DetachedProcessLauncher
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetHandleInformation(SafeFileHandle hObject, uint dwMask, uint dwFlags);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct STARTUPINFOEXW
+    {
+        public STARTUPINFOW StartupInfo;
+        public IntPtr lpAttributeList;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateProcessW(
@@ -948,7 +1083,7 @@ public static class DetachedProcessLauncher
         uint dwCreationFlags,
         IntPtr lpEnvironment,
         string? lpCurrentDirectory,
-        ref STARTUPINFOW lpStartupInfo,
+        ref STARTUPINFOEXW lpStartupInfo,
         out PROCESS_INFORMATION lpProcessInformation);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -1008,12 +1143,16 @@ public static class DetachedProcessLauncher
 
             var si = new STARTUPINFOW
             {
-                cb = Marshal.SizeOf<STARTUPINFOW>(),
+                cb = Marshal.SizeOf<STARTUPINFOEXW>(),
                 dwFlags = STARTF_USESTDHANDLES,
                 hStdInput = stdinRead is not null ? stdinRead.DangerousGetHandle() : IntPtr.Zero,
                 hStdOutput = writePipe.DangerousGetHandle(),
-                hStdError = writePipe.DangerousGetHandle()
+                hStdError = IntPtr.Zero
             };
+
+            IntPtr[] inheritHandles = stdinRead is not null
+                ? [stdinRead.DangerousGetHandle(), writePipe.DangerousGetHandle()]
+                : [writePipe.DangerousGetHandle()];
 
             var cmdLine = new StringBuilder($"\"{exePath}\"");
             if (!string.IsNullOrWhiteSpace(arguments))
@@ -1021,10 +1160,20 @@ public static class DetachedProcessLauncher
                 cmdLine.Append(' ').Append(arguments);
             }
 
+            IntPtr handleArrayPtr = IntPtr.Zero;
+            IntPtr attrListPtr = IntPtr.Zero;
+            bool attrListInitialized = false;
             PROCESS_INFORMATION pi;
             try
             {
-                uint baseFlags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+                (attrListPtr, handleArrayPtr, attrListInitialized) = JobObjectTracker.CreateInheritHandleList(inheritHandles);
+                var siEx = new STARTUPINFOEXW
+                {
+                    StartupInfo = si,
+                    lpAttributeList = attrListPtr
+                };
+
+                uint baseFlags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | EXTENDED_STARTUPINFO_PRESENT;
                 bool ok = CreateProcessW(
                     exePath,
                     cmdLine,
@@ -1034,7 +1183,7 @@ public static class DetachedProcessLauncher
                     baseFlags | CREATE_BREAKAWAY_FROM_JOB,
                     IntPtr.Zero,
                     string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
-                    ref si,
+                    ref siEx,
                     out pi);
 
                 if (!ok && Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED)
@@ -1053,7 +1202,7 @@ public static class DetachedProcessLauncher
                         baseFlags,
                         IntPtr.Zero,
                         string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
-                        ref si,
+                        ref siEx,
                         out pi);
                 }
 
@@ -1064,6 +1213,9 @@ public static class DetachedProcessLauncher
             }
             finally
             {
+                if (attrListInitialized) JobObjectTracker.DeleteProcThreadAttributeList(attrListPtr);
+                if (attrListPtr != IntPtr.Zero) Marshal.FreeHGlobal(attrListPtr);
+                if (handleArrayPtr != IntPtr.Zero) Marshal.FreeHGlobal(handleArrayPtr);
                 writePipe.Dispose();
                 stdinRead?.Dispose();
             }
@@ -1076,6 +1228,9 @@ public static class DetachedProcessLauncher
 
             if (stdinWrite is not null && stdinBytes is not null)
             {
+                using CancellationTokenRegistration cancelInReg = cts.Token.Register(
+                    static h => { try { JobObjectTracker.CancelIoEx((SafeFileHandle)h!, IntPtr.Zero); } catch { } },
+                    stdinWrite);
                 using (var inStream = new FileStream(stdinWrite, FileAccess.Write, 4096, isAsync: false))
                 {
                     await inStream.WriteAsync(stdinBytes, cts.Token);
@@ -1084,6 +1239,9 @@ public static class DetachedProcessLauncher
                 stdinWrite.Dispose();
             }
 
+            using CancellationTokenRegistration cancelOutReg = cts.Token.Register(
+                static h => { try { JobObjectTracker.CancelIoEx((SafeFileHandle)h!, IntPtr.Zero); } catch { } },
+                readPipe);
             using var stream = new FileStream(readPipe, FileAccess.Read, 4096, isAsync: false);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             string? line = await reader.ReadLineAsync(cts.Token);

@@ -18,6 +18,8 @@ struct RedirectedSocketInfo {
     int origLen = 0;
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
+    uint16_t localPort = 0;
+    uint64_t lastNatRegisterTick = 0;
 };
 
 struct PendingUdpRecvFrom {
@@ -61,6 +63,24 @@ FnRecvFrom g_TrueRecvFrom = nullptr;
 FnWSARecvFrom g_TrueWSARecvFrom = nullptr;
 FnWSAGetOverlappedResult g_TrueWSAGetOverlappedResult = nullptr;
 std::atomic<LPFN_CONNECTEX> g_TrueConnectEx{nullptr};
+std::atomic<LPFN_WSASENDMSG> g_TrueWSASendMsg{nullptr};
+
+enum class RedirectResult {
+    Bypassed,
+    Redirected,
+    Failed
+};
+
+bool IsDnsPort53(const sockaddr* name, int namelen) {
+    if (!name) return false;
+    if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
+        return ntohs(reinterpret_cast<const sockaddr_in*>(name)->sin_port) == 53;
+    }
+    if (name->sa_family == AF_INET6 && namelen >= static_cast<int>(sizeof(sockaddr_in6))) {
+        return ntohs(reinterpret_cast<const sockaddr_in6*>(name)->sin6_port) == 53;
+    }
+    return false;
+}
 
 bool IsLoopbackOrZeroV4(uint32_t ipHostOrder) {
     if (ipHostOrder == 0) return true; // 0.0.0.0
@@ -236,11 +256,12 @@ bool IsUdpSocket(SOCKET s) {
            sockType == SOCK_DGRAM;
 }
 
-bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags) {
+bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags, bool isUdp = false) {
     if (!name) return true;
     if (flags & IPC::FLAG_DIRECT_MODE) return true;
 
     bool bypassLan = (flags & IPC::FLAG_BYPASS_LAN) != 0;
+    bool protectUdpDns = isUdp && (flags & IPC::FLAG_REMOTE_DNS) != 0 && IsDnsPort53(name, namelen);
 
     if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
         const auto* sa4 = reinterpret_cast<const sockaddr_in*>(name);
@@ -248,6 +269,7 @@ bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags) {
         uint32_t ipHost = ntohl(sa4->sin_addr.s_addr);
         if (IPC::IsFakeIpv4HostOrder(ipHost)) return false;
         if (IsLoopbackOrZeroV4(ipHost)) return true;
+        if (protectUdpDns) return false;
         return bypassLan && IsPrivateOrSpecialV4(ipHost);
     }
 
@@ -262,10 +284,12 @@ bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags) {
                               static_cast<uint32_t>(b[3]);
             if (IPC::IsFakeIpv4HostOrder(ipHost)) return false;
             if (IsLoopbackOrZeroV4(ipHost)) return true;
+            if (protectUdpDns) return false;
             return bypassLan && IsPrivateOrSpecialV4(ipHost);
         }
         if (IPC::IsFakeIpv6Bytes(sa6->sin6_addr.s6_addr)) return false;
         if (IsLoopbackOrZeroV6(sa6->sin6_addr)) return true;
+        if (protectUdpDns) return false;
         return bypassLan && IsPrivateOrSpecialV6(sa6->sin6_addr);
     }
 
@@ -273,7 +297,7 @@ bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags) {
 }
 
 bool ShouldProxyUdpTarget(const sockaddr* name, int namelen, uint32_t flags) {
-    return IsUdpProxyEnabled(flags) && !ShouldBypassTarget(name, namelen, flags);
+    return IsUdpProxyEnabled(flags) && !ShouldBypassTarget(name, namelen, flags, true);
 }
 
 bool EnsureSocketBoundAndGetLocalPort(SOCKET s, int bindFamily, bool bindAnyV6, uint16_t& outPortHostOrder) {
@@ -286,7 +310,7 @@ bool EnsureSocketBoundAndGetLocalPort(SOCKET s, int bindFamily, bool bindAnyV6, 
         if (bindFamily == AF_INET) {
             sockaddr_in sa4{};
             sa4.sin_family = AF_INET;
-            sa4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            sa4.sin_addr.s_addr = htonl(INADDR_ANY);
             sa4.sin_port = 0;
             if (bind(s, reinterpret_cast<const sockaddr*>(&sa4), sizeof(sa4)) == SOCKET_ERROR) {
                 return false;
@@ -370,13 +394,13 @@ bool BuildBridgeAddress(
     return true;
 }
 
-bool TryPrepareRedirect(
+RedirectResult TryPrepareRedirect(
     SOCKET s,
     const sockaddr* name,
     int namelen,
     sockaddr_storage& outBridgeAddr,
     int& outBridgeLen) {
-    if (!name || namelen <= 0) return false;
+    if (!name || namelen <= 0 || g_config.bridgePid == 0) return RedirectResult::Bypassed;
 
     // Handle repeated non-blocking connect() polling calls cleanly
     {
@@ -385,7 +409,7 @@ bool TryPrepareRedirect(
         if (it != g_redirectedSockets.end()) {
             outBridgeAddr = it->second.bridgeAddr;
             outBridgeLen = it->second.bridgeLen;
-            return true;
+            return RedirectResult::Redirected;
         }
     }
 
@@ -394,12 +418,12 @@ bool TryPrepareRedirect(
     int optLen = sizeof(sockType);
     if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optLen) == SOCKET_ERROR ||
         sockType != SOCK_STREAM) {
-        return false;
+        return RedirectResult::Bypassed;
     }
 
     uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
     if (ShouldBypassTarget(name, namelen, flags)) {
-        return false;
+        return RedirectResult::Bypassed;
     }
 
     uint16_t portV4 = 0;
@@ -408,33 +432,37 @@ bool TryPrepareRedirect(
     bool bindAnyV6 = false;
     if (!SharedBridgeClient::GetBridgePorts(portV4, portV6) ||
         !BuildBridgeAddress(name, namelen, portV4, portV6, outBridgeAddr, outBridgeLen, natFamily, bindAnyV6)) {
-        return false;
+        return RedirectResult::Failed;
     }
 
     uint16_t localPort = 0;
     if (!EnsureSocketBoundAndGetLocalPort(s, name->sa_family, bindAnyV6, localPort)) {
-        return false;
+        return RedirectResult::Failed;
     }
 
     if (!SharedBridgeClient::RegisterNatMapping(localPort, natFamily, name)) {
-        return false;
+        return RedirectResult::Failed;
     }
 
     RedirectedSocketInfo info{};
-    int copyLen = (std::min)(namelen, static_cast<int>(sizeof(sockaddr_storage)));
+    int maxCopyLen = (name->sa_family == AF_INET)
+        ? static_cast<int>(sizeof(sockaddr_in))
+        : static_cast<int>(sizeof(sockaddr_in6));
+    int copyLen = (std::min)(namelen, maxCopyLen);
     std::memcpy(&info.origAddr, name, static_cast<size_t>(copyLen));
     info.origLen = copyLen;
     info.bridgeAddr = outBridgeAddr;
     info.bridgeLen = outBridgeLen;
+    info.localPort = localPort;
 
     {
         std::lock_guard<std::mutex> lock(g_sockMapMutex);
         g_redirectedSockets[s] = info;
     }
-    return true;
+    return RedirectResult::Redirected;
 }
 
-bool TryPrepareUdpRedirect(
+RedirectResult TryPrepareUdpRedirect(
     SOCKET s,
     const sockaddr* name,
     int namelen,
@@ -442,9 +470,10 @@ bool TryPrepareUdpRedirect(
     int& outBridgeLen,
     bool saveConnectedPeer) {
     if (!name || namelen < static_cast<int>(sizeof(name->sa_family)) ||
+        g_config.bridgePid == 0 ||
         !ShouldProxyUdpTarget(name, namelen, SharedBridgeClient::GetEffectiveFlags()) ||
         !IsUdpSocket(s)) {
-        return false;
+        return RedirectResult::Bypassed;
     }
 
     uint16_t udpV4 = 0;
@@ -453,29 +482,49 @@ bool TryPrepareUdpRedirect(
     bool bindAnyV6 = false;
     if (!SharedBridgeClient::GetBridgeUdpPorts(udpV4, udpV6) ||
         !BuildBridgeAddress(name, namelen, udpV4, udpV6, outBridgeAddr, outBridgeLen, natFamily, bindAnyV6)) {
-        return false;
+        return RedirectResult::Failed;
     }
 
     uint16_t localPort = 0;
-    if (!EnsureSocketBoundAndGetLocalPort(s, name->sa_family, bindAnyV6, localPort) ||
-        !SharedBridgeClient::RegisterNatMapping(localPort, natFamily, name, IPC::NAT_PROTO_UDP)) {
-        return false;
+    if (!EnsureSocketBoundAndGetLocalPort(s, name->sa_family, bindAnyV6, localPort)) {
+        return RedirectResult::Failed;
+    }
+
+    int origCopyLen = (name->sa_family == AF_INET) ? static_cast<int>(sizeof(sockaddr_in)) : static_cast<int>(sizeof(sockaddr_in6));
+    int clampedLen = (std::min)(namelen, origCopyLen);
+    uint64_t nowTick = GetTickCount64();
+    bool needNatRegister = true;
+    {
+        std::lock_guard<std::mutex> lock(g_sockMapMutex);
+        auto it = g_udpPeerMap.find(s);
+        if (it != g_udpPeerMap.end() &&
+            it->second.localPort == localPort &&
+            it->second.origLen == clampedLen &&
+            std::memcmp(&it->second.origAddr, name, static_cast<size_t>(clampedLen)) == 0 &&
+            (nowTick - it->second.lastNatRegisterTick) < 2000ULL) {
+            needNatRegister = false;
+        }
+    }
+
+    if (needNatRegister && !SharedBridgeClient::RegisterNatMapping(localPort, natFamily, name, IPC::NAT_PROTO_UDP)) {
+        return RedirectResult::Failed;
     }
 
     // The original and bridge addresses have the same sockaddr family.
     RedirectedSocketInfo info{};
-    int origCopyLen = (name->sa_family == AF_INET) ? static_cast<int>(sizeof(sockaddr_in)) : static_cast<int>(sizeof(sockaddr_in6));
-    info.origLen = (std::min)(namelen, origCopyLen);
+    info.origLen = clampedLen;
     std::memcpy(&info.origAddr, name, static_cast<size_t>(info.origLen));
     info.bridgeAddr = outBridgeAddr;
     info.bridgeLen = outBridgeLen;
+    info.localPort = localPort;
+    info.lastNatRegisterTick = nowTick;
 
     std::lock_guard<std::mutex> lock(g_sockMapMutex);
     g_udpPeerMap[s] = info;
     if (saveConnectedPeer) {
         g_redirectedSockets[s] = info;
     }
-    return true;
+    return RedirectResult::Redirected;
 }
 
 void RewriteUdpFromIfBridge(SOCKET s, sockaddr* from, int* fromlen) {
@@ -511,8 +560,14 @@ int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
     if (IsUdpSocket(s)) {
-        if (TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true)) {
+        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true);
+        if (res == RedirectResult::Redirected) {
             return g_TrueConnect(s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
+        }
+        if (res == RedirectResult::Failed) {
+            EmitUdpBlockedThrottled(name, namelen, "UDP redirect failed (fail-closed)");
+            WSASetLastError(WSAECONNREFUSED);
+            return SOCKET_ERROR;
         }
         const char* blockReason = nullptr;
         if (ShouldBlockUdpTarget(name, namelen, &blockReason)) {
@@ -522,8 +577,13 @@ int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
         }
         return g_TrueConnect(s, name, namelen);
     }
-    if (TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen)) {
+    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen);
+    if (res == RedirectResult::Redirected) {
         return g_TrueConnect(s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
+    }
+    if (res == RedirectResult::Failed) {
+        WSASetLastError(WSAECONNREFUSED);
+        return SOCKET_ERROR;
     }
     return g_TrueConnect(s, name, namelen);
 }
@@ -539,10 +599,16 @@ int WSAAPI HookedWSAConnect(
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
     if (IsUdpSocket(s)) {
-        if (TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true)) {
+        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true);
+        if (res == RedirectResult::Redirected) {
             return g_TrueWSAConnect(
                 s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen,
                 lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
+        }
+        if (res == RedirectResult::Failed) {
+            EmitUdpBlockedThrottled(name, namelen, "UDP redirect failed (fail-closed)");
+            WSASetLastError(WSAECONNREFUSED);
+            return SOCKET_ERROR;
         }
         const char* blockReason = nullptr;
         if (ShouldBlockUdpTarget(name, namelen, &blockReason)) {
@@ -552,7 +618,8 @@ int WSAAPI HookedWSAConnect(
         }
         return g_TrueWSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
     }
-    if (TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen)) {
+    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen);
+    if (res == RedirectResult::Redirected) {
         return g_TrueWSAConnect(
             s,
             reinterpret_cast<const sockaddr*>(&bridgeAddr),
@@ -561,6 +628,10 @@ int WSAAPI HookedWSAConnect(
             lpCalleeData,
             lpSQOS,
             lpGQOS);
+    }
+    if (res == RedirectResult::Failed) {
+        WSASetLastError(WSAECONNREFUSED);
+        return SOCKET_ERROR;
     }
     return g_TrueWSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
 }
@@ -581,7 +652,8 @@ BOOL PASCAL HookedConnectEx(
 
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
-    if (TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen)) {
+    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen);
+    if (res == RedirectResult::Redirected) {
         return realFn(
             s,
             reinterpret_cast<const sockaddr*>(&bridgeAddr),
@@ -591,7 +663,50 @@ BOOL PASCAL HookedConnectEx(
             lpdwBytesSent,
             lpOverlapped);
     }
+    if (res == RedirectResult::Failed) {
+        WSASetLastError(WSAECONNREFUSED);
+        return FALSE;
+    }
     return realFn(s, name, namelen, lpSendBuffer, dwSendDataLength, lpdwBytesSent, lpOverlapped);
+}
+
+int PASCAL HookedWSASendMsg(
+    SOCKET s,
+    LPWSAMSG lpMsg,
+    DWORD dwFlags,
+    LPDWORD lpNumberOfBytesSent,
+    LPWSAOVERLAPPED lpOverlapped,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine) {
+    LPFN_WSASENDMSG realFn = g_TrueWSASendMsg.load(std::memory_order_acquire);
+    if (!realFn) {
+        WSASetLastError(WSAEFAULT);
+        return SOCKET_ERROR;
+    }
+
+    if (lpMsg && lpMsg->name && lpMsg->namelen > 0) {
+        sockaddr_storage bridgeAddr{};
+        int bridgeLen = 0;
+        RedirectResult res = TryPrepareUdpRedirect(s, lpMsg->name, lpMsg->namelen, bridgeAddr, bridgeLen, false);
+        if (res == RedirectResult::Redirected) {
+            WSAMSG rewritten = *lpMsg;
+            rewritten.name = reinterpret_cast<LPSOCKADDR>(&bridgeAddr);
+            rewritten.namelen = bridgeLen;
+            return realFn(s, &rewritten, dwFlags, lpNumberOfBytesSent, lpOverlapped, lpCompletionRoutine);
+        }
+        if (res == RedirectResult::Failed) {
+            EmitUdpBlockedThrottled(lpMsg->name, lpMsg->namelen, "UDP redirect failed (fail-closed)");
+            WSASetLastError(WSAECONNREFUSED);
+            return SOCKET_ERROR;
+        }
+        const char* blockReason = nullptr;
+        if (ShouldBlockUdpTarget(lpMsg->name, lpMsg->namelen, &blockReason)) {
+            EmitUdpBlockedThrottled(lpMsg->name, lpMsg->namelen, blockReason);
+            WSASetLastError(WSAECONNREFUSED);
+            return SOCKET_ERROR;
+        }
+    }
+
+    return realFn(s, lpMsg, dwFlags, lpNumberOfBytesSent, lpOverlapped, lpCompletionRoutine);
 }
 
 int WSAAPI HookedWSAIoctl(
@@ -618,13 +733,20 @@ int WSAAPI HookedWSAIoctl(
     if (ret == 0 &&
         dwIoControlCode == SIO_GET_EXTENSION_FUNCTION_POINTER &&
         lpvInBuffer && cbInBuffer >= sizeof(GUID) &&
-        lpvOutBuffer && cbOutBuffer >= sizeof(LPFN_CONNECTEX)) {
+        lpvOutBuffer && cbOutBuffer >= sizeof(PVOID)) {
         static const GUID kConnectExGuid = WSAID_CONNECTEX;
+        static const GUID kWSASendMsgGuid = WSAID_WSASENDMSG;
         if (std::memcmp(lpvInBuffer, &kConnectExGuid, sizeof(GUID)) == 0) {
             auto* outFn = reinterpret_cast<LPFN_CONNECTEX*>(lpvOutBuffer);
             if (*outFn && *outFn != HookedConnectEx) {
                 g_TrueConnectEx.store(*outFn, std::memory_order_release);
                 *outFn = HookedConnectEx;
+            }
+        } else if (std::memcmp(lpvInBuffer, &kWSASendMsgGuid, sizeof(GUID)) == 0) {
+            auto* outFn = reinterpret_cast<LPFN_WSASENDMSG*>(lpvOutBuffer);
+            if (*outFn && *outFn != HookedWSASendMsg) {
+                g_TrueWSASendMsg.store(*outFn, std::memory_order_release);
+                *outFn = HookedWSASendMsg;
             }
         }
     }
@@ -738,9 +860,16 @@ int WSAAPI HookedSendTo(
     int tolen) {
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
-    if (to != nullptr && tolen > 0 &&
-        TryPrepareUdpRedirect(s, to, tolen, bridgeAddr, bridgeLen, false)) {
-        return g_TrueSendTo(s, buf, len, flags, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
+    if (to != nullptr && tolen > 0) {
+        RedirectResult res = TryPrepareUdpRedirect(s, to, tolen, bridgeAddr, bridgeLen, false);
+        if (res == RedirectResult::Redirected) {
+            return g_TrueSendTo(s, buf, len, flags, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
+        }
+        if (res == RedirectResult::Failed) {
+            EmitUdpBlockedThrottled(to, tolen, "UDP redirect failed (fail-closed)");
+            WSASetLastError(WSAECONNREFUSED);
+            return SOCKET_ERROR;
+        }
     }
     const char* blockReason = nullptr;
     if (ShouldBlockUdpTarget(to, tolen, &blockReason)) {
@@ -764,11 +893,18 @@ int WSAAPI HookedWSASendTo(
     LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine) {
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
-    if (lpTo != nullptr && iTolen > 0 &&
-        TryPrepareUdpRedirect(s, lpTo, iTolen, bridgeAddr, bridgeLen, false)) {
-        return g_TrueWSASendTo(
-            s, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags,
-            reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen, lpOverlapped, lpCompletionRoutine);
+    if (lpTo != nullptr && iTolen > 0) {
+        RedirectResult res = TryPrepareUdpRedirect(s, lpTo, iTolen, bridgeAddr, bridgeLen, false);
+        if (res == RedirectResult::Redirected) {
+            return g_TrueWSASendTo(
+                s, lpBuffers, dwBufferCount, lpNumberOfBytesSent, dwFlags,
+                reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen, lpOverlapped, lpCompletionRoutine);
+        }
+        if (res == RedirectResult::Failed) {
+            EmitUdpBlockedThrottled(lpTo, iTolen, "UDP redirect failed (fail-closed)");
+            WSASetLastError(WSAECONNREFUSED);
+            return SOCKET_ERROR;
+        }
     }
     const char* blockReason = nullptr;
     if (ShouldBlockUdpTarget(lpTo, iTolen, &blockReason)) {
@@ -810,17 +946,34 @@ int WSAAPI HookedWSARecvFrom(
     LPINT lpFromlen,
     LPWSAOVERLAPPED lpOverlapped,
     LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine) {
+    bool registered = false;
+    if (lpOverlapped && lpFrom && lpFromlen) {
+        std::lock_guard<std::mutex> lock(g_sockMapMutex);
+        if (g_pendingUdpRecvFrom.size() < kMaxPendingUdpRecvFrom) {
+            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpFrom, lpFromlen};
+            registered = true;
+        }
+    }
+
     const int ret = g_TrueWSARecvFrom(
         s, lpBuffers, dwBufferCount, lpNumberOfBytesRecvd, lpFlags,
         lpFrom, lpFromlen, lpOverlapped, lpCompletionRoutine);
     if (ret == 0) {
+        if (registered) {
+            std::lock_guard<std::mutex> lock(g_sockMapMutex);
+            auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
+            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s) {
+                g_pendingUdpRecvFrom.erase(it);
+            }
+        }
         RewriteUdpFromIfBridge(s, lpFrom, lpFromlen);
     } else if (ret == SOCKET_ERROR) {
         const DWORD err = WSAGetLastError();
-        if (err == WSA_IO_PENDING && lpOverlapped && lpFrom && lpFromlen) {
+        if (err != WSA_IO_PENDING && registered) {
             std::lock_guard<std::mutex> lock(g_sockMapMutex);
-            if (g_pendingUdpRecvFrom.size() < kMaxPendingUdpRecvFrom) {
-                g_pendingUdpRecvFrom[lpOverlapped] = {s, lpFrom, lpFromlen};
+            auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
+            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s) {
+                g_pendingUdpRecvFrom.erase(it);
             }
         }
         WSASetLastError(err);
@@ -835,16 +988,30 @@ BOOL WSAAPI HookedWSAGetOverlappedResult(
     BOOL fWait,
     LPDWORD lpdwFlags) {
     const BOOL ok = g_TrueWSAGetOverlappedResult(s, lpOverlapped, lpcbTransfer, fWait, lpdwFlags);
-    if (ok) {
-        PendingUdpRecvFrom pending{};
-        {
-            std::lock_guard<std::mutex> lock(g_sockMapMutex);
-            const auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
-            if (it == g_pendingUdpRecvFrom.end()) return ok;
+    const DWORD err = ok ? 0 : WSAGetLastError();
+
+    PendingUdpRecvFrom pending{};
+    bool shouldRewrite = false;
+    {
+        std::lock_guard<std::mutex> lock(g_sockMapMutex);
+        const auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
+        if (it == g_pendingUdpRecvFrom.end() || it->second.socket != s) {
+            if (!ok) WSASetLastError(err);
+            return ok;
+        }
+        if (ok) {
             pending = it->second;
             g_pendingUdpRecvFrom.erase(it);
+            shouldRewrite = true;
+        } else if (err != WSA_IO_INCOMPLETE) {
+            g_pendingUdpRecvFrom.erase(it);
         }
+    }
+
+    if (shouldRewrite) {
         RewriteUdpFromIfBridge(pending.socket, pending.from, pending.fromLen);
+    } else if (!ok) {
+        WSASetLastError(err);
     }
     return ok;
 }

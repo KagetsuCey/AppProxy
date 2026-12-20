@@ -81,6 +81,14 @@ bool IsMemoryWritable(const void* ptr, size_t bytes) {
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) return false;
     if (mbi.State != MEM_COMMIT) return false;
+    if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
+
+    const auto startAddr = reinterpret_cast<uintptr_t>(ptr);
+    const auto regionBase = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+    if (startAddr < regionBase || bytes > mbi.RegionSize || (startAddr - regionBase) > (mbi.RegionSize - bytes)) {
+        return false;
+    }
+
     DWORD prot = mbi.Protect & 0xFF;
     return prot == PAGE_READWRITE ||
            prot == PAGE_WRITECOPY ||
@@ -257,7 +265,7 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!g_TrueCreateProcessW(
+    if (!g_TrueCreateProcessW || !g_TrueCreateProcessW(
             helperExe.c_str(),
             cmdLine,
             nullptr,
@@ -358,8 +366,13 @@ std::vector<wchar_t> CloneEnvironmentWithAppProxy(LPVOID lpEnvironment, bool isU
         const char* p = static_cast<const char*>(lpEnvironment);
         while (*p != '\0') {
             std::string entryA(p);
-            std::wstring entryW = Utf8ToWide(entryA.c_str());
-            if (!startsWithKey(entryW)) {
+            int wlen = MultiByteToWideChar(CP_ACP, 0, entryA.c_str(), static_cast<int>(entryA.size()), nullptr, 0);
+            std::wstring entryW;
+            if (wlen > 0) {
+                entryW.resize(static_cast<size_t>(wlen));
+                MultiByteToWideChar(CP_ACP, 0, entryA.c_str(), static_cast<int>(entryA.size()), entryW.data(), wlen);
+            }
+            if (!entryW.empty() && !startsWithKey(entryW)) {
                 result.insert(result.end(), entryW.begin(), entryW.end());
                 result.push_back(L'\0');
             }
@@ -608,6 +621,23 @@ DWORD WINAPI HookedResumeThread(HANDLE hThread) {
     bool found = false;
     {
         std::lock_guard<std::mutex> lock(g_pendingChildrenMutex);
+        if (g_pendingChildren.size() > 64) {
+            for (auto pit = g_pendingChildren.begin(); pit != g_pendingChildren.end(); ) {
+                DWORD exitCode = 0;
+                HANDLE hCheck = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pit->second.pid);
+                if (!hCheck) {
+                    pit = g_pendingChildren.erase(pit);
+                    continue;
+                }
+                bool alive = GetExitCodeProcess(hCheck, &exitCode) && exitCode == STILL_ACTIVE;
+                CloseHandle(hCheck);
+                if (!alive) {
+                    pit = g_pendingChildren.erase(pit);
+                } else {
+                    ++pit;
+                }
+            }
+        }
         auto it = g_pendingChildren.find(hThread);
         if (it != g_pendingChildren.end()) {
             child = it->second;
@@ -617,18 +647,21 @@ DWORD WINAPI HookedResumeThread(HANDLE hThread) {
     }
 
     if (found && child.pid != 0) {
-        HANDLE hProc = OpenProcess(
-            PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
-                PROCESS_QUERY_INFORMATION | PROCESS_CREATE_THREAD | SYNCHRONIZE,
-            FALSE,
-            child.pid);
-        if (hProc) {
-            InjectChildProcess(hProc, hThread, child.pid, child.tid);
-            CloseHandle(hProc);
+        DWORD actualTid = GetThreadId(hThread);
+        if (actualTid != 0 && actualTid == child.tid) {
+            HANDLE hProc = OpenProcess(
+                PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
+                    PROCESS_QUERY_INFORMATION | PROCESS_CREATE_THREAD | SYNCHRONIZE,
+                FALSE,
+                child.pid);
+            if (hProc) {
+                InjectChildProcess(hProc, hThread, child.pid, child.tid);
+                CloseHandle(hProc);
+            }
         }
     }
 
-    return g_TrueResumeThread(hThread);
+    return g_TrueResumeThread ? g_TrueResumeThread(hThread) : static_cast<DWORD>(-1);
 }
 
 HMODULE WINAPI HookedLoadLibraryW(LPCWSTR lpLibFileName) {
@@ -780,19 +813,24 @@ void TryInstallLateHooks(bool enableImmediately) {
     }
 
     bool needEnable = false;
+    bool installedNet = false;
+    bool installedDns = false;
+    bool installedAdvapi = false;
+    bool installedWinHttp = false;
+    bool installedWinInet = false;
 
     if (!g_netHooksReady.load(std::memory_order_relaxed) && GetModuleHandleW(L"ws2_32.dll")) {
         if (InstallNetworkHooks()) {
             needEnable = true;
         }
-        g_netHooksReady.store(true, std::memory_order_release);
+        installedNet = true;
     }
 
     if (!g_dnsHooksReady.load(std::memory_order_relaxed) && GetModuleHandleW(L"ws2_32.dll")) {
         if (InstallDnsHooks()) {
             needEnable = true;
         }
-        g_dnsHooksReady.store(true, std::memory_order_release);
+        installedDns = true;
     }
 
     if (!g_advapiHooksReady.load(std::memory_order_relaxed) && GetModuleHandleW(L"advapi32.dll")) {
@@ -804,26 +842,32 @@ void TryInstallLateHooks(bool enableImmediately) {
         if (st == MH_OK) {
             needEnable = true;
         }
-        g_advapiHooksReady.store(true, std::memory_order_release);
+        installedAdvapi = true;
     }
 
     if (ignoreSysProxy && !g_winHttpHooksReady.load(std::memory_order_relaxed) && GetModuleHandleW(L"winhttp.dll")) {
         if (InstallWinHttpHooks()) {
             needEnable = true;
         }
-        g_winHttpHooksReady.store(true, std::memory_order_release);
+        installedWinHttp = true;
     }
 
     if (ignoreSysProxy && !g_winInetHooksReady.load(std::memory_order_relaxed) && GetModuleHandleW(L"wininet.dll")) {
         if (InstallWinInetHooks()) {
             needEnable = true;
         }
-        g_winInetHooksReady.store(true, std::memory_order_release);
+        installedWinInet = true;
     }
 
     if (enableImmediately && needEnable) {
         MH_EnableHook(MH_ALL_HOOKS);
     }
+
+    if (installedNet) g_netHooksReady.store(true, std::memory_order_release);
+    if (installedDns) g_dnsHooksReady.store(true, std::memory_order_release);
+    if (installedAdvapi) g_advapiHooksReady.store(true, std::memory_order_release);
+    if (installedWinHttp) g_winHttpHooksReady.store(true, std::memory_order_release);
+    if (installedWinInet) g_winInetHooksReady.store(true, std::memory_order_release);
 }
 
 void CleanupProcessHooks() {

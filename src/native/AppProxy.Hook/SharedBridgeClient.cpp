@@ -2,6 +2,7 @@
 #include "LogProtocol.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <deque>
@@ -16,6 +17,8 @@ std::mutex g_shmMutex;
 HANDLE g_hMapFile = nullptr;
 HANDLE g_hNamedMutex = nullptr;
 IPC::SharedState* g_shared = nullptr;
+std::atomic<IPC::SharedState*> g_sharedAtomic{nullptr};
+std::atomic<int> g_cachedSessionSlot{-1};
 bool g_abiMismatchLogged = false;
 
 std::mutex g_fakeCacheMutex;
@@ -91,6 +94,13 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
         }
 
         if (hPipe == INVALID_HANDLE_VALUE) {
+            if (!g_shuttingDown.load(std::memory_order_acquire)) {
+                if (g_logEvent) {
+                    WaitForSingleObject(g_logEvent, 150);
+                } else {
+                    Sleep(150);
+                }
+            }
             continue;
         }
 
@@ -114,6 +124,9 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
 
 bool SharedBridgeClient::EnsureConnected() {
     if (g_config.bridgePid == 0) return false;
+    if (g_sharedAtomic.load(std::memory_order_acquire) != nullptr) {
+        return true;
+    }
     std::string abiError;
     {
         std::lock_guard<std::mutex> lock(g_shmMutex);
@@ -128,7 +141,7 @@ bool SharedBridgeClient::EnsureConnected() {
         if (!g_hMapFile) {
             wchar_t mapName[128]{};
             swprintf_s(mapName, L"%s%u", IPC::kSharedMemoryPrefixW, g_config.bridgePid);
-            g_hMapFile = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, mapName);
+            g_hMapFile = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, mapName);
             if (!g_hMapFile) {
                 return false;
             }
@@ -136,7 +149,7 @@ bool SharedBridgeClient::EnsureConnected() {
 
         if (!g_shared) {
             g_shared = static_cast<IPC::SharedState*>(
-                MapViewOfFile(g_hMapFile, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(IPC::SharedState)));
+                MapViewOfFile(g_hMapFile, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(IPC::SharedState)));
             if (!g_shared) {
                 DWORD err = GetLastError();
                 CloseHandle(g_hMapFile);
@@ -187,6 +200,15 @@ bool SharedBridgeClient::EnsureConnected() {
                     swprintf_s(mutexName, L"%s%u", IPC::kMutexPrefixW, g_config.bridgePid);
                     g_hNamedMutex = OpenMutexW(SYNCHRONIZE, FALSE, mutexName);
                 }
+                if (!g_hNamedMutex) {
+                    UnmapViewOfFile(g_shared);
+                    g_shared = nullptr;
+                    g_sharedAtomic.store(nullptr, std::memory_order_release);
+                    CloseHandle(g_hMapFile);
+                    g_hMapFile = nullptr;
+                    return false;
+                }
+                g_sharedAtomic.store(g_shared, std::memory_order_release);
                 return true;
             }
         }
@@ -200,28 +222,44 @@ bool SharedBridgeClient::EnsureConnected() {
 
 bool SharedBridgeClient::GetBridgePorts(uint16_t& outPortV4, uint16_t& outPortV6) {
     if (!EnsureConnected()) return false;
-    outPortV4 = g_shared->bridgePortV4;
-    outPortV6 = g_shared->bridgePortV6;
+    const IPC::SharedState* shared = g_sharedAtomic.load(std::memory_order_acquire);
+    if (!shared) return false;
+    outPortV4 = shared->bridgePortV4;
+    outPortV6 = shared->bridgePortV6;
     return outPortV4 != 0 || outPortV6 != 0;
 }
 
 bool SharedBridgeClient::GetBridgeUdpPorts(uint16_t& outUdpPortV4, uint16_t& outUdpPortV6) {
     if (!EnsureConnected()) return false;
-    outUdpPortV4 = g_shared->bridgeUdpPortV4;
-    outUdpPortV6 = g_shared->bridgeUdpPortV6;
+    const IPC::SharedState* shared = g_sharedAtomic.load(std::memory_order_acquire);
+    if (!shared) return false;
+    outUdpPortV4 = shared->bridgeUdpPortV4;
+    outUdpPortV6 = shared->bridgeUdpPortV6;
     return outUdpPortV4 != 0 || outUdpPortV6 != 0;
 }
 
 uint32_t SharedBridgeClient::GetEffectiveFlags() {
     uint32_t flags = g_config.flags;
     if (!EnsureConnected()) return flags;
+    const IPC::SharedState* shared = g_sharedAtomic.load(std::memory_order_acquire);
+    if (!shared) return flags;
 
-    for (uint32_t i = 0; i < IPC::kMaxSessions; ++i) {
-        const auto& s = g_shared->sessions[i];
+    int cachedSlot = g_cachedSessionSlot.load(std::memory_order_relaxed);
+    if (cachedSlot >= 0 && static_cast<uint32_t>(cachedSlot) < IPC::kMaxSessions) {
+        const auto& s = shared->sessions[cachedSlot];
         if (s.active && s.sessionId == g_config.sessionId) {
             return s.flags;
         }
     }
+
+    for (uint32_t i = 0; i < IPC::kMaxSessions; ++i) {
+        const auto& s = shared->sessions[i];
+        if (s.active && s.sessionId == g_config.sessionId) {
+            g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
+            return s.flags;
+        }
+    }
+    g_cachedSessionSlot.store(-1, std::memory_order_relaxed);
     return flags;
 }
 
@@ -240,14 +278,19 @@ uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {
         }
     }
 
-    if (!EnsureConnected()) return 0;
+    if (!EnsureConnected() || !g_hNamedMutex) return 0;
 
-    DWORD waitRes = g_hNamedMutex ? WaitForSingleObject(g_hNamedMutex, 500) : WAIT_OBJECT_0;
+    DWORD waitRes = WaitForSingleObject(g_hNamedMutex, 500);
     if (waitRes != WAIT_OBJECT_0 && waitRes != WAIT_ABANDONED) {
         return 0;
     }
 
     uint32_t nowTick = GetTickCount();
+
+    auto DomainMatchesBounded = [](const char (&slotDomain)[sizeof(IPC::FakeIpEntry::domain)], const std::string& target) -> bool {
+        size_t slotLen = strnlen(slotDomain, sizeof(slotDomain));
+        return slotLen == target.size() && _strnicmp(slotDomain, target.c_str(), slotLen) == 0;
+    };
 
     // O(1) cross-process coherence check on local cache hit: verifies the shared slot
     // still belongs to this domain (guarding against ring-buffer wrap-around eviction).
@@ -256,11 +299,9 @@ uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {
         if (cachedSlot < IPC::kMaxFakeIps) {
             auto& cachedEntry = g_shared->fakeIps[cachedSlot];
             if (cachedEntry.fakeIpHostOrder == cachedIp &&
-                _stricmp(cachedEntry.domain, norm.c_str()) == 0) {
+                DomainMatchesBounded(cachedEntry.domain, norm)) {
                 cachedEntry.lastUsedTick = nowTick;
-                if (g_hNamedMutex) {
-                    ReleaseMutex(g_hNamedMutex);
-                }
+                ReleaseMutex(g_hNamedMutex);
                 return cachedIp;
             }
         }
@@ -274,7 +315,7 @@ uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {
     for (uint32_t i = 0; i < IPC::kMaxFakeIps; ++i) {
         auto& entry = g_shared->fakeIps[i];
         if (entry.fakeIpHostOrder == 0) break;
-        if (_stricmp(entry.domain, norm.c_str()) == 0) {
+        if (DomainMatchesBounded(entry.domain, norm)) {
             entry.lastUsedTick = nowTick;
             resultIp = entry.fakeIpHostOrder;
             break;
@@ -405,7 +446,10 @@ bool SharedBridgeClient::RegisterNatMapping(
         return false;
     }
 
-    DWORD waitRes = g_hNamedMutex ? WaitForSingleObject(g_hNamedMutex, 250) : WAIT_OBJECT_0;
+    if (!g_hNamedMutex) {
+        return false;
+    }
+    DWORD waitRes = WaitForSingleObject(g_hNamedMutex, 250);
     if (waitRes != WAIT_OBJECT_0 && waitRes != WAIT_ABANDONED) {
         return false;
     }
@@ -414,9 +458,7 @@ bool SharedBridgeClient::RegisterNatMapping(
     g_shared->nextNatSlot = (slot + 1) % IPC::kMaxNatSlots;
     g_shared->natTable[slot] = entry;
 
-    if (g_hNamedMutex) {
-        ReleaseMutex(g_hNamedMutex);
-    }
+    ReleaseMutex(g_hNamedMutex);
     return true;
 }
 
@@ -457,35 +499,14 @@ void SharedBridgeClient::EmitLogEvent(const char* eventType, const std::string& 
     }
 }
 
-void SharedBridgeClient::Shutdown(bool processTerminating) {
+void SharedBridgeClient::Shutdown(bool /*processTerminating*/) {
     g_shuttingDown.store(true, std::memory_order_release);
     if (g_logEvent) {
         SetEvent(g_logEvent);
     }
-    if (!processTerminating && g_logThread) {
-        WaitForSingleObject(g_logThread, 500);
-        CloseHandle(g_logThread);
-        g_logThread = nullptr;
-    }
-    if (!processTerminating) {
-        std::lock_guard<std::mutex> lock(g_shmMutex);
-        if (g_shared) {
-            UnmapViewOfFile(g_shared);
-            g_shared = nullptr;
-        }
-        if (g_hMapFile) {
-            CloseHandle(g_hMapFile);
-            g_hMapFile = nullptr;
-        }
-        if (g_hNamedMutex) {
-            CloseHandle(g_hNamedMutex);
-            g_hNamedMutex = nullptr;
-        }
-        if (g_logEvent) {
-            CloseHandle(g_logEvent);
-            g_logEvent = nullptr;
-        }
-    }
+    // Never WaitForSingleObject on g_logThread or close/unmap shared resources here:
+    // Shutdown runs inside DllMain(DLL_PROCESS_DETACH) under the OS loader lock, and
+    // the hook DLL is pinned in memory until process exit where the OS reclaims handles.
 }
 
 } // namespace AppProxy::Hook

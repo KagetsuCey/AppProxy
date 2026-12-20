@@ -158,7 +158,10 @@ DWORD WINAPI HookedWinHttpReadProxySettings(
         if (g_WinHttpFreeProxySettings) {
             g_WinHttpFreeProxySettings(pWinHttpProxySettings);
         }
-        std::memset(pWinHttpProxySettings, 0, sizeof(*pWinHttpProxySettings));
+        size_t clearSize = structSize != 0 && structSize <= sizeof(*pWinHttpProxySettings)
+            ? static_cast<size_t>(structSize)
+            : sizeof(*pWinHttpProxySettings);
+        std::memset(pWinHttpProxySettings, 0, clearSize);
         pWinHttpProxySettings->dwStructSize = structSize != 0 ? structSize : sizeof(WINHTTP_PROXY_SETTINGS);
         pWinHttpProxySettings->dwCurrentSettingsVersion = settingsVer;
         pWinHttpProxySettings->dwFlags = WINHTTP_PROXY_TYPE_DIRECT;

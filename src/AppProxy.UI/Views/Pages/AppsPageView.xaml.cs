@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using AppProxy.UI.Services;
 using AppProxy.UI.ViewModels;
+using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace AppProxy.UI.Views.Pages;
 
@@ -21,19 +23,109 @@ public partial class AppsPageView : UserControl
     private static AppProfile? FindOwnerApp(MainViewModel vm, BrowserAccountProfile account) =>
         vm.Apps.FirstOrDefault(a => a.BrowserAccounts.Contains(account));
 
-    private void OnAddAppClick(object sender, RoutedEventArgs e)
+    internal void PopulateAppActionsMenu(ContextMenu menu, MainViewModel vm, AppProfile app)
     {
-        if (ViewModel is not { } vm) return;
-        var dlg = new AppEditDialog(null, vm.Proxies) { Owner = OwnerWindow };
-        if (dlg.ShowDialog() == true)
+        menu.Items.Clear();
+
+        if (!app.RequiresBrowserAccount)
         {
-            vm.AddOrUpdateApp(dlg.ResultApp);
+            ActionMenuHelper.AddCommand(menu, "启动代理", SymbolRegular.Play24, vm.LaunchAppCommand, app);
         }
+
+        if (app.SupportsBrowserAccounts)
+        {
+            ActionMenuHelper.AddAction(menu, "添加账户", SymbolRegular.Add24, () => OpenAddBrowserAccountDialog(vm, app));
+        }
+
+        if (app.CanToggleBrowserAccounts)
+        {
+            ActionMenuHelper.AddCommand(
+                menu,
+                app.IsBrowserAccountsExpanded ? "收起账户列表" : "展开账户列表",
+                app.IsBrowserAccountsExpanded ? SymbolRegular.ChevronUp20 : SymbolRegular.ChevronDown20,
+                vm.ToggleBrowserAccountsExpandedCommand,
+                app);
+        }
+
+        if (menu.Items.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+        }
+
+        if (!app.RequiresBrowserAccount)
+        {
+            ActionMenuHelper.AddCommand(menu, "创建桌面快捷方式", SymbolRegular.Desktop24, vm.CreateDesktopShortcutCommand, app);
+        }
+
+        ActionMenuHelper.AddCommand(
+            menu,
+            app.IsPinned ? "取消置顶" : "置顶到列表顶部",
+            app.IsPinned ? SymbolRegular.PinOff20 : SymbolRegular.Pin20,
+            vm.TogglePinAppCommand,
+            app);
+        ActionMenuHelper.AddAction(menu, "编辑应用配置", SymbolRegular.Edit24, () => OpenEditAppDialog(vm, app));
+
+        menu.Items.Add(new Separator());
+        ActionMenuHelper.AddCommand(menu, "删除应用", SymbolRegular.Delete24, vm.DeleteAppCommand, app, isDanger: true);
     }
 
-    private void OnEditAppClick(object sender, RoutedEventArgs e)
+    internal void PopulateBrowserAccountActionsMenu(ContextMenu menu, MainViewModel vm, BrowserAccountProfile account)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not AppProfile app) return;
+        menu.Items.Clear();
+
+        ActionMenuHelper.AddAction(menu, "启动该账户", SymbolRegular.Play24, () => _ = LaunchBrowserAccountFromMenuAsync(vm, account));
+        menu.Items.Add(new Separator());
+        ActionMenuHelper.AddAction(menu, "创建桌面快捷方式", SymbolRegular.Desktop24, () => CreateBrowserAccountShortcut(vm, account));
+        ActionMenuHelper.AddAction(menu, "打开数据目录", SymbolRegular.FolderOpen24, () => OpenBrowserAccountDir(vm, account));
+        ActionMenuHelper.AddAction(menu, "编辑账户", SymbolRegular.Edit24, () => OpenEditBrowserAccountDialog(vm, account));
+        menu.Items.Add(new Separator());
+        ActionMenuHelper.AddAction(menu, "删除账户", SymbolRegular.Delete24, () => ConfirmAndDeleteBrowserAccount(vm, account), isDanger: true);
+    }
+
+    private void OnAppActionsMenuButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not FrameworkElement button || button.DataContext is not AppProfile app) return;
+        var menu = new ContextMenu();
+        PopulateAppActionsMenu(menu, vm, app);
+        ActionMenuHelper.OpenDropDownMenu(button, menu);
+    }
+
+    private void OnAppItemContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not FrameworkElement element) return;
+        if (!ActionMenuHelper.IsNearestContextMenuOwner(element, e.OriginalSource)) return;
+        if (ViewModel is not { } vm || element.DataContext is not AppProfile app)
+        {
+            e.Handled = true;
+            return;
+        }
+        ContextMenu menu = element.ContextMenu ??= new ContextMenu();
+        PopulateAppActionsMenu(menu, vm, app);
+    }
+
+    private void OnBrowserAccountActionsMenuButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || sender is not FrameworkElement button || button.DataContext is not BrowserAccountProfile account) return;
+        var menu = new ContextMenu();
+        PopulateBrowserAccountActionsMenu(menu, vm, account);
+        ActionMenuHelper.OpenDropDownMenu(button, menu);
+    }
+
+    private void OnBrowserAccountContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not FrameworkElement element) return;
+        if (!ActionMenuHelper.IsNearestContextMenuOwner(element, e.OriginalSource)) return;
+        if (ViewModel is not { } vm || element.DataContext is not BrowserAccountProfile account)
+        {
+            e.Handled = true;
+            return;
+        }
+        ContextMenu menu = element.ContextMenu ??= new ContextMenu();
+        PopulateBrowserAccountActionsMenu(menu, vm, account);
+    }
+
+    private void OpenEditAppDialog(MainViewModel vm, AppProfile app)
+    {
         var dlg = new AppEditDialog(app, vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
@@ -41,20 +133,8 @@ public partial class AppsPageView : UserControl
         }
     }
 
-    private void OnQuickProxyChanged(object sender, SelectionChangedEventArgs e)
+    private void OpenAddBrowserAccountDialog(MainViewModel vm, AppProfile app)
     {
-        if (!IsLoaded || ViewModel is not { } vm || vm.IsRefreshingProxyChoices) return;
-        if (sender is not ComboBox combo || !combo.IsLoaded) return;
-        if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
-        if (combo.DataContext is AppProfile app)
-        {
-            vm.OnAppQuickProxyChanged(app);
-        }
-    }
-
-    private void OnAddBrowserAccountClick(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not AppProfile app) return;
         var dlg = new BrowserAccountEditDialog(app, null, vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
@@ -62,9 +142,8 @@ public partial class AppsPageView : UserControl
         }
     }
 
-    private void OnEditBrowserAccountClick(object sender, RoutedEventArgs e)
+    private void OpenEditBrowserAccountDialog(MainViewModel vm, BrowserAccountProfile account)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
         AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
@@ -75,9 +154,8 @@ public partial class AppsPageView : UserControl
         }
     }
 
-    private void OnDeleteBrowserAccountClick(object sender, RoutedEventArgs e)
+    private void ConfirmAndDeleteBrowserAccount(MainViewModel vm, BrowserAccountProfile account)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
         AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
@@ -123,31 +201,73 @@ public partial class AppsPageView : UserControl
         vm.DeleteBrowserAccount(owner, account, deleteProfileData);
     }
 
-    private async void OnLaunchBrowserAccountClick(object sender, RoutedEventArgs e)
+    private async Task LaunchBrowserAccountFromMenuAsync(MainViewModel vm, BrowserAccountProfile account)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        try
+        {
+            await LaunchBrowserAccountAsync(vm, account);
+        }
+        catch (Exception ex)
+        {
+            vm.StatusMessage = $"启动浏览器账户失败：{ex.Message}";
+        }
+    }
+
+    private async Task LaunchBrowserAccountAsync(MainViewModel vm, BrowserAccountProfile account)
+    {
         AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
         await vm.LaunchBrowserAccountAsync(owner, account);
     }
 
-    private void OnCreateBrowserAccountShortcutClick(object sender, RoutedEventArgs e)
+    private void CreateBrowserAccountShortcut(MainViewModel vm, BrowserAccountProfile account)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
         AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
         vm.CreateBrowserAccountDesktopShortcut(owner, account);
     }
 
-    private void OnOpenBrowserAccountDirClick(object sender, RoutedEventArgs e)
+    private void OpenBrowserAccountDir(MainViewModel vm, BrowserAccountProfile account)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
         AppProfile? owner = FindOwnerApp(vm, account);
         if (owner is null) return;
 
         vm.OpenBrowserAccountProfileDir(owner, account);
+    }
+
+    private void OnAddAppClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+        var dlg = new AppEditDialog(null, vm.Proxies) { Owner = OwnerWindow };
+        if (dlg.ShowDialog() == true)
+        {
+            vm.AddOrUpdateApp(dlg.ResultApp);
+        }
+    }
+
+    private void OnQuickProxyChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || ViewModel is not { } vm || vm.IsRefreshingProxyChoices) return;
+        if (sender is not ComboBox combo || !combo.IsLoaded) return;
+        if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
+        if (combo.DataContext is AppProfile app)
+        {
+            vm.OnAppQuickProxyChanged(app);
+        }
+    }
+
+    private void OnAddBrowserAccountClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not AppProfile app) return;
+        OpenAddBrowserAccountDialog(vm, app);
+    }
+
+    private async void OnLaunchBrowserAccountClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not BrowserAccountProfile account) return;
+        await LaunchBrowserAccountFromMenuAsync(vm, account);
     }
 
     private void OnBrowserAccountProxyChanged(object sender, SelectionChangedEventArgs e)

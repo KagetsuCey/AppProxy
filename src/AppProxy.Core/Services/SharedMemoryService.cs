@@ -37,11 +37,21 @@ public sealed class SharedMemoryService : IDisposable
     public SharedMemoryService(uint? bridgeIdOverride = null)
     {
         _bridgeId = bridgeIdOverride ?? (uint)Environment.ProcessId;
-        _mutex = new Mutex(false, $"{SharedLayoutConstants.MutexPrefix}{_bridgeId}");
-        _mmf = MemoryMappedFile.CreateNew($"{SharedLayoutConstants.SharedMemoryPrefix}{_bridgeId}", TotalSharedBytes);
-        _view = _mmf.CreateViewAccessor(0, TotalSharedBytes, MemoryMappedFileAccess.ReadWrite);
+        try
+        {
+            _mutex = new Mutex(false, $"{SharedLayoutConstants.MutexPrefix}{_bridgeId}");
+            _mmf = MemoryMappedFile.CreateNew($"{SharedLayoutConstants.SharedMemoryPrefix}{_bridgeId}", TotalSharedBytes);
+            _view = _mmf.CreateViewAccessor(0, TotalSharedBytes, MemoryMappedFileAccess.ReadWrite);
 
-        InitializeHeader();
+            InitializeHeader();
+        }
+        catch
+        {
+            try { _view?.Dispose(); } catch { }
+            try { _mmf?.Dispose(); } catch { }
+            try { _mutex?.Dispose(); } catch { }
+            throw;
+        }
     }
 
     private void InitializeHeader()
@@ -63,7 +73,7 @@ public sealed class SharedMemoryService : IDisposable
                 NextNatSlot = 0
             };
             WriteStruct(0, ref header);
-        });
+        }, throwOnTimeout: true);
     }
 
     public NativeSharedHeader ReadHeaderForTest()
@@ -91,7 +101,7 @@ public sealed class SharedMemoryService : IDisposable
             header.BridgePortV4 = portV4;
             header.BridgePortV6 = portV6;
             WriteStruct(0, ref header);
-        });
+        }, throwOnTimeout: true);
     }
 
     public void SetBridgeUdpPorts(ushort udpPortV4, ushort udpPortV6)
@@ -102,7 +112,7 @@ public sealed class SharedMemoryService : IDisposable
             header.BridgeUdpPortV4 = udpPortV4;
             header.BridgeUdpPortV6 = udpPortV6;
             WriteStruct(0, ref header);
-        });
+        }, throwOnTimeout: true);
     }
 
     public void RegisterSession(uint sessionId, NativeSessionFlags flags)
@@ -134,7 +144,7 @@ public sealed class SharedMemoryService : IDisposable
                 Active = 1
             };
             WriteStruct(SessionOffset(slot), ref target);
-        });
+        }, throwOnTimeout: true);
     }
 
     public void UnregisterSession(uint sessionId)
@@ -233,7 +243,8 @@ public sealed class SharedMemoryService : IDisposable
                 if (!protocolMatches) continue;
                 if (nowMs > entry.TimestampMs && (nowMs - entry.TimestampMs) > 60_000) continue;
 
-                byte[] addrBytes = ExtractNatTargetAddr(entry);
+                Span<byte> addrBytes = stackalloc byte[SharedLayoutConstants.NatTargetAddrBytes];
+                CopyNatTargetAddr(entry, addrBytes);
                 result = ResolveTarget(
                     entry.SessionId,
                     entry.Pid,
@@ -253,7 +264,7 @@ public sealed class SharedMemoryService : IDisposable
         uint pid,
         byte ipFamily,
         NativeTargetAddrType targetType,
-        byte[] addrBytes,
+        ReadOnlySpan<byte> addrBytes,
         ushort targetPort)
     {
         if (targetType == NativeTargetAddrType.FakeIp)
@@ -345,26 +356,23 @@ public sealed class SharedMemoryService : IDisposable
         return entry;
     }
 
-    private static unsafe byte[] ExtractNatTargetAddr(in NativeNatEntry entry)
+    private static unsafe void CopyNatTargetAddr(in NativeNatEntry entry, Span<byte> destination)
     {
-        byte[] addrBytes = new byte[SharedLayoutConstants.NatTargetAddrBytes];
         fixed (byte* src = entry.TargetAddr)
         {
-            Marshal.Copy((IntPtr)src, addrBytes, 0, SharedLayoutConstants.NatTargetAddrBytes);
+            new ReadOnlySpan<byte>(src, SharedLayoutConstants.NatTargetAddrBytes).CopyTo(destination);
         }
-        return addrBytes;
     }
 
     private static unsafe string? ExtractFakeIpDomain(in NativeFakeIpEntry entry)
     {
-        byte[] buf = new byte[SharedLayoutConstants.FakeIpDomainMaxBytes];
         fixed (byte* src = entry.Domain)
         {
-            Marshal.Copy((IntPtr)src, buf, 0, SharedLayoutConstants.FakeIpDomainMaxBytes);
+            var span = new ReadOnlySpan<byte>(src, SharedLayoutConstants.FakeIpDomainMaxBytes);
+            int len = span.IndexOf((byte)0);
+            if (len < 0) len = SharedLayoutConstants.FakeIpDomainMaxBytes;
+            return len == 0 ? null : Encoding.UTF8.GetString(span[..len]);
         }
-        int len = Array.IndexOf(buf, (byte)0);
-        if (len < 0) len = SharedLayoutConstants.FakeIpDomainMaxBytes;
-        return len == 0 ? null : Encoding.UTF8.GetString(buf, 0, len);
     }
 
     private static long SessionOffset(int index) =>
@@ -387,7 +395,7 @@ public sealed class SharedMemoryService : IDisposable
         _view.Write(offset, ref value);
     }
 
-    private void WithMutex(Action action)
+    private void WithMutex(Action action, bool throwOnTimeout = false)
     {
         bool acquired = false;
         try
@@ -399,7 +407,14 @@ public sealed class SharedMemoryService : IDisposable
             acquired = true;
         }
 
-        if (!acquired) return;
+        if (!acquired)
+        {
+            if (throwOnTimeout)
+            {
+                throw new TimeoutException($"Timed out acquiring shared memory mutex for bridge {_bridgeId}.");
+            }
+            return;
+        }
         try
         {
             action();

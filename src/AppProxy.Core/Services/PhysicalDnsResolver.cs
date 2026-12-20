@@ -26,7 +26,10 @@ public static class PhysicalDnsResolver
         (IPAddress.Parse("8.8.8.8"), "dns.google")
     ];
 
+    private const int MaxCacheEntries = 512;
     private static readonly ConcurrentDictionary<(string Host, int IfV4, int IfV6), CachedDnsEntry> Cache = new();
+
+    internal static int CacheCount => Cache.Count;
 
     public static bool IsFakeIp(IPAddress ip)
     {
@@ -153,11 +156,40 @@ public static class PhysicalDnsResolver
         if (filtered.Length > 0)
         {
             int clampedTtl = Math.Clamp(minTtl, 30, 300);
-            Cache[cacheKey] = new CachedDnsEntry(filtered, DateTime.UtcNow.AddSeconds(clampedTtl), epoch);
+            StoreCacheEntry(cacheKey, new CachedDnsEntry(filtered, DateTime.UtcNow.AddSeconds(clampedTtl), epoch), epoch);
             return filtered;
         }
 
         throw new SocketException((int)SocketError.HostNotFound);
+    }
+
+    private static void StoreCacheEntry((string Host, int IfV4, int IfV6) key, CachedDnsEntry entry, long currentEpoch)
+    {
+        if (Cache.Count >= MaxCacheEntries)
+        {
+            DateTime now = DateTime.UtcNow;
+            foreach (var kv in Cache)
+            {
+                if (kv.Value.NetworkEpoch != currentEpoch || now >= kv.Value.ExpiresUtc)
+                {
+                    Cache.TryRemove(kv.Key, out _);
+                }
+            }
+
+            if (Cache.Count >= MaxCacheEntries)
+            {
+                foreach (var oldKey in Cache
+                    .OrderBy(kv => kv.Value.ExpiresUtc)
+                    .Take(Math.Max(1, Cache.Count - MaxCacheEntries + 1))
+                    .Select(kv => kv.Key)
+                    .ToArray())
+                {
+                    Cache.TryRemove(oldKey, out _);
+                }
+            }
+        }
+
+        Cache[key] = entry;
     }
 
     private static IPAddress[] FilterForOutboundCapabilities(
@@ -196,46 +228,74 @@ public static class PhysicalDnsResolver
         {
             if (ct.IsCancellationRequested) break;
 
-            try
+            using var endpointCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            endpointCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+
+            Task<(IReadOnlyList<IPAddress> Addresses, int MinTtl)> v4Task = TryQueryDohSafeAsync(
+                serverIp, sniHost, domain, qtype: 1, outbound, endpointCts.Token, ct);
+            Task<(IReadOnlyList<IPAddress> Addresses, int MinTtl)>? v6Task = outbound.HasUsableIPv6
+                ? TryQueryDohSafeAsync(serverIp, sniHost, domain, qtype: 28, outbound, endpointCts.Token, ct)
+                : null;
+
+            if (v6Task is not null)
             {
-                using var endpointCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                endpointCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+                await Task.WhenAll(v4Task, v6Task);
+            }
 
-                var (v4Addrs, v4Ttl) = await QueryDohSingleRecordAsync(
-                    serverIp, sniHost, domain, qtype: 1, outbound, endpointCts.Token);
-                if (v4Addrs.Count > 0)
+            var (v4Addrs, v4Ttl) = await v4Task;
+            var seen = new HashSet<IPAddress>();
+            if (v4Addrs.Count > 0)
+            {
+                foreach (IPAddress ip in v4Addrs)
                 {
-                    results.AddRange(v4Addrs);
-                    minTtl = Math.Min(minTtl, v4Ttl);
+                    if (seen.Add(ip)) results.Add(ip);
                 }
+                minTtl = Math.Min(minTtl, v4Ttl);
+            }
 
-                if (outbound.HasUsableIPv6)
+            if (v6Task is not null)
+            {
+                var (v6Addrs, v6Ttl) = await v6Task;
+                if (v6Addrs.Count > 0)
                 {
-                    var (v6Addrs, v6Ttl) = await QueryDohSingleRecordAsync(
-                        serverIp, sniHost, domain, qtype: 28, outbound, endpointCts.Token);
-                    if (v6Addrs.Count > 0)
+                    foreach (IPAddress ip in v6Addrs)
                     {
-                        results.AddRange(v6Addrs);
-                        minTtl = Math.Min(minTtl, v6Ttl);
+                        if (seen.Add(ip)) results.Add(ip);
                     }
+                    minTtl = Math.Min(minTtl, v6Ttl);
                 }
+            }
 
-                if (results.Count > 0)
-                {
-                    return (results, minTtl);
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            if (results.Count > 0)
             {
-                throw;
-            }
-            catch
-            {
-                // Try next bootstrap DoH endpoint
+                return (results, minTtl);
             }
         }
 
         return (results, minTtl);
+    }
+
+    private static async Task<(IReadOnlyList<IPAddress> Addresses, int MinTtl)> TryQueryDohSafeAsync(
+        IPAddress serverIp,
+        string sniHost,
+        string domain,
+        ushort qtype,
+        OutboundInterfaceInfo outbound,
+        CancellationToken endpointCt,
+        CancellationToken callerCt)
+    {
+        try
+        {
+            return await QueryDohSingleRecordAsync(serverIp, sniHost, domain, qtype, outbound, endpointCt);
+        }
+        catch (OperationCanceledException) when (callerCt.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return ([], 120);
+        }
     }
 
     private static async Task<(IReadOnlyList<IPAddress> Addresses, int MinTtl)> QueryDohSingleRecordAsync(
@@ -387,8 +447,9 @@ public static class PhysicalDnsResolver
                 break;
             }
             offset += crlf + 2;
-            if (offset + chunkSize > data.Length) break;
+            if (offset >= data.Length || chunkSize > data.Length - offset) break;
             ms.Write(data.Slice(offset, chunkSize));
+            if (data.Length - offset - chunkSize < 2) break;
             offset += chunkSize + 2;
         }
         return ms.ToArray();
@@ -407,12 +468,18 @@ public static class PhysicalDnsResolver
         BinaryPrimitives.WriteUInt16BigEndian(header[10..12], 0);
         ms.Write(header);
 
+        int wireNameLen = 1; // Root label terminator
         foreach (string label in clean.Split('.', StringSplitOptions.RemoveEmptyEntries))
         {
             byte[] labelBytes = Encoding.ASCII.GetBytes(label);
             if (labelBytes.Length == 0 || labelBytes.Length > 63)
             {
                 throw new ArgumentException($"Invalid DNS label '{label}' in '{domain}'.", nameof(domain));
+            }
+            wireNameLen += 1 + labelBytes.Length;
+            if (wireNameLen > 255)
+            {
+                throw new ArgumentException($"DNS name exceeds 255-byte RFC 1035 wire limit: '{domain}'.", nameof(domain));
             }
             ms.WriteByte((byte)labelBytes.Length);
             ms.Write(labelBytes);
@@ -443,8 +510,10 @@ public static class PhysicalDnsResolver
         }
 
         ushort flags = BinaryPrimitives.ReadUInt16BigEndian(packet[2..4]);
+        bool isResponse = (flags & 0x8000) != 0;
+        bool isTruncated = (flags & 0x0200) != 0;
         int rcode = flags & 0x0F;
-        if (rcode != 0)
+        if (!isResponse || isTruncated || rcode != 0)
         {
             return ([], 60);
         }

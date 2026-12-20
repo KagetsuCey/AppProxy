@@ -1,13 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using AppProxy.UI.Services;
 using AppProxy.UI.ViewModels;
-using SymbolIcon = Wpf.Ui.Controls.SymbolIcon;
 using SymbolRegular = Wpf.Ui.Controls.SymbolRegular;
 
 namespace AppProxy.UI.Views.Pages;
@@ -155,30 +154,86 @@ public partial class ProxiesPageView : UserControl
         OpenGroupMenu(button, menu);
     }
 
-    private static MenuItem CreateGroupMenuItem(object header, SymbolRegular icon) =>
-        new() { Header = header, Icon = new SymbolIcon { Symbol = icon } };
+    private static void AddMenuAction(ContextMenu menu, object header, SymbolRegular icon, Action action) =>
+        ActionMenuHelper.AddAction(menu, header, icon, action);
 
-    private static void AddMenuAction(ContextMenu menu, object header, SymbolRegular icon, Action action)
+    private static void AddMenuCommand(ContextMenu menu, string header, SymbolRegular icon, ICommand command, bool enabled) =>
+        ActionMenuHelper.AddCommand(menu, header, icon, command, isEnabled: enabled);
+
+    private static void OpenGroupMenu(FrameworkElement button, ContextMenu menu) =>
+        ActionMenuHelper.OpenDropDownMenu(button, menu);
+
+    internal void PopulateProxyActionsMenu(ContextMenu menu, MainViewModel vm, ProxyProfile proxy)
     {
-        var item = CreateGroupMenuItem(header, icon);
-        item.Click += (_, _) => action();
-        menu.Items.Add(item);
+        menu.Items.Clear();
+
+        ActionMenuHelper.AddCommand(menu, "测试延迟", SymbolRegular.ArrowSync24, vm.TestProxyCommand, proxy);
+        ActionMenuHelper.AddCommand(menu, "检测 UDP / XUDP", SymbolRegular.Pulse24, vm.TestProxyUdpCommand, proxy);
+        ActionMenuHelper.AddCommand(menu, "检测落地出口 IP", SymbolRegular.Globe24, vm.DetectProxyExitIpCommand, proxy);
+        if (!string.IsNullOrWhiteSpace(proxy.ExitIp))
+        {
+            ActionMenuHelper.AddAction(menu, "复制出口 IP", SymbolRegular.Copy24, () => vm.CopyProxyExitIp(proxy));
+        }
+
+        menu.Items.Add(new Separator());
+        ActionMenuHelper.AddCommand(menu, "复制节点链接 (URI)", SymbolRegular.Link24, vm.CopySingleProxyUriCommand, proxy);
+
+        MenuItem moveToGroupItem = ActionMenuHelper.CreateMenuItem("移动到分组", SymbolRegular.FolderOpen24);
+        IReadOnlyList<string> groups = vm.GetExistingProxyGroupNames();
+        foreach (string group in groups)
+        {
+            MenuItem groupItem = ActionMenuHelper.AddAction(
+                moveToGroupItem,
+                new TextBlock { Text = group },
+                SymbolRegular.FolderOpen24,
+                () => vm.AssignGroupToProxies([proxy], group));
+            groupItem.IsChecked = string.Equals(proxy.GroupName, group, StringComparison.OrdinalIgnoreCase);
+        }
+        if (groups.Count > 0)
+        {
+            moveToGroupItem.Items.Add(new Separator());
+        }
+        ActionMenuHelper.AddAction(moveToGroupItem, "新建分组...", SymbolRegular.Add24, () =>
+        {
+            var dialog = new ProxyGroupInputDialog("新建分组", "请输入分组名称", existingGroups: groups) { Owner = OwnerWindow };
+            if (dialog.ShowDialog() == true)
+            {
+                vm.AssignGroupToProxies([proxy], dialog.GroupName);
+            }
+        });
+        if (proxy.HasGroupName)
+        {
+            ActionMenuHelper.AddAction(moveToGroupItem, "移出分组（未分组）", SymbolRegular.Dismiss24,
+                () => vm.AssignGroupToProxies([proxy], null));
+        }
+        menu.Items.Add(moveToGroupItem);
+
+        ActionMenuHelper.AddAction(menu, "克隆代理节点", SymbolRegular.DocumentCopy24, () => CloneProxy(vm, proxy));
+        ActionMenuHelper.AddAction(menu, "编辑代理节点", SymbolRegular.Edit24, () => EditProxy(vm, proxy));
+
+        menu.Items.Add(new Separator());
+        ActionMenuHelper.AddCommand(menu, "删除代理节点", SymbolRegular.Delete24, vm.DeleteProxyCommand, proxy, isDanger: true);
     }
 
-    private static void AddMenuCommand(ContextMenu menu, string header, SymbolRegular icon, ICommand command, bool enabled)
+    private void OnProxyActionsMenuButtonClick(object sender, RoutedEventArgs e)
     {
-        var item = CreateGroupMenuItem(header, icon);
-        item.Command = command;
-        item.IsEnabled = enabled;
-        menu.Items.Add(item);
+        if (ViewModel is not { } vm || sender is not FrameworkElement button || button.DataContext is not ProxyProfile proxy) return;
+        var menu = new ContextMenu();
+        PopulateProxyActionsMenu(menu, vm, proxy);
+        ActionMenuHelper.OpenDropDownMenu(button, menu);
     }
 
-    private static void OpenGroupMenu(FrameworkElement button, ContextMenu menu)
+    private void OnProxyItemContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        button.ContextMenu = menu;
-        menu.PlacementTarget = button;
-        menu.Placement = PlacementMode.Bottom;
-        menu.IsOpen = true;
+        if (sender is not FrameworkElement element) return;
+        if (!ActionMenuHelper.IsNearestContextMenuOwner(element, e.OriginalSource)) return;
+        if (ViewModel is not { } vm || element.DataContext is not ProxyProfile proxy)
+        {
+            e.Handled = true;
+            return;
+        }
+        ContextMenu menu = element.ContextMenu ??= new ContextMenu();
+        PopulateProxyActionsMenu(menu, vm, proxy);
     }
 
     private void OnToggleProxyGroupSelectionClick(object sender, RoutedEventArgs e)
@@ -318,9 +373,8 @@ public partial class ProxiesPageView : UserControl
         }
     }
 
-    private void OnCloneProxyClick(object sender, RoutedEventArgs e)
+    private void CloneProxy(MainViewModel vm, ProxyProfile proxy)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not ProxyProfile proxy) return;
         int sourceIndex = vm.Proxies.IndexOf(proxy);
         ProxyProfile draft = vm.CreateClonedProxyDraft(proxy);
         var dlg = new ProxyEditDialog(draft, isCloneMode: true, xrayAvailable: vm.IsXrayCoreAvailable,
@@ -337,9 +391,8 @@ public partial class ProxiesPageView : UserControl
         ViewModel?.CopyProxyExitIp(proxy);
     }
 
-    private void OnEditProxyClick(object sender, RoutedEventArgs e)
+    private void EditProxy(MainViewModel vm, ProxyProfile proxy)
     {
-        if (ViewModel is not { } vm || (sender as FrameworkElement)?.DataContext is not ProxyProfile proxy) return;
         var dlg = new ProxyEditDialog(proxy, xrayAvailable: vm.IsXrayCoreAvailable,
             existingGroups: vm.GetExistingProxyGroupNames()) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)

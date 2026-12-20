@@ -223,6 +223,11 @@ int WSAAPI HookedGetAddrInfo(
             *ppResult = node;
             return 0;
         }
+        // Fail closed when Fake-DNS is required but allocation failed to prevent local DNS leaks.
+        if (g_config.bridgePid != 0) {
+            WSASetLastError(WSATRY_AGAIN);
+            return WSATRY_AGAIN;
+        }
     }
 
     return g_TrueGetAddrInfo(pNodeName, pServiceName, pHints, ppResult);
@@ -292,6 +297,10 @@ int WSAAPI HookedGetAddrInfoW(
             }
             *ppResult = node;
             return 0;
+        }
+        if (g_config.bridgePid != 0) {
+            WSASetLastError(WSATRY_AGAIN);
+            return WSATRY_AGAIN;
         }
     }
 
@@ -372,6 +381,9 @@ int WSAAPI HookedGetAddrInfoExW(
                 if (reqVersion < ADDRINFOEX_VERSION_2) {
                     reqVersion = ADDRINFOEX_VERSION_2;
                 }
+                if (reqVersion > 7) {
+                    reqVersion = 7;
+                }
                 node->ai_flags = static_cast<int>(AI_EXTENDED);
                 node->ai_version = reqVersion;
                 if ((hintFlagsU & (AI_FQDN | AI_RETURN_PREFERRED_NAMES)) != 0 && pName) {
@@ -391,6 +403,10 @@ int WSAAPI HookedGetAddrInfoExW(
                 *lpHandle = nullptr;
             }
             return NO_ERROR;
+        }
+        if (g_config.bridgePid != 0) {
+            WSASetLastError(WSATRY_AGAIN);
+            return WSATRY_AGAIN;
         }
     }
 
@@ -452,6 +468,10 @@ struct hostent* WSAAPI HookedGetHostByName(const char* name) {
             tlHost.h_length = sizeof(in_addr);
             tlHost.h_addr_list = tlAddrList;
             return &tlHost;
+        }
+        if (g_config.bridgePid != 0) {
+            WSASetLastError(WSATRY_AGAIN);
+            return nullptr;
         }
     }
     return g_TrueGetHostByName(name);

@@ -208,9 +208,9 @@ LSTATUS WriteDwordZeroResult(LPDWORD lpType, PVOID lpData, LPDWORD lpcbData) {
 
 void PatchConnectionSettingsBlob(DWORD type, PVOID lpData, LPDWORD lpcbData) {
     if (type == REG_BINARY && lpData && lpcbData && *lpcbData >= 12) {
-        auto* dwords = static_cast<uint32_t*>(lpData);
         // Offset 8..11 stores WININET connection flags (PROXY_TYPE_DIRECT = 1)
-        dwords[2] = PROXY_TYPE_DIRECT;
+        uint32_t directFlag = PROXY_TYPE_DIRECT;
+        std::memcpy(static_cast<uint8_t*>(lpData) + 8, &directFlag, sizeof(directFlag));
     }
 }
 

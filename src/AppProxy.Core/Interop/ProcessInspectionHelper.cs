@@ -654,6 +654,46 @@ public static class ProcessInspectionHelper
         return BitConverter.ToUInt32(ptrNative32, 0);
     }
 
+    public static bool TryGetParentPid(uint pid, out uint parentPid)
+    {
+        parentPid = 0;
+        if (pid <= 4)
+        {
+            return false;
+        }
+
+        IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProcess == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        int pbiSize = Marshal.SizeOf<PROCESS_BASIC_INFORMATION>();
+        IntPtr pbiBuf = Marshal.AllocHGlobal(pbiSize);
+        try
+        {
+            if (NtQueryInformationProcess(hProcess, ProcessBasicInformation, pbiBuf, (uint)pbiSize, out _) != 0)
+            {
+                return false;
+            }
+
+            var pbi = Marshal.PtrToStructure<PROCESS_BASIC_INFORMATION>(pbiBuf);
+            ulong inherited = pbi.InheritedFromUniqueProcessId.ToUInt64();
+            if (inherited == 0 || inherited > uint.MaxValue)
+            {
+                return false;
+            }
+
+            parentPid = (uint)inherited;
+            return true;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pbiBuf);
+            CloseHandle(hProcess);
+        }
+    }
+
     public static bool IsPureInfrastructureProcess(string? exeFileNameOrPath, string? commandLine)
     {
         if (IsCrashpadOrCrashReporterProcess(exeFileNameOrPath, commandLine))

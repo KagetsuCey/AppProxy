@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace AppProxy.Core.Services;
@@ -18,7 +19,9 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
     private readonly bool _bypassGlobalTun;
     private readonly string? _preferredOutboundInterface;
     private readonly CancellationTokenSource _cts = new();
-    private bool _disposed;
+    private readonly byte[] _usernameBytes;
+    private readonly byte[] _passwordBytes;
+    private int _disposed;
 
     public int Port { get; }
     public string Username { get; }
@@ -28,8 +31,10 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
     {
         _bypassGlobalTun = bypassGlobalTun;
         _preferredOutboundInterface = preferredOutboundInterface;
-        Username = Guid.NewGuid().ToString("N")[..16];
-        Password = Guid.NewGuid().ToString("N")[..16];
+        Username = RandomNumberGenerator.GetHexString(32);
+        Password = RandomNumberGenerator.GetHexString(32);
+        _usernameBytes = Encoding.UTF8.GetBytes(Username);
+        _passwordBytes = Encoding.UTF8.GetBytes(Password);
 
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start(128);
@@ -60,7 +65,7 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
                 continue;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+            _ = Task.Run(() => HandleClientAsync(client, ct), CancellationToken.None);
         }
     }
 
@@ -72,61 +77,63 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
             localClient.NoDelay = true;
             using NetworkStream localStream = localClient.GetStream();
 
+            using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            handshakeCts.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken hct = handshakeCts.Token;
+
             // 1. Greeting: VER (1) + NMETHODS (1)
             byte[] header = new byte[2];
-            await ReadExactAsync(localStream, header, ct);
+            await ReadExactAsync(localStream, header, hct);
             if (header[0] != 0x05 || header[1] == 0)
             {
                 return;
             }
 
             byte[] methods = new byte[header[1]];
-            await ReadExactAsync(localStream, methods, ct);
+            await ReadExactAsync(localStream, methods, hct);
             if (Array.IndexOf(methods, (byte)0x02) < 0)
             {
-                await localStream.WriteAsync(new byte[] { 0x05, 0xFF }, ct);
+                await localStream.WriteAsync(new byte[] { 0x05, 0xFF }, hct);
                 return;
             }
 
-            await localStream.WriteAsync(new byte[] { 0x05, 0x02 }, ct);
+            await localStream.WriteAsync(new byte[] { 0x05, 0x02 }, hct);
 
             // 2. RFC 1929 Username/Password authentication
             byte[] authVer = new byte[2];
-            await ReadExactAsync(localStream, authVer, ct);
+            await ReadExactAsync(localStream, authVer, hct);
             if (authVer[0] != 0x01)
             {
-                await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, ct);
+                await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
                 return;
             }
 
             byte[] userBuf = new byte[authVer[1]];
             if (userBuf.Length > 0)
             {
-                await ReadExactAsync(localStream, userBuf, ct);
+                await ReadExactAsync(localStream, userBuf, hct);
             }
 
             byte[] passLenBuf = new byte[1];
-            await ReadExactAsync(localStream, passLenBuf, ct);
+            await ReadExactAsync(localStream, passLenBuf, hct);
             byte[] passBuf = new byte[passLenBuf[0]];
             if (passBuf.Length > 0)
             {
-                await ReadExactAsync(localStream, passBuf, ct);
+                await ReadExactAsync(localStream, passBuf, hct);
             }
 
-            string user = Encoding.UTF8.GetString(userBuf);
-            string pass = Encoding.UTF8.GetString(passBuf);
-            if (!string.Equals(user, Username, StringComparison.Ordinal) ||
-                !string.Equals(pass, Password, StringComparison.Ordinal))
+            if (!CryptographicOperations.FixedTimeEquals(userBuf, _usernameBytes) ||
+                !CryptographicOperations.FixedTimeEquals(passBuf, _passwordBytes))
             {
-                await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, ct);
+                await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
                 return;
             }
 
-            await localStream.WriteAsync(new byte[] { 0x01, 0x00 }, ct);
+            await localStream.WriteAsync(new byte[] { 0x01, 0x00 }, hct);
 
             // 3. Request: VER (1) + CMD (1) + RSV (1) + ATYP (1)
             byte[] req = new byte[4];
-            await ReadExactAsync(localStream, req, ct);
+            await ReadExactAsync(localStream, req, hct);
             if (req[0] != 0x05)
             {
                 return;
@@ -134,7 +141,7 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
 
             if (req[1] != 0x01) // CONNECT only
             {
-                await SendReplyAsync(localStream, 0x07, ct);
+                await SendReplyAsync(localStream, 0x07, hct);
                 return;
             }
 
@@ -145,7 +152,7 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
                 case 0x01: // IPv4
                 {
                     byte[] addr = new byte[4];
-                    await ReadExactAsync(localStream, addr, ct);
+                    await ReadExactAsync(localStream, addr, hct);
                     preResolvedIp = new IPAddress(addr);
                     targetHost = preResolvedIp.ToString();
                     break;
@@ -153,11 +160,11 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
                 case 0x03: // Domain
                 {
                     byte[] lenBuf = new byte[1];
-                    await ReadExactAsync(localStream, lenBuf, ct);
+                    await ReadExactAsync(localStream, lenBuf, hct);
                     byte[] domainBuf = new byte[lenBuf[0]];
                     if (domainBuf.Length > 0)
                     {
-                        await ReadExactAsync(localStream, domainBuf, ct);
+                        await ReadExactAsync(localStream, domainBuf, hct);
                     }
                     targetHost = Encoding.UTF8.GetString(domainBuf);
                     if (IPAddress.TryParse(targetHost, out var parsed))
@@ -169,18 +176,18 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
                 case 0x04: // IPv6
                 {
                     byte[] addr = new byte[16];
-                    await ReadExactAsync(localStream, addr, ct);
+                    await ReadExactAsync(localStream, addr, hct);
                     preResolvedIp = new IPAddress(addr);
                     targetHost = preResolvedIp.ToString();
                     break;
                 }
                 default:
-                    await SendReplyAsync(localStream, 0x08, ct);
+                    await SendReplyAsync(localStream, 0x08, hct);
                     return;
             }
 
             byte[] portBuf = new byte[2];
-            await ReadExactAsync(localStream, portBuf, ct);
+            await ReadExactAsync(localStream, portBuf, hct);
             int targetPort = BinaryPrimitives.ReadUInt16BigEndian(portBuf);
 
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -282,10 +289,8 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
         try { _listener.Stop(); } catch { }
-        _cts.Dispose();
     }
 }

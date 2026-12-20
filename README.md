@@ -18,7 +18,7 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - 原生层 Hook `kernelbase` 注册表查询（`RegQueryValueEx*` / `RegGetValue*`，拦截 `Internet Settings` 及 `DefaultConnectionSettings` 二进制配置）、**WinINet**（`InternetOpen*` / `InternetQueryOption*`）与 **WinHTTP**（`WinHttpOpen`、`WinHttpGetIEProxyConfigForCurrentUser`、`WinHttpGetProxyForUrl`、`WinHttpReadProxySettings` 等 9 个 API），向目标进程统一返回直连配置，使连接交由 Winsock Hook 透明接管。
   - 后台桥接与节点测速在网络出口层自动过滤 `Wintun` / `sing-tun` / `Clash` / `TAP-Windows` 等虚拟网卡，通过 **`IP_UNICAST_IF` / `IPV6_UNICAST_IF`** 绑定物理出口网卡，并对域名代理节点采用物理网卡 **DoH over IP:443** 解析（绕开 `strict_route` 的 53 端口 WFP 拦截与 Fake-IP 污染）；同时监听操作系统网卡变化事件，在网线拔插、DHCP IP 变更或有线/Wi-Fi 切换时自动故障转移。
 - **Winsock & 异步 Socket 拦截**：
-  - Hook `connect`、`WSAConnect`、`WSAConnectByNameW/A`、`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER -> ConnectEx)`、`getpeername`、`closesocket`，以及 UDP 收发接口 `sendto`、`WSASendTo`、`recvfrom`、`WSARecvFrom`、`WSAGetOverlappedResult`。
+  - Hook `connect`、`WSAConnect`、`WSAConnectByNameW/A`、`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER -> ConnectEx / WSASendMsg)`、`getpeername`、`closesocket`，以及 UDP 收发接口 `sendto`、`WSASendTo`、`WSASendMsg`、`recvfrom`、`WSARecvFrom`、`WSAGetOverlappedResult`（重定向与 Fake-IP DNS 失败时采用 fail-closed 策略）。
   - 兼容阻塞、非阻塞（`FIONBIO`）、`WSAEventSelect` 及 `ConnectEx` + IOCP 模型（支持 Chromium/Electron、Go、Node.js、Python、.NET、cURL、Git 等）。
   - SOCKS5 通过 `UDP ASSOCIATE`、VLESS 通过 Xray-core `XUDP` 加密隧道（本地回环 SOCKS5 开启 `udp: true` 与 `ip: 127.0.0.1`，出站启用 `mux` 的 `concurrency: -1`、`xudpConcurrency: 16`、`xudpProxyUDP443: "allow"`）转发 UDP 流量（含 QUIC 和 UDP DNS），按应用默认开启 `EnableUdpProxy`。`BlockPublicUdp` 优先于 UDP 转发；HTTP 与 HTTPS 目前仅代理 TCP。
 - **远程 DNS 解析 / Fake-IP (`198.18.0.0/15` 与 `fd98:0018::/96`)**：
@@ -27,14 +27,14 @@ Windows Fluent WPF 应用级代理注入启动工具。通过配置代理节点�
   - 域名在本地分配虚拟 IP 并写入跨进程共享内存，实际隧道建立时由独立桥接器还原原始域名发送给代理服务器（零本地 DNS 泄漏）。
   - 进程内 Fake-IP 缓存命中时执行 O(1) 跨进程共享内存一致性校验；环形缓冲（16,384 槽位）回绕时基于 `lastUsedTick` 采用窗口近似 LRU 驱逐，避免热点域名被立刻覆盖或命中陈旧缓存。
 - **安全通信与稳定性加固**：
-  - UI 启动后台桥接进程时通过**一次性匿名 Stdin 管道 (`--launch-stdin`)** 传递启动配置，代理用户名与密码不出现在常驻进程命令行中。
-  - UI 遥测命名管道（`AppProxy_Ui_<pid>`）通过 `PipeSecurity` ACL 限制仅当前登录用户可连接，防止同机其他用户窃听连接目标与事件日志。
-  - UI 监控面板采用有序 FIFO 队列在 UI 线程统一批量刷盘连接更新与桥接断开事件，避免高并发下的跨线程竞争。
+  - UI 启动后台桥接进程时通过**一次性匿名 Stdin 管道 (`--launch-stdin`)** 传递启动配置，代理用户名与密码不出现在常驻进程命令行中；子进程启动采用 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 句柄白名单隔离，配置读写受跨进程命名 `Mutex` 保护并自动备份损坏 JSON。
+  - UI 遥测命名管道（`AppProxy_Ui_<pid>`）通过 `PipeSecurity` ACL（回退路径含 `PipeOptions.CurrentUserOnly`）限制仅当前登录用户可连接；原生日志管道（`AppProxy_Log_<pid>`）保留沙盒可写权限并启用单行 16 KB 上限、32 并发限流与父子 PID 校验。
+  - Xray-core 在线下载校验证书来源与 `.dgst` 文件 `SHA256=`，先验版本可执行再原子替换；UI 监控面板采用有序 FIFO 队列在 UI 线程统一批量刷盘连接更新与桥接断开事件，避免高并发下的跨线程竞争。
   - 跨进程共享内存布局由 `src/protocol/shared_layout.json` 单一真相源自动生成 C++（`SharedLayout.g.h`）与 C#（`SharedLayout.g.cs`），并在连接阶段校验 `magic`、`version`、64 位 `LayoutHash` 与结构体总字节数，ABI 不匹配时立即报错并安全降级。
   - 通过 `TargetCompatibilityInspector` 与注入器结构化错误码前置识别 Microsoft Store/UWP（AppContainer）、PPL 受保护进程与管理员提权应用并输出清晰中文排查指引，配合 `ArchitectureGuardTests` 自动化守卫零 WPF 耦合、原生四端版本号及双管道 ACL 边界。
 - **C# .NET 8 WPF Fluent UI**：
-  - 应用管理：支持拖放 `.exe` 或应用快捷方式（`.lnk`，自动解析 Squirrel/Electron `Update.exe` 目标）自动提取图标、启动参数、工作目录与 PE 架构识别；顶部提供可一键折叠/展开的**3 栏运行时概览卡片**（状态持久化；应用数与 x64/x86 分布、代理绑定汇总、DNS/隔离策略），精简多余状态徽章与重复节点胶囊标签并调优筛选/排序下拉框宽度避免中文标签截断；列表采用**像素级 UI 虚拟化**（`VirtualizingStackPanel` + `Standard` 虚拟化模式）并支持**卡片 / 紧凑双视图切换**（持久化），配合**应用置顶（Pin）**、**默认 / 名称 / 浏览器优先排序**及按**全部 / 已置顶 / 浏览器 / 已绑定代理 / 直连**与 PE 架构组合筛选搜索和实时筛选计数；支持**最大运行实例数上限**配置、**浏览器强制多账户独立 Profile 与专属代理绑定**（支持 Chrome / Edge / Brave / Vivaldi / Opera / Chromium 的 `--user-data-dir` 与 Firefox / LibreWolf / Waterfox / Floorp / Zen 的 `-profile -no-remote`，浏览器不再支持直接启动，每个账户拥有独立数据目录 `data\profiles\<Browser>\accounts\<Account>`、独立绑定代理节点并支持同时并行多开，旧版单目录配置启动时自动迁移至 `account1`；多账户面板支持单项及全局一键展开/收起，且在账户数 > 2 或应用总数 ≥ 8 时默认智能折叠，无账户浏览器保持引导可见）与**一键生成应用或账户桌面快捷方式**（免打开 UI 双击直启代理）。
-  - 代理节点管理：支持 SOCKS5（含 RFC 1929 认证）、HTTP / HTTPS CONNECT（含 Basic 认证），配置 `xray-core` 后额外开放 **VLESS**（REALITY / TLS / Vision / TCP / WS / gRPC / HTTPUpgrade / XHTTP）；顶部展示**3 栏概览条与 Xray-core 就绪快捷状态徽章**，工具栏采用**双层响应式布局**（第一层提供关键字搜索、分组筛选、协议筛选、延迟/名称排序与一键重置筛选，并加宽右侧筛选/排序下拉框避免标签截断；第二层左侧固定全选与实时节点数徽章，右侧自动换行排布分组视图切换、自动分组、全部测速/查出口/测 UDP/导出与**卡片 / 紧凑双视图切换**（`ProxiesViewMode` 持久化），消除窄窗下全选与列表/按钮重叠），勾选节点后自动展开**防重叠可换行上下文批量操作栏**（移动到分组、导出选中、测速选中、查出口选中、测 UDP 选中、删除选中，并自动隐藏工具栏顶部重复导出按钮）；节点列表启用**像素级 UI 虚拟化**（`VirtualizingStackPanel` + `Standard`，含 `IsVirtualizingWhenGrouping`）并支持**卡片 / 紧凑双视图原地切换**（单行高密度紧凑模式与平铺/分组视图原生兼容，悬浮展示完整 `CompactDetailsTooltip` 详情并保留全部快捷操作），支持**节点分组与多策略自动分组**（`ProxyAutoGrouper` 支持智能、地区/出口、协议类型、域名/网段、延迟等级、UDP 能力 6 种自动分组策略及仅对未分组节点智能分组，分组视图提供可折叠组头持久化与组级全选/测速/重命名/解散操作，平铺视图卡片展示所属分组徽章；`ProxyEditDialog`、`ProxyBatchImportDialog` 与 `ProxyBatchExportDialog` 同步支持指定/自动分组与按分组筛选），卡片视图节点右侧划分为上下双行规整的**诊断区与管理区**。支持**添加/编辑弹窗顶部粘贴单条链接快速填充**（`ProxyEditDialog` 直接粘贴 `socks5://` / `http(s)://` / `vless://` / `host:port:user:pass` 等自动解析填表）、**多格式批量导入 / 双栏勾选导出**（`ProxyBatchExportDialog` 支持左侧清单勾选/搜索/全选反选 + 右侧 URI / JSON（含 `GroupName`）实时预览与保存）、**节点 UDP / VLESS XUDP 能力检测**（支持单节点、全部与选中批量检测，基于同一会话探测 UDP DNS 延迟、双 STUN Full-Cone / Symmetric NAT 映射与 QUIC UDP:443，卡片展示语义徽章与详情提示）、**节点落地出口 IP / 国家地区与运营商检测**（经代理隧道直连并绕过全局 TUN，点击出口徽章就地复制且优先采用 Win32 原生剪贴板 API 避免卡顿），以及节点卡片右侧**一键复制单节点链接**与**一键克隆已有节点**。
+  - 应用管理：支持拖放 `.exe` 或应用快捷方式（`.lnk`，自动解析 Squirrel/Electron `Update.exe` 目标）自动提取图标、启动参数、工作目录与 PE 架构识别；顶部提供可一键折叠/展开的**3 栏运行时概览卡片**（状态持久化；应用数与 x64/x86 分布、代理绑定汇总、DNS/隔离策略），精简多余状态徽章与重复节点胶囊标签并调优筛选/排序下拉框宽度避免中文标签截断；列表采用**像素级 UI 虚拟化**（`VirtualizingStackPanel` + `Standard` 虚拟化模式）并支持**卡片 / 紧凑双视图切换**（持久化），配合**应用置顶（Pin）**、**默认 / 名称 / 浏览器优先排序**及按**全部 / 已置顶 / 浏览器 / 已绑定代理 / 直连**与 PE 架构组合筛选搜索和实时筛选计数；每个应用卡片/紧凑行与浏览器独立账户行的右侧操作按钮（创建快捷方式、打开目录、置顶、编辑、删除等）已收拢至统一的**操作下拉菜单按钮（`⋯ 操作 ▾` / `⋯ ▾`）**，且支持**在卡片/行任意位置右键直接调出**同一菜单；支持**最大运行实例数上限**配置、**浏览器强制多账户独立 Profile 与专属代理绑定**（支持 Chrome / Edge / Brave / Vivaldi / Opera / Chromium 的 `--user-data-dir` 与 Firefox / LibreWolf / Waterfox / Floorp / Zen 的 `-profile -no-remote`，浏览器不再支持直接启动，每个账户拥有独立数据目录 `data\profiles\<Browser>\accounts\<Account>`、独立绑定代理节点并支持同时并行多开，旧版单目录配置启动时自动迁移至 `account1`；多账户面板支持单项及全局一键展开/收起，且在账户数 > 2 或应用总数 ≥ 8 时默认智能折叠，无账户浏览器保持引导可见）与**一键生成应用或账户桌面快捷方式**（免打开 UI 双击直启代理）。
+  - 代理节点管理：支持 SOCKS5（含 RFC 1929 认证）、HTTP / HTTPS CONNECT（含 Basic 认证），配置 `xray-core` 后额外开放 **VLESS**（REALITY / TLS / Vision / TCP / WS / gRPC / HTTPUpgrade / XHTTP）；顶部展示**3 栏概览条与 Xray-core 就绪快捷状态徽章**，工具栏采用**双层响应式布局**（第一层提供关键字搜索、分组筛选、协议筛选、延迟/名称排序与一键重置筛选，并加宽右侧筛选/排序下拉框避免标签截断；第二层左侧固定全选与实时节点数徽章，右侧自动换行排布分组视图切换、自动分组、全部测速/查出口/测 UDP/导出与**卡片 / 紧凑双视图切换**（`ProxiesViewMode` 持久化），消除窄窗下全选与列表/按钮重叠），勾选节点后自动展开**防重叠可换行上下文批量操作栏**（移动到分组、导出选中、测速选中、查出口选中、测 UDP 选中、删除选中，并自动隐藏工具栏顶部重复导出按钮）；节点列表启用**像素级 UI 虚拟化**（`VirtualizingStackPanel` + `Standard`，含 `IsVirtualizingWhenGrouping`）并支持**卡片 / 紧凑双视图原地切换**（单行高密度紧凑模式与平铺/分组视图原生兼容，悬浮展示完整 `CompactDetailsTooltip` 详情并保留全部快捷操作），支持**节点分组与多策略自动分组**（`ProxyAutoGrouper` 支持智能、地区/出口、协议类型、域名/网段、延迟等级、UDP 能力 6 种自动分组策略及仅对未分组节点智能分组，分组视图提供可折叠组头持久化与组级全选/测速/重命名/解散操作，平铺视图卡片展示所属分组徽章；`ProxyEditDialog`、`ProxyBatchImportDialog` 与 `ProxyBatchExportDialog` 同步支持指定/自动分组与按分组筛选），卡片视图节点右侧划分为上下双行规整的**诊断区与管理区**。支持**添加/编辑弹窗顶部粘贴单条链接快速填充**（`ProxyEditDialog` 直接粘贴 `socks5://` / `http(s)://` / `vless://` / `host:port:user:pass` 等自动解析填表）、**多格式批量导入 / 双栏勾选导出**（`ProxyBatchExportDialog` 支持左侧清单勾选/搜索/全选反选 + 右侧 URI / JSON（含 `GroupName`）实时预览与保存）、**节点 UDP / VLESS XUDP 能力检测**（支持单节点、全部与选中批量检测，基于同一会话探测 UDP DNS 延迟、双 STUN Full-Cone / Symmetric NAT 映射与 QUIC UDP:443，卡片展示语义徽章与详情提示）、**节点落地出口 IP / 国家地区与运营商检测**（经代理隧道直连并绕过全局 TUN，点击出口徽章就地复制且优先采用 Win32 原生剪贴板 API 避免卡顿），以及节点右侧统一的**操作下拉菜单按钮（`⋯ 操作 ▾` / `⋯ ▾`，支持右键调出）**，集成测试延迟、检测 UDP/XUDP、查出口、复制出口 IP、复制单节点链接、移动到分组（含新建/移出）、克隆与编辑/删除操作。
   - **可选托管 `xray-core` 内核（VLESS / REALITY / TLS）**：
     - 未配置 `xray.exe` 时保持轻量并仅开放原生 `SOCKS5 / HTTP / HTTPS`；在「系统设置」直接展示 `Xray-core` 就绪状态徽章、版本号、内核路径与全局 TUN 隔离配置（移除冗余概览卡片与底部静态提示条），可手动浏览指定本地 `xray.exe`，或一键从 GitHub `XTLS/Xray-core` 最新 Release 自动下载解压至 `data\cores\xray.exe` 并校验版本。下载或更新时，可在「下载代理」中选择直连 / 系统默认或已有代理节点（配置持久化并继承全局 TUN 绕过），内核就绪后也可使用 VLESS 节点更新。
     - 运行时通过 `xray.exe run -c stdin:` 内存管道传递配置（不落盘明文节点文件），并绑定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Windows Job Object；出站流量通过 `dialerProxy` 链入本地 `PhysicalDirectSocksProxy`（底层走 `OutboundSocketConnector`），自动继承全局 TUN 绕过、DoH over IP:443 与物理网卡故障转移；批量测速、批量出口检测与批量 UDP/XUDP 检测自动复用单个多入站 Sidecar 实例。当 VLESS 会话启用 UDP 代理时，本地回环 SOCKS5 入站自动开启 `udp: true`（`ip: 127.0.0.1`），VLESS 出站附加 XUDP 多路复用（`concurrency: -1`，保持 TCP 直通/Vision 不走 Mux、UDP 使用 Full-Cone XUDP），并以 `{Protocol}/UDP`（如 `VLESS (REALITY)/UDP`）记录连接遥测。
@@ -55,6 +55,9 @@ AppProxy.sln
 │   ├── AppProxy.Core/            # 共享模型、AppPaths、TCP/UDP 隧道客户端与本地中继（Socks5UdpClient / LocalUdpProxyRelay / ProxyUdpTester）、节点自动分组（ProxyAutoGrouper）、安全策略推荐（ProxySecurityPolicyAdvisor）、强类型共享内存（SharedLayout.g.cs）、实例计数与 Job Object 跟踪
 │   ├── AppProxy.Bridge/          # 独立无窗口后台代理桥接进程 (BridgeDaemonHost / BridgeUiTelemetryServer / NativeLogPipeReceiver)
 │   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面界面（Views/Pages/*PageView 与按领域拆分的 MainViewModel.*.cs）
+├── docs/
+│   ├── RELEASE_NOTES_v1.2.1.md   # v1.2.1 版本发布说明
+│   └── SECURITY_GUIDE.md         # 安全与隐私使用指南
 ├── installer/
 │   └── AppProxy.iss              # Inno Setup 7 安装包脚本（原生 x64 安装器、免 UAC 用户安装 + 系统级目录权限）
 ├── tests/
@@ -68,7 +71,7 @@ AppProxy.sln
 
 ## 重要操作指南
 
-> 如需了解高隐私防泄露配置（加密协议选择、UDP 阻断 vs XUDP 取舍、多账号浏览器防关联、WebRTC 与本地凭据保护），请参阅 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)。
+> 如需查看本次版本更新内容，请参阅 [v1.2.1 发布说明](docs/RELEASE_NOTES_v1.2.1.md)；如需了解高隐私防泄露配置（加密协议选择、UDP 阻断 vs XUDP 取舍、多账号浏览器防关联、WebRTC 与本地凭据保护），请参阅 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)。
 
 ### 1. 日常使用操作
 
@@ -115,7 +118,8 @@ AppProxy.sln
 ### 4. 常见问题排查
 
 - **应用启动后秒退或流量未被捕获**：多为单实例应用（如未隔离的浏览器、Electron/聊天客户端）后台托盘已有未注入实例并接管了新窗口。请先完全退出目标应用的所有后台进程，或使用浏览器多账户隔离模式启动（Chromium / Firefox 系均已自动分配独立账户 Profile 目录）。
-- **从 `v1.0.x` / `v1.1.0` 升级至 `v1.2.0` 注意事项**：
+- **从 `v1.0.x` / `v1.1.0` / `v1.2.0` 升级至 `v1.2.1` 注意事项**：
+  - **`.NET 8 Desktop Runtime (x64)` 运行时要求**：自 `v1.2.1` 起发布包改为框架依赖单文件，目标机器需预先安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)；
   - **浏览器旧版桌面快捷方式迁移**：升级后浏览器强制采用多账户模式，旧版不带 `--account-id` 参数的桌面快捷方式不再直接静默启动，双击时会触发配置自动迁移至 `account1` 并提示重新生成账户级快捷方式；
   - **共享内存 ABI 升级（`v1/v2` → `v3`）**：便携版覆盖升级前请先完全退出旧版 `AppProxy.UI.exe`、`AppProxy.Bridge.exe` 及已注入应用，避免新旧二进制混用触发 `LayoutHash` 校验拦截（安装版会自动提示关闭占用进程）。
 - **本机同时开启了其他全局代理或 TUN 工具（如 Clash/v2rayN）**：确认对应应用的「忽略系统代理（`IgnoreSystemProxy`）」与「系统设置 → 全局 TUN 网卡隔离（`BypassGlobalTun`）」均已勾选，且设置页已识别到正确的物理出口网卡；可在监控面板事件日志中确认包含 `system-proxy-isolated` 与 `[Outbound: <物理网卡> (TUN Bypassed)]`。
@@ -157,7 +161,7 @@ scripts\package.bat
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.0
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.1
 ```
 
 打包完成后，将在 `artifacts\release\` 生成：
@@ -189,7 +193,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.0
    - 运行 `scripts\package.ps1` 会先清空 `artifacts\package\AppProxy\`；若日常曾直接在该目录运行并生成了 `data\config.json`，打包前请先备份其中的 `data\` 目录。
    - **精简打包不变量**：`Directory.Build.props` 设置了 `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>` 以抑制多语言附属资源文件夹生成；`scripts\package.ps1` 采用框架依赖单文件发布（`--self-contained false -p:PublishSingleFile=true`，不启用需要自包含的 `EnableCompressionInSingleFile`），并校验 `artifacts\package\AppProxy\` 根目录无 `.dll` / `.deps.json` / `.runtimeconfig.json` 且仅保留 `native\` 子目录。切勿在 `.csproj` 中无条件开启 `PublishSingleFile`，以免影响常规构建与 `PeInspectorTests` 对 `AppProxy.Bridge.runtimeconfig.json` 的检测。
 6. **回归测试基线**：
-   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **209 项**自动化测试（覆盖核心单元、架构边界及精简打包守卫 `ArchitectureGuardTests`（含框架依赖单文件打包与多语言目录抑制校验）、4 页面冗余清理与布局零截断零绑定报错回归测试 `PageViewsCleanupTests`（含实时监控按标签页动态切换清空按钮、工具栏导出按钮显隐切换及 700px/960px 下基于 `FormattedText` 校验筛选/排序 `ComboBox` 中文标签不截断且搜索框保持最小宽度）、节点分组与 6 种自动分组策略 / 词边界防误匹配 / 配置与 JSON 往返 / ViewModel 筛选重命名解散折叠持久化及平铺与分组双模式 700px/960px STA 布局零重叠零绑定报错测试 `ProxyGroupingTests`、代理节点紧凑视图 / `CompactDetailsTooltip` 格式化与通知 / `ProxiesViewMode` 持久化与规范化及平铺与分组双模式 700px/960px STA 行高对比、零重叠与零绑定报错测试 `ProxyCompactViewTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、节点 UDP/XUDP 检测 `ProxyUdpTesterTests`（HTTP/HTTPS 仅 TCP、缺少 Xray、SOCKS5/VLESS XUDP Full-Cone/Symmetric 与 QUIC 443 探测、`UDP ASSOCIATE` 拒绝及 `ProxiesPageView` STA 渲染绑定冒烟与 700px/960px 布局零重叠回归测试）、按节点类型自动勾选安全策略 `ProxySecurityPolicyTests`（全协议与回环/公网矩阵、`MainViewModel` 快捷切换/浏览器默认提示及 `AppEditDialog` STA 自动勾选与自定义保留）、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
+   - 任何修改完成后运行 `cmd /c scripts\build.bat`，当前基线包含 **235 项**自动化测试（覆盖核心单元、安全加固与性能优化回归测试 `SecurityHardeningTests`（含 HTTP CONNECT 注入校验与缓冲头后置数据保留、SOCKS5 端口与 IPv4 映射 IPv6、配置并发与损坏备份、Xray `.dgst` SHA-256 校验与失败保留、`NativeLogPipeReceiver` 超长行拦截、`PhysicalDnsResolver` 协议校验与分块溢出保护、`SharedMemoryService` `stackalloc` NAT 查找及 `LocalProxyBridge`/`ProcessInspectionHelper` 边界检查）、架构边界/精简打包/MITNC-1.0 协议守卫 `ArchitectureGuardTests`、应用/浏览器账户/代理节点右侧下拉操作菜单与右键菜单回归测试 `ItemActionMenuTests`、4 页面冗余清理与布局零截断零绑定报错回归测试 `PageViewsCleanupTests`（含实时监控按标签页动态切换清空按钮、工具栏导出按钮显隐切换及 700px/960px 下基于 `FormattedText` 校验筛选/排序 `ComboBox` 中文标签不截断且搜索框保持最小宽度）、节点分组与 6 种自动分组策略 / 词边界防误匹配 / 配置与 JSON 往返 / ViewModel 筛选重命名解散折叠持久化及平铺与分组双模式 700px/960px STA 布局零重叠零绑定报错测试 `ProxyGroupingTests`、代理节点紧凑视图 / `CompactDetailsTooltip` 格式化与通知 / `ProxiesViewMode` 持久化与规范化及平铺与分组双模式 700px/960px STA 行高对比、零重叠与零绑定报错测试 `ProxyCompactViewTests`、目标兼容性与 UDP 拦截 `TargetCompatibilityAndUdpTests`、SOCKS5 `UDP ASSOCIATE` 协议编解码 / 本地 UDP 中继 / 单流跨目标复用与 `VLESS (REALITY)/UDP` 遥测 / 真实 Hook 注入转发（无连接 / 已连接 / Fake-IP UDP）`Socks5UdpProxyTests`、节点 UDP/XUDP 检测 `ProxyUdpTesterTests`（HTTP/HTTPS 仅 TCP、缺少 Xray、SOCKS5/VLESS XUDP Full-Cone/Symmetric 与 QUIC 443 探测、`UDP ASSOCIATE` 拒绝及 `ProxiesPageView` STA 渲染绑定冒烟与 700px/960px 布局零重叠回归测试）、按节点类型自动勾选安全策略 `ProxySecurityPolicyTests`（全协议与回环/公网矩阵、`MainViewModel` 快捷切换/浏览器默认提示及 `AppEditDialog` STA 自动勾选与自定义保留）、应用长列表虚拟化 / 卡片紧凑双视图 / 概览折叠持久化 / 置顶排序筛选 / 浏览器账户折叠与 STA 真实 XAML 渲染冒烟测试 `AppsListOptimizationTests`、Bridge 生命周期、孤儿进程清理、多开实例限制与命名 Mutex 锁清理、浏览器强制账户模式、旧版浏览器配置与数据目录自动迁移至 `account1`、分账户实例计数、WPF `ProxyChoices` 增量同步不失选、系统代理隔离、全局 TUN 绕过与多网卡故障转移、代理单链接/批量导入导出与落地 IP 检测、托管 Xray-core / VLESS REALITY 解析 / `SupportsUdpProxy` / VLESS `XUDP` 配置生成 / 代理下载（SOCKS5/HTTP 认证及 302 重定向、VLESS 预检、`XrayDownloadProxyId` 持久化筛选与基于共享 `WpfTestHost` 的 `SettingsPageView` STA 绑定冒烟）及端到端 HTTP 测速探测 `XrayCoreTests`、Fake-IP 缓存一致性、UI 并发队列、版本资源元数据、C# ↔ x64 ↔ x86 三端 ABI 契约校验及真实 `WinHTTP / webio.dll` 端到端转发）。
 
 ## UDP / QUIC 注意事项与已知边界
 
@@ -202,7 +206,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.0
 - **Microsoft Store / UWP（AppContainer）与 PPL 系统进程**：受 Windows 内核安全机制保护的 **Protected Process Light (PPL)** 系统进程及 `\WindowsApps\` 下的 **UWP / Microsoft Store AppContainer** 沙盒应用会拦截用户态注入。`TargetCompatibilityInspector` 会在编辑与启动前识别这些目标并阻断提示，请改用官网提供的独立桌面安装包版本。
 - **需要管理员权限的目标应用**：若目标 EXE 清单声明了 `requireAdministrator` / `highestAvailable`，普通权限启动的 AppProxy 将在编辑弹窗给出提权提示，或在启动时将 `ERROR_ELEVATION_REQUIRED (740)` / `PPL_PROTECTED` / `ACCESS_DENIED (5)` 映射为明确中文排查建议（通常以管理员身份运行 AppProxy 即可解决提权应用注入）。
 
-## 开源协议
+## 许可协议
 
-- 本项目采用 [MIT License](LICENSE) 开源。
+- 本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX: `LicenseRef-MITNC-1.0`，源自 [the-shop/mitnc](https://github.com/the-shop/mitnc)）：在标准 MIT 许可条款基础上，明确排除 Anthropic, PBC 及其关联方、代理与相关模型/爬虫/训练管线等使用权限（属于 source-available 许可协议，非 OSI 认证的开源协议）。
 - 第三方开源组件版权与许可声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)（包含 MinHook v1.3.3 BSD-2-Clause、WPF-UI MIT 与 CommunityToolkit.Mvvm MIT）。

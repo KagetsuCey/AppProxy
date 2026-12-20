@@ -47,16 +47,16 @@ std::wstring DecodeBase64ToWide(const std::wstring& b64W) {
 
     std::string bytes;
     bytes.reserve((b64.size() * 3) / 4);
-    int val = 0;
+    uint32_t val = 0;
     int valb = -8;
     for (unsigned char c : b64) {
         if (c == '=') break;
         int d = kDecTable[c];
         if (d == -1) continue;
-        val = (val << 6) + d;
+        val = (val << 6) | static_cast<uint32_t>(d);
         valb += 6;
         if (valb >= 0) {
-            bytes.push_back(static_cast<char>((val >> valb) & 0xFF));
+            bytes.push_back(static_cast<char>((val >> valb) & 0xFFu));
             valb -= 8;
         }
     }
@@ -412,9 +412,16 @@ int wmain(int argc, wchar_t* argv[]) {
             return 1;
         }
 
+        if (AppProxy::Injector::IsProcess64Bit(hProc) != AppProxy::Injector::IsProcess64Bit(GetCurrentProcess())) {
+            CloseHandle(hThread);
+            CloseHandle(hProc);
+            PrintJsonError("Target process bitness does not match injector bitness");
+            return 1;
+        }
+
         std::string err;
         bool ok = AppProxy::Injector::InjectSuspendedProcessAtOep(hProc, hThread, dllPath, err);
-        if (!noResume) {
+        if (ok && !noResume) {
             ResumeThread(hThread);
         }
         CloseHandle(hThread);

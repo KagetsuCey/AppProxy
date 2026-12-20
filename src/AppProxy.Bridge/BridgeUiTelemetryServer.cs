@@ -74,9 +74,20 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                 using var ioTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
                 ioTimeoutCts.CancelAfter(timeoutMs);
 
-                await _pipe.WriteAsync(payload, ioTimeoutCts.Token)
-                    .AsTask()
-                    .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs + 250));
+                Task writeTask = _pipe.WriteAsync(payload, ioTimeoutCts.Token).AsTask();
+                try
+                {
+                    await writeTask.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs + 250));
+                }
+                catch
+                {
+                    _ = writeTask.ContinueWith(
+                        static t => _ = t.Exception,
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    throw;
+                }
                 return true;
             }
             catch
@@ -107,9 +118,11 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
     private readonly Func<bool, BridgeStatusDto> _buildStatusDto;
     private readonly ConcurrentQueue<BridgeEventDto> _recentEvents = new();
     private readonly ConcurrentDictionary<long, ConnectionRecord> _trackedConnections = new();
+    private readonly ConcurrentQueue<long> _trackedConnectionOrder = new();
     private readonly ConcurrentDictionary<long, (string Status, long Up, long Down)> _lastBroadcastConnState = new();
     private readonly ConcurrentDictionary<int, UiSubscriber> _uiSubscribers = new();
     private int _nextSubscriberId;
+    private int _disposed;
 
     public BridgeUiTelemetryServer(uint bridgePid, Func<bool, BridgeStatusDto> buildStatusDto)
     {
@@ -127,20 +140,32 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
 
     public void OnConnectionCreated(ConnectionRecord record, CancellationToken ct)
     {
-        _trackedConnections[record.Id] = record;
-        while (_trackedConnections.Count > 1500)
-        {
-            long oldest = _trackedConnections.Keys.Min();
-            _trackedConnections.TryRemove(oldest, out _);
-            _lastBroadcastConnState.TryRemove(oldest, out _);
-        }
+        TrackConnection(record);
         _ = BroadcastConnectionAsync(record, ct);
     }
 
     public void OnConnectionUpdated(ConnectionRecord record, CancellationToken ct)
     {
-        _trackedConnections[record.Id] = record;
+        TrackConnection(record);
         _ = BroadcastConnectionAsync(record, ct);
+    }
+
+    private void TrackConnection(ConnectionRecord record)
+    {
+        if (_trackedConnections.TryAdd(record.Id, record))
+        {
+            _trackedConnectionOrder.Enqueue(record.Id);
+        }
+        else
+        {
+            _trackedConnections[record.Id] = record;
+        }
+
+        while (_trackedConnections.Count > 1500 && _trackedConnectionOrder.TryDequeue(out long oldest))
+        {
+            _trackedConnections.TryRemove(oldest, out _);
+            _lastBroadcastConnState.TryRemove(oldest, out _);
+        }
     }
 
     public void RecordAndBroadcastEvent(ProcessEventRecord record, CancellationToken ct)
@@ -331,7 +356,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
             PipeDirection.Out,
             NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous);
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
     }
 
     private void StartAcceptLoop(CancellationToken ct)
@@ -350,8 +375,22 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                     var sub = new UiSubscriber(server);
                     server = null;
 
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        sub.Dispose();
+                        break;
+                    }
+
                     int id = Interlocked.Increment(ref _nextSubscriberId);
                     _uiSubscribers[id] = sub;
+                    if (Volatile.Read(ref _disposed) != 0)
+                    {
+                        if (_uiSubscribers.TryRemove(id, out var rem))
+                        {
+                            rem.Dispose();
+                        }
+                        break;
+                    }
                     _ = SendInitialSnapshotAsync(id, sub, ct);
                 }
                 catch (OperationCanceledException)
@@ -443,6 +482,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         foreach (var kv in _uiSubscribers)
         {
             if (_uiSubscribers.TryRemove(kv.Key, out var sub))

@@ -49,7 +49,7 @@ internal sealed class BridgeDaemonHost : IDisposable
     private string _lastOutboundLabel = string.Empty;
     private bool _effectiveBypassTun;
     private XraySidecarSession? _xraySidecar;
-    private bool _disposed;
+    private int _disposed;
 
     public BridgeDaemonHost(BridgeLaunchRequest request)
     {
@@ -493,7 +493,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         OutboundInterfaceInfo? outboundIface = _effectiveBypassTun
             ? PhysicalNetworkSelector.ResolveBestOutboundInterface(_request.PreferredOutboundInterface)
             : null;
-        _lastOutboundLabel = outboundIface?.DisplaySummary ?? string.Empty;
+        Volatile.Write(ref _lastOutboundLabel, outboundIface?.DisplaySummary ?? string.Empty);
 
         string launchMsg = proxyProfile is not null
             ? $"Launched via {proxyProfile.Name} ({proxyProfile.ProtocolDisplay} {proxyProfile.EndpointDisplay}) [Bridge #{_bridgePid}]"
@@ -608,18 +608,19 @@ internal sealed class BridgeDaemonHost : IDisposable
 
     private void OnPhysicalNetworkChanged()
     {
-        if (_disposed || !_effectiveBypassTun) return;
+        if (Volatile.Read(ref _disposed) != 0 || !_effectiveBypassTun) return;
         try
         {
             OutboundInterfaceInfo? current = PhysicalNetworkSelector.ResolveBestOutboundInterface(_request.PreferredOutboundInterface);
             string newLabel = current?.DisplaySummary ?? "System Default";
-            if (string.Equals(newLabel, _lastOutboundLabel, StringComparison.Ordinal))
+            string prevLabel = Volatile.Read(ref _lastOutboundLabel);
+            if (string.Equals(newLabel, prevLabel, StringComparison.Ordinal))
             {
                 return;
             }
 
-            string prev = string.IsNullOrEmpty(_lastOutboundLabel) ? "None" : _lastOutboundLabel;
-            _lastOutboundLabel = newLabel;
+            string prev = string.IsNullOrEmpty(prevLabel) ? "None" : prevLabel;
+            Volatile.Write(ref _lastOutboundLabel, newLabel);
 
             RecordAndBroadcastEvent(new ProcessEventRecord
             {
@@ -641,9 +642,10 @@ internal sealed class BridgeDaemonHost : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         PhysicalNetworkSelector.NetworkChanged -= OnPhysicalNetworkChanged;
+        _bridge.ConnectionCreated -= OnBridgeConnectionCreated;
+        _bridge.ConnectionUpdated -= OnBridgeConnectionUpdated;
         _cts.Cancel();
         _telemetryCts.Cancel();
 

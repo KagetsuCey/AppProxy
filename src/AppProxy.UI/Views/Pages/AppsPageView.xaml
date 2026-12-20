@@ -9,7 +9,11 @@
                     CornerRadius="7"
                     BorderThickness="1"
                     BorderBrush="{DynamicResource SubtleDividerBrush}"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    ContextMenuOpening="OnBrowserAccountContextMenuOpening">
+                <Border.ContextMenu>
+                    <ContextMenu />
+                </Border.ContextMenu>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -91,37 +95,29 @@
                                    Appearance="Primary"
                                    Padding="9,5"
                                    Click="OnLaunchBrowserAccountClick" />
-                        <ui:Button Icon="{ui:SymbolIcon Desktop24}"
+                        <ui:Button x:Name="BrowserAccountActionsButton"
                                    Appearance="Secondary"
                                    Padding="7,5"
                                    Margin="6,0,0,0"
-                                   ToolTip="创建该账户的桌面快捷方式"
-                                   Click="OnCreateBrowserAccountShortcutClick" />
-                        <ui:Button Icon="{ui:SymbolIcon FolderOpen24}"
-                                   Appearance="Secondary"
-                                   Padding="7,5"
-                                   Margin="4,0,0,0"
-                                   ToolTip="打开该账户的数据目录"
-                                   Click="OnOpenBrowserAccountDirClick" />
-                        <ui:Button Icon="{ui:SymbolIcon Edit24}"
-                                   Appearance="Secondary"
-                                   Padding="7,5"
-                                   Margin="4,0,0,0"
-                                   ToolTip="编辑账户"
-                                   Click="OnEditBrowserAccountClick" />
-                        <ui:Button Icon="{ui:SymbolIcon Delete24}"
-                                   Appearance="Secondary"
-                                   Padding="7,5"
-                                   Margin="4,0,0,0"
-                                   ToolTip="删除账户"
-                                   Click="OnDeleteBrowserAccountClick" />
+                                   ToolTip="更多账户操作（也可右键点击账户行调出）"
+                                   AutomationProperties.Name="更多账户操作"
+                                   Click="OnBrowserAccountActionsMenuButtonClick">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="14" VerticalAlignment="Center" />
+                                <ui:SymbolIcon Symbol="ChevronDown16" FontSize="10" Margin="3,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ui:Button>
                     </StackPanel>
                 </Grid>
             </Border>
         </DataTemplate>
 
         <DataTemplate x:Key="CardAppItemTemplate">
-            <Border Padding="14,12">
+            <Border Padding="14,12"
+                    ContextMenuOpening="OnAppItemContextMenuOpening">
+                <Border.ContextMenu>
+                    <ContextMenu />
+                </Border.ContextMenu>
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource InteractiveCardStyle}">
                         <Style.Triggers>
@@ -209,6 +205,25 @@
                                         </TextBlock.Style>
                                     </TextBlock>
                                 </Border>
+
+                                <!-- Pinned Indicator -->
+                                <ui:SymbolIcon Symbol="Pin20"
+                                               FontSize="12"
+                                               Margin="6,0,0,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AppAccentBrush}"
+                                               ToolTip="已置顶">
+                                    <ui:SymbolIcon.Style>
+                                        <Style TargetType="ui:SymbolIcon">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ui:SymbolIcon.Style>
+                                </ui:SymbolIcon>
 
                             </WrapPanel>
 
@@ -415,79 +430,36 @@
                                     </Style>
                                 </ui:Button.Style>
                             </ui:Button>
-                            <ui:Button Icon="{ui:SymbolIcon Add24}"
+                            <ui:Button Content="添加账户"
+                                       Icon="{ui:SymbolIcon Add24}"
+                                       Appearance="Primary"
                                        Padding="9,6"
                                        ToolTip="添加独立浏览器账户并绑定专属代理节点"
                                        Click="OnAddBrowserAccountClick">
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
                                         <Setter Property="Visibility" Value="Collapsed" />
-                                        <Setter Property="Content" Value="账户" />
-                                        <Setter Property="Appearance" Value="Secondary" />
-                                        <Setter Property="Margin" Value="6,0,0,0" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding SupportsBrowserAccounts}" Value="True">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                <Setter Property="Content" Value="添加账户" />
-                                                <Setter Property="Appearance" Value="Primary" />
-                                                <Setter Property="Margin" Value="0" />
                                                 <Setter Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </ui:Button.Style>
                             </ui:Button>
-                            <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
-                            <ui:Button Icon="{ui:SymbolIcon Desktop24}"
+                            <ui:Button x:Name="CardAppActionsButton"
                                        Appearance="Secondary"
-                                       Padding="8,6"
-                                       Margin="0,0,4,0"
-                                       ToolTip="创建桌面快捷方式（双击无需打开 UI 即可代理启动）"
-                                       Command="{Binding DataContext.CreateDesktopShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}">
-                                <ui:Button.Style>
-                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ui:Button.Style>
+                                       Padding="9,6"
+                                       Margin="6,0,0,0"
+                                       ToolTip="更多操作（也可右键点击卡片调出）"
+                                       AutomationProperties.Name="更多操作"
+                                       Click="OnAppActionsMenuButtonClick">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="15" VerticalAlignment="Center" />
+                                    <TextBlock Text="操作" FontSize="12" Margin="5,0,4,0" VerticalAlignment="Center" />
+                                    <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" VerticalAlignment="Center" />
+                                </StackPanel>
                             </ui:Button>
-                            <ui:Button Icon="{ui:SymbolIcon Pin20}" Padding="8,6" Margin="0,0,4,0"
-                                       Command="{Binding DataContext.TogglePinAppCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                       CommandParameter="{Binding}">
-                                <ui:Button.Style>
-                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                                        <Setter Property="Appearance" Value="Secondary" />
-                                        <Setter Property="ToolTip" Value="置顶到列表顶部" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
-                                                <Setter Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
-                                                <Setter Property="ToolTip" Value="取消置顶" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ui:Button.Style>
-                            </ui:Button>
-                            <ui:Button Icon="{ui:SymbolIcon Edit24}"
-                                       Appearance="Secondary"
-                                       Padding="8,6"
-                                       Margin="0,0,4,0"
-                                       ToolTip="编辑应用配置"
-                                       Click="OnEditAppClick" />
-                            <ui:Button Icon="{ui:SymbolIcon Delete24}"
-                                       Appearance="Secondary"
-                                       Padding="8,6"
-                                       ToolTip="删除应用"
-                                       Command="{Binding DataContext.DeleteAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
                         </StackPanel>
                     </Grid>
 
@@ -653,7 +625,11 @@
 
         <DataTemplate x:Key="CompactAppItemTemplate">
             <Border x:Name="CompactAppRow" Style="{StaticResource InteractiveCardStyle}"
-                    Padding="10,6" Margin="0,0,0,5" CornerRadius="8" BorderThickness="1">
+                    Padding="10,6" Margin="0,0,0,5" CornerRadius="8" BorderThickness="1"
+                    ContextMenuOpening="OnAppItemContextMenuOpening">
+                <Border.ContextMenu>
+                    <ContextMenu />
+                </Border.ContextMenu>
                 <StackPanel>
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -734,22 +710,18 @@
                                        Command="{Binding DataContext.LaunchAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                        CommandParameter="{Binding}" />
                             <ui:Button x:Name="CompactAddAccountButton" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
-                                       Appearance="Secondary" Visibility="Collapsed" Padding="8,4" Margin="6,0,0,0"
+                                       Appearance="Primary" Visibility="Collapsed" Padding="8,4" Margin="0"
                                        Click="OnAddBrowserAccountClick" />
-                            <ui:Button x:Name="CompactPinButton" Icon="{ui:SymbolIcon Pin20}" Appearance="Secondary"
-                                       Padding="6,4" Margin="6,0,0,0" ToolTip="置顶到列表顶部"
-                                       Command="{Binding DataContext.TogglePinAppCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                       CommandParameter="{Binding}" />
-                            <ui:Button x:Name="CompactShortcutButton" Icon="{ui:SymbolIcon Desktop24}"
-                                       Appearance="Secondary" Padding="6,4" Margin="4,0,0,0" ToolTip="创建桌面快捷方式"
-                                       Command="{Binding DataContext.CreateDesktopShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
-                            <ui:Button Icon="{ui:SymbolIcon Edit24}" Appearance="Secondary" Padding="6,4"
-                                       Margin="4,0,0,0" ToolTip="编辑应用配置" Click="OnEditAppClick" />
-                            <ui:Button Icon="{ui:SymbolIcon Delete24}" Appearance="Secondary" Padding="6,4"
-                                       Margin="4,0,0,0" ToolTip="删除应用"
-                                       Command="{Binding DataContext.DeleteAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                       CommandParameter="{Binding}" />
+                            <ui:Button x:Name="CompactAppActionsButton" Appearance="Secondary"
+                                       Padding="7,4" Margin="6,0,0,0"
+                                       ToolTip="更多操作（也可右键点击行调出）"
+                                       AutomationProperties.Name="更多操作"
+                                       Click="OnAppActionsMenuButtonClick">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="14" VerticalAlignment="Center" />
+                                    <ui:SymbolIcon Symbol="ChevronDown16" FontSize="10" Margin="3,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </ui:Button>
                         </StackPanel>
                     </Grid>
 
@@ -785,20 +757,11 @@
                 <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
                     <Setter TargetName="CompactProxySelector" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="CompactLaunchButton" Property="Visibility" Value="Collapsed" />
-                    <Setter TargetName="CompactShortcutButton" Property="Visibility" Value="Collapsed" />
-                    <Setter TargetName="CompactAddAccountButton" Property="Appearance" Value="Primary" />
-                    <Setter TargetName="CompactAddAccountButton" Property="Margin" Value="0" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding SupportsBrowserAccounts}" Value="True">
                     <Setter TargetName="CompactAddAccountButton" Property="Visibility" Value="Visible" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsPinned}" Value="True">
                     <Setter TargetName="CompactAppRow" Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
                     <Setter TargetName="CompactPinnedIndicator" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="CompactPinButton" Property="Background" Value="{DynamicResource AppAccentSoftBrush}" />
-                    <Setter TargetName="CompactPinButton" Property="BorderBrush" Value="{DynamicResource AppAccentBorderBrush}" />
-                    <Setter TargetName="CompactPinButton" Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
-                    <Setter TargetName="CompactPinButton" Property="ToolTip" Value="取消置顶" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding CanToggleBrowserAccounts}" Value="True">
                     <Setter TargetName="CompactAccountToggle" Property="Visibility" Value="Visible" />

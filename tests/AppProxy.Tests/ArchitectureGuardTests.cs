@@ -140,4 +140,19 @@ public class ArchitectureGuardTests
         Assert.DoesNotContain("--self-contained true", packageScript, StringComparison.Ordinal);
         Assert.DoesNotContain("\"coreclr.dll\"", packageScript, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void LicenseAndReadme_UseMitnc10WithExpectedCopyright()
+    {
+        string repoRoot = ResolveRepoRoot();
+
+        string licenseText = File.ReadAllText(Path.Combine(repoRoot, "LICENSE"));
+        Assert.Contains("MIT + NO CLAUDE License (MITNC-1.0)", licenseText, StringComparison.Ordinal);
+        Assert.Contains("SPDX-License-Identifier: LicenseRef-MITNC-1.0", licenseText, StringComparison.Ordinal);
+        Assert.Contains("Copyright (c) 2026 Cey (AppProxy Contributors)", licenseText, StringComparison.Ordinal);
+
+        string readmeText = File.ReadAllText(Path.Combine(repoRoot, "README.md"));
+        Assert.Contains("MITNC-1.0", readmeText, StringComparison.Ordinal);
+        Assert.Contains("LicenseRef-MITNC-1.0", readmeText, StringComparison.Ordinal);
+    }
 }

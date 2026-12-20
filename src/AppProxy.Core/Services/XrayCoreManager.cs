@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AppProxy.Core.Models;
 
@@ -25,6 +27,8 @@ public sealed record XrayDownloadResult(
 public static class XrayCoreManager
 {
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/XTLS/Xray-core/releases/latest";
+    private const long MaxZipDownloadBytes = 128L * 1024 * 1024;
+    private const long MaxExtractedExeBytes = 256L * 1024 * 1024;
 
     public static string? ResolveXrayPath(string? configuredPath, string? baseDir = null) =>
         AppPaths.ResolveXrayExePath(configuredPath, baseDir);
@@ -36,6 +40,7 @@ public static class XrayCoreManager
             return null;
         }
 
+        Process? proc = null;
         try
         {
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -52,14 +57,16 @@ public static class XrayCoreManager
                 RedirectStandardError = true
             };
 
-            using var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc is null) return null;
 
-            string stdout = await proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            await proc.WaitForExitAsync(timeoutCts.Token);
+            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            Task<string> stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            await Task.WhenAll(stdoutTask, stderrTask, proc.WaitForExitAsync(timeoutCts.Token));
 
             if (proc.ExitCode != 0) return null;
 
+            string stdout = await stdoutTask;
             foreach (string rawLine in stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 string line = rawLine.Trim();
@@ -73,7 +80,21 @@ public static class XrayCoreManager
         }
         catch
         {
+            try
+            {
+                if (proc is not null && !proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
             return null;
+        }
+        finally
+        {
+            proc?.Dispose();
         }
     }
 
@@ -109,7 +130,8 @@ public static class XrayCoreManager
         string tempPathPrefix = Path.Combine(coresDir, $"xray-download-{Guid.NewGuid():N}");
         string tempZipPath = tempPathPrefix + ".zip";
         string targetExePath = AppPaths.GetDefaultXrayExePath(baseDir);
-        string tempExePath = tempPathPrefix + ".tmp";
+        string tempExePath = tempPathPrefix + ".exe";
+        bool isLoopbackApi = IsLoopbackUrl(releaseApiUrl);
         string viaProxy = downloadProxy is null ? string.Empty : $"通过代理「{downloadProxy.Name}」";
         XraySidecarSession? sidecar = null;
         HttpClient? http = null;
@@ -132,22 +154,40 @@ public static class XrayCoreManager
                 effectiveBypassTun = false;
             }
 
-            http = transportProxy is null
-                ? new HttpClient()
-                : CreateProxyHttpClient(transportProxy, effectiveBypassTun, preferredOutboundInterface);
+            http = transportProxy is not null
+                ? CreateProxyHttpClient(transportProxy, effectiveBypassTun, preferredOutboundInterface)
+                : (!isLoopbackApi && bypassGlobalTun
+                    ? CreateDirectHttpClient(bypassGlobalTun, preferredOutboundInterface)
+                    : new HttpClient());
             http.Timeout = TimeSpan.FromMinutes(5);
             http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AppProxy", "1.0"));
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             progress?.Report(new XrayDownloadProgress($"正在{viaProxy}获取 Xray-core 最新版本信息...", 0, null));
             string releaseJson = await http.GetStringAsync(releaseApiUrl, ct);
-            (string versionTag, string downloadUrl) = ParseReleaseAsset(releaseJson, assetName);
+            (string versionTag, string downloadUrl, string? dgstUrl) = ParseReleaseAsset(releaseJson, assetName);
+            ValidateDownloadUrl(downloadUrl, isLoopbackApi);
+            if (!string.IsNullOrWhiteSpace(dgstUrl))
+            {
+                ValidateDownloadUrl(dgstUrl, isLoopbackApi);
+            }
+
             string downloadStage = $"正在{viaProxy}下载 {assetName} ({versionTag})...";
 
             using (HttpResponseMessage resp = await http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 resp.EnsureSuccessStatusCode();
+                if (!isLoopbackApi && resp.RequestMessage?.RequestUri is { } finalUri &&
+                    !string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"下载被重定向到非 HTTPS 地址: {finalUri}");
+                }
+
                 long? totalBytes = resp.Content.Headers.ContentLength;
+                if (totalBytes.HasValue && totalBytes.Value > MaxZipDownloadBytes)
+                {
+                    throw new InvalidDataException($"Xray-core 压缩包大小异常 ({totalBytes.Value} bytes)，超出安全上限。");
+                }
 
                 await using Stream netStream = await resp.Content.ReadAsStreamAsync(ct);
                 await using var fileStream = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
@@ -160,9 +200,29 @@ public static class XrayCoreManager
                 {
                     int read = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
                     if (read <= 0) break;
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
                     received += read;
+                    if (received > MaxZipDownloadBytes)
+                    {
+                        throw new InvalidDataException("Xray-core 下载体积超出安全上限，已中止。");
+                    }
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
                     progress?.Report(new XrayDownloadProgress(downloadStage, received, totalBytes));
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(dgstUrl))
+            {
+                progress?.Report(new XrayDownloadProgress("正在校验 Xray-core 压缩包 SHA-256...", 0, null));
+                string dgstText = await http.GetStringAsync(dgstUrl, ct);
+                string? expectedSha256 = ParseSha256FromDgst(dgstText);
+                if (!string.IsNullOrEmpty(expectedSha256))
+                {
+                    string actualSha256 = await ComputeFileSha256Async(tempZipPath, ct);
+                    if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException(
+                            $"Xray-core 压缩包 SHA-256 校验失败（期望 {expectedSha256}，实际 {actualSha256}）。");
+                    }
                 }
             }
 
@@ -183,18 +243,23 @@ public static class XrayCoreManager
                     throw new InvalidOperationException($"压缩包 {assetName} 中未包含 xray.exe。");
                 }
 
-                exeEntry.ExtractToFile(tempExePath, overwrite: true);
+                if (exeEntry.Length > MaxExtractedExeBytes)
+                {
+                    throw new InvalidDataException($"xray.exe 解压大小异常 ({exeEntry.Length} bytes)，超出安全上限。");
+                }
+
+                await ExtractEntryBoundedAsync(exeEntry, tempExePath, MaxExtractedExeBytes, ct);
+            }
+
+            // Validate the extracted temp binary BEFORE overwriting any existing working xray.exe.
+            progress?.Report(new XrayDownloadProgress("正在校验 xray.exe 版本...", 0, null));
+            string? detected = await (versionDetector ?? DetectVersionAsync)(tempExePath, ct);
+            if (string.IsNullOrWhiteSpace(detected))
+            {
+                throw new InvalidOperationException("下载的 xray.exe 无法正常执行版本检查，已保留原有内核文件。");
             }
 
             File.Move(tempExePath, targetExePath, overwrite: true);
-
-            progress?.Report(new XrayDownloadProgress("正在校验 xray.exe 版本...", 0, null));
-            string? detected = await (versionDetector ?? DetectVersionAsync)(targetExePath, ct);
-            if (string.IsNullOrWhiteSpace(detected))
-            {
-                throw new InvalidOperationException("下载的 xray.exe 无法正常执行版本检查。");
-            }
-
             return new XrayDownloadResult(targetExePath, versionTag, detected);
         }
         finally
@@ -206,7 +271,93 @@ public static class XrayCoreManager
         }
     }
 
-    private static (string VersionTag, string DownloadUrl) ParseReleaseAsset(string releaseJson, string assetName)
+    private static bool IsLoopbackUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
+        (uri.IsLoopback ||
+         (IPAddress.TryParse(uri.Host, out IPAddress? ip) && IPAddress.IsLoopback(ip)));
+
+    private static void ValidateDownloadUrl(string url, bool allowLoopbackHttp)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            throw new InvalidDataException($"无效的下载 URL: {url}");
+        }
+
+        if (allowLoopbackHttp && (uri.IsLoopback || (IPAddress.TryParse(uri.Host, out IPAddress? ip) && IPAddress.IsLoopback(ip))))
+        {
+            if (uri.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidDataException($"不支持的下载协议: {uri.Scheme}");
+            }
+            return;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"拒绝非 HTTPS 下载地址: {url}");
+        }
+
+        string host = uri.Host;
+        bool trustedHost =
+            string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+        if (!trustedHost)
+        {
+            throw new InvalidDataException($"拒绝来自非信任域名的下载资源: {host}");
+        }
+    }
+
+    internal static string? ParseSha256FromDgst(string dgstText)
+    {
+        foreach (string rawLine in dgstText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith("SHA256=", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string hex = line["SHA256=".Length..].Trim();
+            if (hex.Length == 64 && hex.All(Uri.IsHexDigit))
+            {
+                return hex.ToLowerInvariant();
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string filePath, CancellationToken ct)
+    {
+        await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        byte[] hash = await SHA256.HashDataAsync(fs, ct);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static async Task ExtractEntryBoundedAsync(
+        ZipArchiveEntry entry,
+        string destinationPath,
+        long maxBytes,
+        CancellationToken ct)
+    {
+        await using Stream input = entry.Open();
+        await using var output = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        byte[] buffer = new byte[81920];
+        long total = 0;
+        while (true)
+        {
+            int read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+            if (read <= 0) break;
+            total += read;
+            if (total > maxBytes)
+            {
+                throw new InvalidDataException("xray.exe 解压体积超出安全上限，已中止。");
+            }
+            await output.WriteAsync(buffer.AsMemory(0, read), ct);
+        }
+    }
+
+    private static (string VersionTag, string DownloadUrl, string? DgstUrl) ParseReleaseAsset(string releaseJson, string assetName)
     {
         using JsonDocument doc = JsonDocument.Parse(releaseJson);
         JsonElement root = doc.RootElement;
@@ -214,22 +365,65 @@ public static class XrayCoreManager
             ? tag.GetString() ?? string.Empty
             : string.Empty;
 
+        string? downloadUrl = null;
+        string? dgstUrl = null;
+        string dgstName = assetName + ".dgst";
+
         if (root.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement asset in assets.EnumerateArray())
             {
                 string? name = asset.TryGetProperty("name", out JsonElement n) ? n.GetString() : null;
-                if (!string.Equals(name, assetName, StringComparison.OrdinalIgnoreCase)) continue;
+                string? url = asset.TryGetProperty("browser_download_url", out JsonElement u) ? u.GetString() : null;
+                if (string.IsNullOrWhiteSpace(url)) continue;
 
-                string? downloadUrl = asset.TryGetProperty("browser_download_url", out JsonElement url)
-                    ? url.GetString()
-                    : null;
-                if (!string.IsNullOrWhiteSpace(downloadUrl)) return (versionTag, downloadUrl);
-                break;
+                if (string.Equals(name, assetName, StringComparison.OrdinalIgnoreCase))
+                {
+                    downloadUrl = url;
+                }
+                else if (string.Equals(name, dgstName, StringComparison.OrdinalIgnoreCase))
+                {
+                    dgstUrl = url;
+                }
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(downloadUrl))
+        {
+            return (versionTag, downloadUrl, dgstUrl);
+        }
+
         throw new InvalidOperationException($"未在 GitHub Release 中找到 {assetName} 下载资源。");
+    }
+
+    private static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = true,
+            ConnectCallback = async (context, token) =>
+            {
+                TcpClient client = await OutboundSocketConnector.ConnectAsync(
+                    context.DnsEndPoint.Host,
+                    context.DnsEndPoint.Port,
+                    null,
+                    bypassGlobalTun,
+                    preferredOutboundInterface,
+                    token);
+                try
+                {
+                    return new OwnedTunnelStream(client.GetStream(), client);
+                }
+                catch
+                {
+                    client.Dispose();
+                    throw;
+                }
+            }
+        };
+
+        return new HttpClient(handler, disposeHandler: true);
     }
 
     private static HttpClient CreateProxyHttpClient(

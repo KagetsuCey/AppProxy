@@ -75,10 +75,9 @@ public sealed class XraySidecarSession : IDisposable
 
     private readonly Process _process;
     private readonly PhysicalDirectSocksProxy? _physicalDialer;
-    private readonly IntPtr _jobHandle;
+    private IntPtr _jobHandle;
     private readonly Dictionary<Guid, ProxyProfile> _localProfilesByProxyId;
     private readonly ConcurrentQueue<string> _stderrLines = new();
-    private bool _disposed;
 
     public int ProcessId => _process.Id;
     public ProxyProfile PrimaryLocalSocksProfile { get; }
@@ -128,8 +127,8 @@ public sealed class XraySidecarSession : IDisposable
             throw new ArgumentException("At least one proxy is required.", nameof(proxies));
         }
 
-        string socksUser = Guid.NewGuid().ToString("N")[..16];
-        string socksPass = Guid.NewGuid().ToString("N")[..16];
+        string socksUser = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
+        string socksPass = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
 
         var allocatedPorts = new List<int>(proxies.Count);
         var usedPorts = new HashSet<int>();
@@ -218,7 +217,10 @@ public sealed class XraySidecarSession : IDisposable
             await process.StandardInput.FlushAsync(ct);
             process.StandardInput.Close();
 
-            await session.WaitForListenerReadyAsync(allocatedPorts[0], ct);
+            foreach (int port in allocatedPorts)
+            {
+                await session.WaitForListenerReadyAsync(port, ct);
+            }
             return session;
         }
         catch
@@ -273,6 +275,10 @@ public sealed class XraySidecarSession : IDisposable
                 using var probe = new TcpClient();
                 await probe.ConnectAsync(IPAddress.Loopback, firstPort, readyCts.Token);
                 return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (OperationCanceledException)
             {
@@ -336,10 +342,11 @@ public sealed class XraySidecarSession : IDisposable
         return job;
     }
 
+    private int _disposedFlag;
+
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
 
         try
         {
@@ -354,9 +361,10 @@ public sealed class XraySidecarSession : IDisposable
         }
 
         try { _process.Dispose(); } catch { }
-        if (_jobHandle != IntPtr.Zero)
+        IntPtr job = Interlocked.Exchange(ref _jobHandle, IntPtr.Zero);
+        if (job != IntPtr.Zero)
         {
-            CloseHandle(_jobHandle);
+            CloseHandle(job);
         }
         _physicalDialer?.Dispose();
     }

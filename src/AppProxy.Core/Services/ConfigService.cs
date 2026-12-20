@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AppProxy.Core.Models;
@@ -14,6 +16,7 @@ public sealed class ConfigService
     };
 
     private readonly string _configPath;
+    private readonly string _mutexName;
     private readonly object _fileLock = new();
 
     public string ConfigPath => _configPath;
@@ -23,33 +26,100 @@ public sealed class ConfigService
         _configPath = !string.IsNullOrWhiteSpace(customPath)
             ? customPath
             : AppPaths.GetConfigFilePath();
+
+        string normalized = Path.GetFullPath(_configPath).ToUpperInvariant();
+        string hashHex = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..16];
+        _mutexName = $@"Local\AppProxy_Cfg_{hashHex}";
+    }
+
+    private T WithFileMutex<T>(Func<T> action)
+    {
+        lock (_fileLock)
+        {
+            using var mutex = new Mutex(initiallyOwned: false, _mutexName);
+            bool acquired = false;
+            try
+            {
+                try
+                {
+                    acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (!acquired)
+                {
+                    throw new TimeoutException($"Timed out waiting for configuration file lock: {_configPath}");
+                }
+
+                return action();
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { mutex.ReleaseMutex(); } catch { }
+                }
+            }
+        }
     }
 
     public AppConfig Load()
     {
-        lock (_fileLock)
+        return WithFileMutex(() =>
         {
-            try
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (!File.Exists(_configPath))
+                try
                 {
+                    if (!File.Exists(_configPath))
+                    {
+                        return CreateDefaultConfig();
+                    }
+
+                    string json = File.ReadAllText(_configPath);
+                    var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
+                    return cfg ?? CreateDefaultConfig();
+                }
+                catch (JsonException)
+                {
+                    TryBackupCorruptConfig();
                     return CreateDefaultConfig();
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt < 2)
+                    {
+                        Thread.Sleep(40);
+                        continue;
+                    }
+                    throw;
+                }
+            }
 
-                string json = File.ReadAllText(_configPath);
-                var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
-                return cfg ?? CreateDefaultConfig();
-            }
-            catch
+            return CreateDefaultConfig();
+        });
+    }
+
+    private void TryBackupCorruptConfig()
+    {
+        try
+        {
+            if (File.Exists(_configPath) && new FileInfo(_configPath).Length > 0)
             {
-                return CreateDefaultConfig();
+                File.Copy(_configPath, _configPath + ".corrupt", overwrite: true);
             }
+        }
+        catch
+        {
         }
     }
 
     public void Save(AppConfig config)
     {
-        lock (_fileLock)
+        WithFileMutex(() =>
         {
             string? dir = Path.GetDirectoryName(_configPath);
             if (!string.IsNullOrEmpty(dir))
@@ -58,10 +128,19 @@ public sealed class ConfigService
             }
 
             string json = JsonSerializer.Serialize(config, JsonOptions);
-            string tempPath = _configPath + ".tmp";
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, _configPath, overwrite: true);
-        }
+            string tempPath = $"{_configPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _configPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+
+            return true;
+        });
     }
 
     private static AppConfig CreateDefaultConfig() => new()

@@ -46,11 +46,7 @@ void InitializeRuntimeConfig(HMODULE hSelfModule) {
     g_config.currentPid = GetCurrentProcessId();
     g_config.parentPid = QueryParentPid();
 
-    wchar_t dirBuf[MAX_PATH]{};
-    DWORD envLen = GetEnvironmentVariableW(L"APPPROXY_SELF_DIR", dirBuf, MAX_PATH);
-    if (envLen > 0 && envLen < MAX_PATH) {
-        g_config.selfDir = dirBuf;
-    } else if (hSelfModule) {
+    if (hSelfModule) {
         wchar_t modPath[MAX_PATH]{};
         if (GetModuleFileNameW(hSelfModule, modPath, MAX_PATH) > 0) {
             std::wstring full(modPath);
@@ -58,6 +54,13 @@ void InitializeRuntimeConfig(HMODULE hSelfModule) {
             if (slash != std::wstring::npos) {
                 g_config.selfDir = full.substr(0, slash);
             }
+        }
+    }
+    if (g_config.selfDir.empty()) {
+        wchar_t dirBuf[MAX_PATH]{};
+        DWORD envLen = GetEnvironmentVariableW(L"APPPROXY_SELF_DIR", dirBuf, MAX_PATH);
+        if (envLen > 0 && envLen < MAX_PATH) {
+            g_config.selfDir = dirBuf;
         }
     }
 
@@ -81,6 +84,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ulReasonForCall, LPVOID lpReserved)
 
     if (ulReasonForCall == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
+        // Pin the hook DLL so FreeLibrary cannot unload it underneath hook trampolines or the log worker thread.
+        HMODULE pinnedModule = nullptr;
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+            reinterpret_cast<LPCWSTR>(&DllMain),
+            &pinnedModule);
         InitializeRuntimeConfig(hModule);
 
         if (ShouldIgnoreSystemProxy()) {

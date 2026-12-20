@@ -1,8 +1,10 @@
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AppProxy.Core.Interop;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 
@@ -10,6 +12,13 @@ namespace AppProxy.Bridge;
 
 internal sealed class NativeLogPipeReceiver
 {
+    internal const int MaxLogLineBytes = 16 * 1024;
+    private const int MaxConcurrentClients = 32;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle Pipe, out uint ClientProcessId);
+
     private sealed class PipeLogPayload
     {
         [JsonPropertyName("ts")]
@@ -40,6 +49,7 @@ internal sealed class NativeLogPipeReceiver
     private readonly uint _bridgePid;
     private readonly Action<uint> _trackChildPid;
     private readonly Action<ProcessEventRecord> _onEventReceived;
+    private readonly SemaphoreSlim _clientSlots = new(MaxConcurrentClients, MaxConcurrentClients);
 
     public NativeLogPipeReceiver(
         uint bridgePid,
@@ -58,9 +68,13 @@ internal sealed class NativeLogPipeReceiver
         {
             while (!ct.IsCancellationRequested)
             {
+                bool slotAcquired = false;
                 NamedPipeServerStream? server = null;
                 try
                 {
+                    await _clientSlots.WaitAsync(ct);
+                    slotAcquired = true;
+
                     // Intentionally keep default pipe security here (no restrictive user-only ACL) so
                     // low-integrity / AppContainer Chromium/Edge/Electron sandbox child processes can report logs.
                     server = new NamedPipeServerStream(
@@ -73,16 +87,19 @@ internal sealed class NativeLogPipeReceiver
                     await server.WaitForConnectionAsync(ct);
                     var connectedPipe = server;
                     server = null;
-                    _ = Task.Run(() => ReadNativeLogClientAsync(connectedPipe, ct), ct);
+                    slotAcquired = false;
+                    _ = Task.Run(() => ReadNativeLogClientAsync(connectedPipe, ct), CancellationToken.None);
                 }
                 catch (OperationCanceledException)
                 {
                     server?.Dispose();
+                    if (slotAcquired) _clientSlots.Release();
                     break;
                 }
                 catch
                 {
                     server?.Dispose();
+                    if (slotAcquired) _clientSlots.Release();
                     try
                     {
                         await Task.Delay(100, ct);
@@ -98,56 +115,133 @@ internal sealed class NativeLogPipeReceiver
 
     private async Task ReadNativeLogClientAsync(NamedPipeServerStream pipe, CancellationToken ct)
     {
-        await using (pipe)
-        using (var reader = new StreamReader(pipe, Encoding.UTF8))
+        try
         {
-            while (!ct.IsCancellationRequested && pipe.IsConnected)
+            uint clientPid = 0;
+            try
             {
-                string? line;
-                try
+                if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out clientPid))
                 {
-                    line = await reader.ReadLineAsync(ct);
+                    clientPid = 0;
                 }
-                catch
-                {
-                    break;
-                }
+            }
+            catch
+            {
+                clientPid = 0;
+            }
 
-                if (line is null) break;
-                if (string.IsNullOrWhiteSpace(line)) continue;
+            await using (pipe)
+            {
+                var lineBuffer = new MemoryStream(512);
+                byte[] chunk = new byte[1024];
+                int chunkOffset = 0;
+                int chunkLen = 0;
 
-                try
+                while (!ct.IsCancellationRequested && pipe.IsConnected)
                 {
-                    var payload = JsonSerializer.Deserialize<PipeLogPayload>(line);
-                    if (payload is not null)
+                    string? line;
+                    try
                     {
-                        TryTrackChildPidFromMessage(payload.Event, payload.Message);
-
-                        var record = new ProcessEventRecord
-                        {
-                            Timestamp = payload.Ts > 0
-                                ? DateTimeOffset.FromUnixTimeMilliseconds(payload.Ts).LocalDateTime
-                                : DateTime.Now,
-                            BridgePid = _bridgePid,
-                            SessionId = payload.SessionId,
-                            Pid = payload.Pid,
-                            ParentPid = payload.ParentPid,
-                            Arch = payload.Arch ?? string.Empty,
-                            ProcessName = payload.Process ?? string.Empty,
-                            EventType = payload.Event ?? "Log",
-                            Message = payload.Message ?? string.Empty
-                        };
-                        _onEventReceived(record);
+                        (line, chunkOffset, chunkLen) = await ReadBoundedLineAsync(
+                            pipe, lineBuffer, chunk, chunkOffset, chunkLen, MaxLogLineBytes, ct);
                     }
-                }
-                catch
-                {
+                    catch
+                    {
+                        break;
+                    }
+
+                    if (line is null) break;
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+
+                    try
+                    {
+                        var payload = JsonSerializer.Deserialize<PipeLogPayload>(line);
+                        if (payload is not null)
+                        {
+                            TryTrackChildPidFromMessage(payload.Event, payload.Message, clientPid);
+
+                            var record = new ProcessEventRecord
+                            {
+                                Timestamp = payload.Ts > 0
+                                    ? DateTimeOffset.FromUnixTimeMilliseconds(payload.Ts).LocalDateTime
+                                    : DateTime.Now,
+                                BridgePid = _bridgePid,
+                                SessionId = payload.SessionId,
+                                Pid = payload.Pid,
+                                ParentPid = payload.ParentPid,
+                                Arch = payload.Arch ?? string.Empty,
+                                ProcessName = payload.Process ?? string.Empty,
+                                EventType = payload.Event ?? "Log",
+                                Message = payload.Message ?? string.Empty
+                            };
+                            _onEventReceived(record);
+                        }
+                    }
+                    catch
+                    {
+                    }
                 }
             }
         }
+        finally
+        {
+            _clientSlots.Release();
+        }
     }
 
-    private void TryTrackChildPidFromMessage(string? eventType, string? message)
+    internal static async Task<(string? Line, int Offset, int Length)> ReadBoundedLineAsync(
+        Stream stream,
+        MemoryStream lineBuffer,
+        byte[] chunk,
+        int chunkOffset,
+        int chunkLen,
+        int maxLineBytes,
+        CancellationToken ct)
+    {
+        lineBuffer.SetLength(0);
+        while (true)
+        {
+            if (chunkOffset >= chunkLen)
+            {
+                chunkOffset = 0;
+                chunkLen = await stream.ReadAsync(chunk, ct);
+                if (chunkLen <= 0)
+                {
+                    if (lineBuffer.Length == 0)
+                    {
+                        return (null, 0, 0);
+                    }
+                    return (Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length).TrimEnd('\r'), 0, 0);
+                }
+            }
+
+            int newlineIdx = Array.IndexOf(chunk, (byte)'\n', chunkOffset, chunkLen - chunkOffset);
+            if (newlineIdx >= 0)
+            {
+                int segmentLen = newlineIdx - chunkOffset;
+                if (lineBuffer.Length + segmentLen > maxLineBytes)
+                {
+                    throw new InvalidDataException($"Native log line exceeded {maxLineBytes} bytes.");
+                }
+                if (segmentLen > 0)
+                {
+                    lineBuffer.Write(chunk, chunkOffset, segmentLen);
+                }
+                string result = Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length).TrimEnd('\r');
+                return (result, newlineIdx + 1, chunkLen);
+            }
+
+            int remaining = chunkLen - chunkOffset;
+            if (lineBuffer.Length + remaining > maxLineBytes)
+            {
+                throw new InvalidDataException($"Native log line exceeded {maxLineBytes} bytes.");
+            }
+            lineBuffer.Write(chunk, chunkOffset, remaining);
+            chunkOffset = chunkLen;
+        }
+    }
+
+    private void TryTrackChildPidFromMessage(string? eventType, string? message, uint pipeClientPid)
     {
         if (!string.Equals(eventType, "ChildSpawned", StringComparison.OrdinalIgnoreCase) ||
             string.IsNullOrWhiteSpace(message))
@@ -164,8 +258,16 @@ internal sealed class NativeLogPipeReceiver
             {
                 end++;
             }
-            if (end > start && uint.TryParse(message.AsSpan(start, end - start), out uint childPid) && childPid != 0)
+            if (end > start && uint.TryParse(message.AsSpan(start, end - start), out uint childPid) && childPid > 4)
             {
+                // Verify the claimed child PID is actually descended from the connecting pipe client when known.
+                if (pipeClientPid != 0 && ProcessInspectionHelper.TryGetParentPid(childPid, out uint actualParentPid))
+                {
+                    if (actualParentPid != pipeClientPid)
+                    {
+                        return;
+                    }
+                }
                 _trackChildPid(childPid);
             }
         }

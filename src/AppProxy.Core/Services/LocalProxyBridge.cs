@@ -31,7 +31,6 @@ public sealed class LocalProxyBridge : IDisposable
     private readonly ConcurrentDictionary<uint, SessionContext> _sessions = new();
     private long _nextConnId;
     private int _activeConnections;
-    private bool _disposed;
 
     public ushort PortV4 { get; }
     public ushort PortV6 { get; }
@@ -113,7 +112,7 @@ public sealed class LocalProxyBridge : IDisposable
                 continue;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, ipFamily, ct), ct);
+            _ = Task.Run(() => HandleClientAsync(client, ipFamily, ct), CancellationToken.None);
         }
     }
 
@@ -329,7 +328,7 @@ public sealed class LocalProxyBridge : IDisposable
             // Never bypass Fake-IPv6 (fd98:0018::/96)
             if (b[0] == 0xFD && b[1] == 0x98 && b[2] == 0x00 && b[3] == 0x18) return false;
 
-            if (ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal) return true;
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal || ip.Equals(IPAddress.IPv6None)) return true;
             if ((b[0] & 0xFE) == 0xFC) return true;
             return false;
         }
@@ -350,14 +349,14 @@ public sealed class LocalProxyBridge : IDisposable
         }
     }
 
+    private int _disposedFlag;
+
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
         _cts.Cancel();
         try { _listenerV4.Stop(); } catch { }
         try { _listenerV6.Stop(); } catch { }
         _udpRelay.Dispose();
-        _cts.Dispose();
     }
 }

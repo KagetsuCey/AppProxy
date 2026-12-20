@@ -26,6 +26,8 @@ public sealed class LocalUdpProxyRelay : IDisposable
     private readonly Task _backgroundLoops;
     private readonly ConcurrentDictionary<(byte IpFamily, ushort LocalPort), UdpFlowEntry> _flows = new();
     private readonly Dictionary<(byte IpFamily, ushort LocalPort), FlowGate> _flowGates = new();
+    private readonly HashSet<Task> _activeReceiveLoops = new();
+    private readonly SemaphoreSlim _pendingOpenSlots = new(32, 32);
     private readonly object _flowLock = new();
     private bool _disposed;
 
@@ -142,6 +144,46 @@ public sealed class LocalUdpProxyRelay : IDisposable
     {
         ushort localPort = (ushort)client.Port;
         var key = (ipFamily, localPort);
+        if (!_flows.TryGetValue(key, out UdpFlowEntry? fastEntry) || !fastEntry.Association.IsAlive)
+        {
+            if (!_pendingOpenSlots.Wait(0))
+            {
+                return;
+            }
+            byte[] payloadCopy = payload.ToArray();
+            TrackReceiveLoop(OpenAndForwardBackgroundAsync(socket, ipFamily, client, payloadCopy, ct));
+            return;
+        }
+
+        await ForwardWithGateAsync(socket, key, client, payload, allowOpen: true, ct);
+    }
+
+    private async Task OpenAndForwardBackgroundAsync(
+        Socket socket, byte ipFamily, IPEndPoint client, byte[] payload, CancellationToken ct)
+    {
+        try
+        {
+            if (ct.IsCancellationRequested) return;
+            var key = (ipFamily, (ushort)client.Port);
+            await ForwardWithGateAsync(socket, key, client, payload, allowOpen: true, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            _pendingOpenSlots.Release();
+        }
+    }
+
+    private async Task ForwardWithGateAsync(
+        Socket socket, (byte IpFamily, ushort LocalPort) key, IPEndPoint client,
+        ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
+    {
         FlowGate gate = RentGate(key);
         try
         {
@@ -149,7 +191,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
             try
             {
                 ct.ThrowIfCancellationRequested();
-                NatLookupResult? nat = _shm.LookupNatAndResolveTarget(localPort, ipFamily, NativeNatProtocol.Udp);
+                NatLookupResult? nat = _shm.LookupNatAndResolveTarget(key.LocalPort, key.IpFamily, NativeNatProtocol.Udp);
                 if (nat is null) return;
 
                 SessionContext? session = _sessionLookup(nat.SessionId);
@@ -167,7 +209,11 @@ public sealed class LocalUdpProxyRelay : IDisposable
                     entry = null;
                 }
 
-                entry ??= await OpenFlowAsync(key, socket, client, nat, session, proxy, ct);
+                if (entry is null)
+                {
+                    if (!allowOpen) return;
+                    entry = await OpenFlowAsync(key, socket, client, nat, session, proxy, ct);
+                }
                 if (entry is null) return;
 
                 Interlocked.Exchange(ref entry.LastActivityTicks, Stopwatch.GetTimestamp());
@@ -182,7 +228,6 @@ public sealed class LocalUdpProxyRelay : IDisposable
                 }
 
                 entry.Record.AddBytesUp(payload.Length);
-                _onUpdated(entry.Record);
             }
             finally
             {
@@ -251,8 +296,23 @@ public sealed class LocalUdpProxyRelay : IDisposable
             return null;
         }
 
-        _ = ReceiveLoopAsync(key, entry, socket, ct);
+        TrackReceiveLoop(ReceiveLoopAsync(key, entry, socket, ct));
         return entry;
+    }
+
+    private void TrackReceiveLoop(Task loopTask)
+    {
+        lock (_flowLock)
+        {
+            _activeReceiveLoops.Add(loopTask);
+        }
+        _ = loopTask.ContinueWith(t =>
+        {
+            lock (_flowLock)
+            {
+                _activeReceiveLoops.Remove(t);
+            }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private async Task ReceiveLoopAsync(
@@ -270,7 +330,6 @@ public sealed class LocalUdpProxyRelay : IDisposable
                 Interlocked.Exchange(ref entry.LastActivityTicks, Stopwatch.GetTimestamp());
                 await socket.SendToAsync(reply, SocketFlags.None, entry.ClientEndPoint, ct);
                 entry.Record.AddBytesDown(reply.Length);
-                _onUpdated(entry.Record);
             }
         }
         catch (Exception ex)
@@ -412,8 +471,38 @@ public sealed class LocalUdpProxyRelay : IDisposable
 
     private async Task DisposeCancellationSourceAsync()
     {
-        try { await _backgroundLoops; }
-        finally { _cts.Dispose(); }
+        Task[] receiveLoops;
+        lock (_flowLock)
+        {
+            receiveLoops = _activeReceiveLoops.Count > 0 ? [.. _activeReceiveLoops] : [];
+        }
+
+        try
+        {
+            await _backgroundLoops;
+        }
+        catch
+        {
+        }
+
+        if (receiveLoops.Length > 0)
+        {
+            try
+            {
+                await Task.WhenAll(receiveLoops);
+            }
+            catch
+            {
+            }
+        }
+
+        try
+        {
+            _cts.Dispose();
+        }
+        catch
+        {
+        }
     }
 
     private sealed class FlowGate
