@@ -218,9 +218,21 @@ public sealed class XraySidecarSession : IDisposable
             await process.StandardInput.FlushAsync(ct);
             process.StandardInput.Close();
 
-            foreach (int port in allocatedPorts)
+            using (var readyGate = new SemaphoreSlim(16, 16))
             {
-                await session.WaitForListenerReadyAsync(port, ct);
+                Task[] waitTasks = allocatedPorts.Select(async port =>
+                {
+                    await readyGate.WaitAsync(ct);
+                    try
+                    {
+                        await session.WaitForListenerReadyAsync(port, ct);
+                    }
+                    finally
+                    {
+                        readyGate.Release();
+                    }
+                }).ToArray();
+                await Task.WhenAll(waitTasks);
             }
             return session;
         }

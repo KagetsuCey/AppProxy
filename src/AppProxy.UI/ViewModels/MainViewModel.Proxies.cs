@@ -21,6 +21,7 @@ public partial class MainViewModel
     private readonly HashSet<string> _collapsedProxyGroups = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<ProxyProfile> _observedProxies = new();
     private bool _isSyncingGroupFilter;
+    private int _batchStatsRefreshQueued;
 
     public event EventHandler? ProxyGroupExpansionChanged;
 
@@ -546,6 +547,26 @@ public partial class MainViewModel
         }
 
         Dispatcher? dispatcher = Application.Current?.Dispatcher;
+        if (IsProxyBatchRunning && e.PropertyName != nameof(ProxyProfile.IsSelected))
+        {
+            if (Interlocked.Exchange(ref _batchStatsRefreshQueued, 1) == 0)
+            {
+                if (dispatcher is not null)
+                {
+                    _ = dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                    {
+                        Interlocked.Exchange(ref _batchStatsRefreshQueued, 0);
+                        RefreshProxyStatsAndSelection();
+                    });
+                }
+                else
+                {
+                    Interlocked.Exchange(ref _batchStatsRefreshQueued, 0);
+                }
+            }
+            return;
+        }
+
         if (dispatcher is not null && !dispatcher.CheckAccess())
         {
             _ = dispatcher.BeginInvoke(() => RefreshProxyStatsAndSelection());
@@ -1034,7 +1055,7 @@ public partial class MainViewModel
         XraySidecarSession? batchSidecar = null;
         try
         {
-            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsDetectingExitIp).ToList();
+            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsDetectingExitIp && p.ValidateXraySettings(out _)).ToList();
             string? xrayExe = XrayCoreManager.ResolveXrayPath(XrayCorePath);
             if (vlessProxies.Count > 1 && xrayExe is not null)
             {
@@ -1181,7 +1202,7 @@ public partial class MainViewModel
         XraySidecarSession? batchSidecar = null;
         try
         {
-            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTestingUdp).ToList();
+            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTestingUdp && p.ValidateXraySettings(out _)).ToList();
             if (vlessProxies.Count > 1 && XrayCoreManager.ResolveXrayPath(XrayCorePath) is string xrayExe)
             {
                 try
@@ -1650,6 +1671,7 @@ public partial class MainViewModel
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
+        using var gate = new SemaphoreSlim(16, 16);
         int completed = 0;
         bool canceled = false;
         var (batchCts, batchGen) = BeginProxyBatch("正在测速", "Testing latency", list.Count);
@@ -1658,7 +1680,7 @@ public partial class MainViewModel
         XraySidecarSession? batchSidecar = null;
         try
         {
-            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTesting).ToList();
+            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTesting && p.ValidateXraySettings(out _)).ToList();
             string? xrayExe = XrayCoreManager.ResolveXrayPath(XrayCorePath);
             if (vlessProxies.Count > 1 && xrayExe is not null)
             {
@@ -1685,6 +1707,20 @@ public partial class MainViewModel
             {
                 var tasks = list.Select(async p =>
                 {
+                    if (p.IsTesting || ct.IsCancellationRequested)
+                    {
+                        ReportProxyBatchStep(batchGen, "正在测速", "Testing latency", Interlocked.Increment(ref completed), list.Count);
+                        return;
+                    }
+                    try
+                    {
+                        await gate.WaitAsync(ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        ReportProxyBatchStep(batchGen, "正在测速", "Testing latency", Interlocked.Increment(ref completed), list.Count);
+                        return;
+                    }
                     try
                     {
                         if (!p.IsTesting && !ct.IsCancellationRequested)
@@ -1706,6 +1742,7 @@ public partial class MainViewModel
                     finally
                     {
                         ReportProxyBatchStep(batchGen, "正在测速", "Testing latency", Interlocked.Increment(ref completed), list.Count);
+                        gate.Release();
                     }
                 });
                 await Task.WhenAll(tasks);

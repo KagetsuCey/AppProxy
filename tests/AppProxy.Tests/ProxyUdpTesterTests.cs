@@ -401,7 +401,10 @@ public class ProxyUdpTesterTests
 
             // Keep the TCP association open until the tester closes it.
             if (!rejectUdpAssociate)
-                await stream.ReadAsync(new byte[1], ct);
+            {
+                byte[] drain = new byte[1];
+                while (await stream.ReadAsync(drain, ct) > 0) { }
+            }
         }
 
         private async Task RunRelayAsync(ushort primaryMappedPort, ushort secondaryMappedPort,

@@ -227,7 +227,7 @@ public class ProxySubscriptionTests
                     dlg.Arrange(new Rect(0, 0, 760, 660));
                     dlg.UpdateLayout();
                     var listView = Assert.IsType<System.Windows.Controls.ListView>(dlg.FindName("SubscriptionsListView"));
-                    Assert.Equal(1, listView.Items.Count);
+                    Assert.Single(listView.Items);
                     Assert.NotNull(dlg.FindName("UrlBox"));
                     Assert.Equal(Visibility.Collapsed, Assert.IsType<System.Windows.Controls.TextBlock>(dlg.FindName("EmptyStateText")).Visibility);
                 }

@@ -260,11 +260,16 @@ bool ShouldBlockUdpTarget(const sockaddr* name, int namelen, const char** outRea
     return false;
 }
 
-bool IsUdpSocket(SOCKET s) {
+int GetSocketType(SOCKET s) {
     int sockType = 0;
     int optLen = sizeof(sockType);
-    return getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optLen) == 0 &&
-           sockType == SOCK_DGRAM;
+    return getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optLen) == 0
+        ? sockType
+        : -1;
+}
+
+bool IsUdpSocket(SOCKET s) {
+    return GetSocketType(s) == SOCK_DGRAM;
 }
 
 bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags, bool isUdp = false) {
@@ -411,7 +416,8 @@ RedirectResult TryPrepareRedirect(
     const sockaddr* name,
     int namelen,
     sockaddr_storage& outBridgeAddr,
-    int& outBridgeLen) {
+    int& outBridgeLen,
+    bool skipSockTypeCheck = false) {
     if (!name || namelen < static_cast<int>(sizeof(name->sa_family)) || g_config.bridgePid == 0) return RedirectResult::Bypassed;
 
     // Handle repeated non-blocking connect() polling calls cleanly
@@ -426,10 +432,7 @@ RedirectResult TryPrepareRedirect(
     }
 
     // Only redirect TCP (SOCK_STREAM) sockets
-    int sockType = 0;
-    int optLen = sizeof(sockType);
-    if (getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optLen) == SOCKET_ERROR ||
-        sockType != SOCK_STREAM) {
+    if (!skipSockTypeCheck && GetSocketType(s) != SOCK_STREAM) {
         return RedirectResult::Bypassed;
     }
 
@@ -480,11 +483,12 @@ RedirectResult TryPrepareUdpRedirect(
     int namelen,
     sockaddr_storage& outBridgeAddr,
     int& outBridgeLen,
-    bool saveConnectedPeer) {
+    bool saveConnectedPeer,
+    bool skipSockTypeCheck = false) {
     if (!name || namelen < static_cast<int>(sizeof(name->sa_family)) ||
         g_config.bridgePid == 0 ||
         !ShouldProxyUdpTarget(name, namelen, SharedBridgeClient::GetEffectiveFlags()) ||
-        !IsUdpSocket(s)) {
+        (!skipSockTypeCheck && !IsUdpSocket(s))) {
         return RedirectResult::Bypassed;
     }
 
@@ -544,10 +548,6 @@ RedirectResult TryPrepareUdpRedirect(
 void RewriteUdpFromIfBridge(SOCKET s, sockaddr* from, int* fromlen) {
     if (!from || !fromlen || *fromlen < static_cast<int>(sizeof(from->sa_family))) return;
 
-    std::lock_guard<std::mutex> lock(g_sockMapMutex);
-    const auto peer = g_udpPeerMap.find(s);
-    if (peer == g_udpPeerMap.end() || *fromlen < peer->second.origLen) return;
-
     uint16_t udpV4 = 0;
     uint16_t udpV6 = 0;
     if (!SharedBridgeClient::GetBridgeUdpPorts(udpV4, udpV6)) return;
@@ -564,17 +564,21 @@ void RewriteUdpFromIfBridge(SOCKET s, sockaddr* from, int* fromlen) {
                      (udpV4 != 0 && from6->sin6_port == htons(udpV4) &&
                       std::memcmp(from6->sin6_addr.s6_addr, kV4MappedLoopback, sizeof(kV4MappedLoopback)) == 0);
     }
-    if (fromBridge) {
-        std::memcpy(from, &peer->second.origAddr, static_cast<size_t>(peer->second.origLen));
-        *fromlen = peer->second.origLen;
-    }
+    if (!fromBridge) return;
+
+    std::lock_guard<std::mutex> lock(g_sockMapMutex);
+    const auto peer = g_udpPeerMap.find(s);
+    if (peer == g_udpPeerMap.end() || *fromlen < peer->second.origLen) return;
+    std::memcpy(from, &peer->second.origAddr, static_cast<size_t>(peer->second.origLen));
+    *fromlen = peer->second.origLen;
 }
 
 int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
-    if (IsUdpSocket(s)) {
-        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true);
+    const int sockType = GetSocketType(s);
+    if (sockType == SOCK_DGRAM) {
+        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true, true);
         if (res == RedirectResult::Redirected) {
             int ret = g_TrueConnect(s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
             if (ret == SOCKET_ERROR) {
@@ -599,7 +603,10 @@ int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
         }
         return g_TrueConnect(s, name, namelen);
     }
-    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen);
+    if (sockType != SOCK_STREAM) {
+        return g_TrueConnect(s, name, namelen);
+    }
+    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen, true);
     if (res == RedirectResult::Redirected) {
         int ret = g_TrueConnect(s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
         if (ret == SOCKET_ERROR) {
@@ -628,8 +635,9 @@ int WSAAPI HookedWSAConnect(
     LPQOS lpGQOS) {
     sockaddr_storage bridgeAddr{};
     int bridgeLen = 0;
-    if (IsUdpSocket(s)) {
-        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true);
+    const int sockType = GetSocketType(s);
+    if (sockType == SOCK_DGRAM) {
+        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true, true);
         if (res == RedirectResult::Redirected) {
             int ret = g_TrueWSAConnect(
                 s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen,
@@ -656,7 +664,10 @@ int WSAAPI HookedWSAConnect(
         }
         return g_TrueWSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
     }
-    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen);
+    if (sockType != SOCK_STREAM) {
+        return g_TrueWSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
+    }
+    RedirectResult res = TryPrepareRedirect(s, name, namelen, bridgeAddr, bridgeLen, true);
     if (res == RedirectResult::Redirected) {
         int ret = g_TrueWSAConnect(
             s,

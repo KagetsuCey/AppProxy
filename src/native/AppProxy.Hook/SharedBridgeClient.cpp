@@ -360,9 +360,13 @@ uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {
     std::string evictedDomain;
 
     // Look for existing mapping in shared memory
+    const char firstChar = norm[0];
     for (uint32_t i = 0; i < IPC::kMaxFakeIps; ++i) {
         auto& entry = g_shared->fakeIps[i];
         if (entry.fakeIpHostOrder == 0) break;
+        if (static_cast<char>(std::tolower(static_cast<unsigned char>(entry.domain[0]))) != firstChar) {
+            continue;
+        }
         if (DomainMatchesBounded(entry.domain, norm)) {
             entry.lastUsedTick = nowTick;
             resultIp = entry.fakeIpHostOrder;

@@ -282,38 +282,55 @@ public partial class MainViewModel
         {
             while (_pendingConnectionOps.Count > 4000 && _pendingConnectionOps.TryDequeue(out _)) { }
             while (_pendingEvents.Count > 4000 && _pendingEvents.TryDequeue(out _)) { }
-            Interlocked.Exchange(ref _bridgeSummaryDirty, 0);
-            RefreshBridgeSummary();
+            if (Interlocked.Exchange(ref _bridgeSummaryDirty, 0) != 0)
+            {
+                RefreshBridgeSummary();
+            }
             return;
         }
 
-        FlushMonitorQueues();
+        bool hasConnOps = !_pendingConnectionOps.IsEmpty;
+        bool hasEvents = !_pendingEvents.IsEmpty;
+        bool summaryDirty = Interlocked.Exchange(ref _bridgeSummaryDirty, 0) != 0;
+        if (!hasConnOps && !hasEvents && !summaryDirty)
+        {
+            return;
+        }
+
+        FlushMonitorQueues(hasConnOps, hasEvents, summaryDirty);
     }
 
-    private void FlushMonitorQueues()
+    private void FlushMonitorQueues(bool hasConnOps = true, bool hasEvents = true, bool summaryDirty = true)
     {
-        ProcessPendingConnectionOpsBatch(128);
-
-        int evAdded = 0;
-        while (evAdded < 64 && _pendingEvents.TryDequeue(out var ev))
+        if (hasConnOps)
         {
-            ProcessEvents.Insert(0, ev);
-            evAdded++;
-        }
-        while (ProcessEvents.Count > 2000)
-        {
-            ProcessEvents.RemoveAt(ProcessEvents.Count - 1);
+            ProcessPendingConnectionOpsBatch(128);
+            RefreshTrafficTotals();
         }
 
-        foreach (var conn in Connections)
+        if (hasEvents)
         {
-            conn.SyncToUi();
+            int evAdded = 0;
+            while (evAdded < 64 && _pendingEvents.TryDequeue(out var ev))
+            {
+                ProcessEvents.Insert(0, ev);
+                evAdded++;
+            }
+            while (ProcessEvents.Count > 2000)
+            {
+                ProcessEvents.RemoveAt(ProcessEvents.Count - 1);
+            }
         }
 
-        RefreshTrafficTotals();
-        RefreshMonitorEmptyStates();
-        Interlocked.Exchange(ref _bridgeSummaryDirty, 0);
-        RefreshBridgeSummary();
+        if (hasConnOps || hasEvents)
+        {
+            RefreshMonitorEmptyStates();
+        }
+
+        if (summaryDirty || hasConnOps)
+        {
+            RefreshBridgeSummary();
+        }
     }
 
     [RelayCommand]
