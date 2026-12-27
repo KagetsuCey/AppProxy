@@ -56,6 +56,22 @@ public static class ProxySecurityPolicyAdvisor
                 "不经过代理服务器；关闭 Fake-IP 与公网 UDP 阻断，保留系统代理隔离以防被 Clash/v2rayN 等全局规则劫持。",
                 "Bypasses proxy servers; disables Fake-IP and public UDP blocking while keeping system proxy isolation."),
             ShortSummary: AppLocalization.T("直连模式（保留系统代理隔离）", "Direct (keeps system proxy isolation)")),
+        { Protocol: ProxyProtocol.Vless, Vless: { NormalizedSecurity: "none" } } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: false, BlockPublicUdp: true, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("VLESS 明文模式（无 TLS/REALITY）", "Plaintext VLESS (No TLS/REALITY)"),
+            Detail: AppLocalization.T(
+                "该 VLESS 节点未启用 TLS 或 REALITY 传输加密；为防明文流量与 UDP/WebRTC 泄露，已自动开启远程 DNS 与「严格阻断公网 UDP」，建议启用 TLS/REALITY。",
+                "This VLESS node has no TLS or REALITY encryption; Remote DNS and strict public UDP blocking are enabled. Enable TLS or REALITY."),
+            ShortSummary: AppLocalization.T("Fake-IP + 阻断公网 UDP（无 TLS）", "Fake-IP + Block UDP (no TLS)")),
+        { Protocol: ProxyProtocol.Vless, Vless: { NormalizedSecurity: "tls", AllowInsecure: true } } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("VLESS TLS（已跳过证书校验）", "VLESS TLS (Certificate Check Disabled)"),
+            Detail: AppLocalization.T(
+                "该节点开启了 allowInsecure，存在中间人劫持风险；已保留远程 DNS 与 XUDP 转发，但强烈建议关闭跳过证书校验。",
+                "This node has allowInsecure enabled, exposing traffic to MITM attacks. Remote DNS and XUDP remain enabled; disabling allowInsecure is strongly recommended."),
+            ShortSummary: AppLocalization.T("Fake-IP + XUDP（allowInsecure 风险）", "Fake-IP + XUDP (allowInsecure)")),
         { Protocol: ProxyProtocol.Vless } => new(
             RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
             EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
@@ -64,6 +80,22 @@ public static class ProxySecurityPolicyAdvisor
                 "全程加密传输，已开启远程 DNS (Fake-IP)、子进程继承、系统代理隔离与 Xray XUDP 全协议 UDP 代理（含 QUIC/DNS）。",
                 "Fully encrypted; enables Remote DNS (Fake-IP), child injection, system proxy isolation, and Xray XUDP."),
             ShortSummary: AppLocalization.T("Fake-IP + VLESS XUDP 加密", "Fake-IP + VLESS XUDP")),
+        { Protocol: ProxyProtocol.Trojan, Trojan: { NormalizedSecurity: "none" } } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: false, BlockPublicUdp: true, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("Trojan 明文模式（无 TLS/REALITY）", "Plaintext Trojan (No TLS/REALITY)"),
+            Detail: AppLocalization.T(
+                "该 Trojan 节点未启用 TLS 或 REALITY 传输加密；为防明文流量与 UDP/WebRTC 泄露，已自动开启远程 DNS 与「严格阻断公网 UDP」，建议启用 TLS/REALITY。",
+                "This Trojan node has no TLS or REALITY encryption; Remote DNS and strict public UDP blocking are enabled. Enable TLS or REALITY."),
+            ShortSummary: AppLocalization.T("Fake-IP + 阻断公网 UDP（无 TLS）", "Fake-IP + Block UDP (no TLS)")),
+        { Protocol: ProxyProtocol.Trojan, Trojan: { NormalizedSecurity: "tls", AllowInsecure: true } } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("Trojan TLS（已跳过证书校验）", "Trojan TLS (Certificate Check Disabled)"),
+            Detail: AppLocalization.T(
+                "该节点开启了 allowInsecure，存在中间人劫持风险；已保留远程 DNS 与 Trojan UDP 转发，但强烈建议关闭跳过证书校验。",
+                "This node has allowInsecure enabled, exposing traffic to MITM attacks. Remote DNS and Trojan UDP remain enabled; disabling allowInsecure is strongly recommended."),
+            ShortSummary: AppLocalization.T("Fake-IP + Trojan UDP（allowInsecure 风险）", "Fake-IP + Trojan UDP (allowInsecure)")),
         { Protocol: ProxyProtocol.Trojan } => new(
             RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
             EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
@@ -72,6 +104,22 @@ public static class ProxySecurityPolicyAdvisor
                 "全程加密传输，已开启远程 DNS (Fake-IP)、子进程继承、系统代理隔离与 Trojan 原生加密 UDP 转发（含 QUIC/DNS）。",
                 "Fully encrypted; enables Remote DNS (Fake-IP), child injection, system proxy isolation, and Trojan UDP."),
             ShortSummary: AppLocalization.T("Fake-IP + Trojan 加密 UDP", "Fake-IP + Trojan UDP")),
+        { Protocol: ProxyProtocol.Vmess, Vmess: { NormalizedSecurity: "none", NormalizedCipher: "none" or "zero" } } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: false, BlockPublicUdp: true, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("VMess 明文模式（无 TLS 且无加密）", "Plaintext VMess (No TLS & No Cipher)"),
+            Detail: AppLocalization.T(
+                "该 VMess 节点既未启用 TLS，又将加密方式设为 none/zero；为防明文流量与 UDP/WebRTC 泄露，已自动开启远程 DNS 与「严格阻断公网 UDP」。",
+                "This VMess node disables both TLS and payload encryption (none/zero); Remote DNS and strict public UDP blocking are enabled."),
+            ShortSummary: AppLocalization.T("Fake-IP + 阻断公网 UDP（明文）", "Fake-IP + Block UDP (plaintext)")),
+        { Protocol: ProxyProtocol.Vmess, Vmess: { NormalizedSecurity: "tls", AllowInsecure: true } } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("VMess TLS（已跳过证书校验）", "VMess TLS (Certificate Check Disabled)"),
+            Detail: AppLocalization.T(
+                "该节点开启了 allowInsecure，存在中间人劫持风险；已保留远程 DNS 与 VMess UDP 转发，但强烈建议关闭跳过证书校验。",
+                "This node has allowInsecure enabled, exposing traffic to MITM attacks. Remote DNS and VMess UDP remain enabled; disabling allowInsecure is strongly recommended."),
+            ShortSummary: AppLocalization.T("Fake-IP + VMess UDP（allowInsecure 风险）", "Fake-IP + VMess UDP (allowInsecure)")),
         { Protocol: ProxyProtocol.Vmess } => new(
             RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
             EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
@@ -80,6 +128,14 @@ public static class ProxySecurityPolicyAdvisor
                 "全程加密传输，已开启远程 DNS (Fake-IP)、子进程继承、系统代理隔离与 VMess 加密 UDP 转发（含 QUIC/DNS）。",
                 "Fully encrypted; enables Remote DNS (Fake-IP), child injection, system proxy isolation, and VMess UDP."),
             ShortSummary: AppLocalization.T("Fake-IP + VMess 加密 UDP", "Fake-IP + VMess UDP")),
+        { Protocol: ProxyProtocol.Shadowsocks, Shadowsocks.IsPlainMethod: true } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: false, BlockPublicUdp: true, Severity: ProxySecuritySeverity.Warning,
+            Title: AppLocalization.T("Shadowsocks 明文模式（无加密）", "Plaintext Shadowsocks (No Encryption)"),
+            Detail: AppLocalization.T(
+                "该 Shadowsocks 节点使用了 none/plain 无加密方式；为防明文流量与 UDP/WebRTC 泄露，已自动开启远程 DNS 与「严格阻断公网 UDP」，建议改用 AEAD 或 SS-2022。",
+                "This Shadowsocks node uses none/plain with no encryption; Remote DNS and strict public UDP blocking are enabled. Prefer AEAD or SS-2022."),
+            ShortSummary: AppLocalization.T("Fake-IP + 阻断公网 UDP（无加密）", "Fake-IP + Block UDP (unencrypted)")),
         { Protocol: ProxyProtocol.Shadowsocks, Shadowsocks.Uot: true } => new(
             RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
             EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
@@ -125,8 +181,8 @@ public static class ProxySecurityPolicyAdvisor
             EnableUdpProxy: false, BlockPublicUdp: true, Severity: ProxySecuritySeverity.Warning,
             Title: AppLocalization.T("HTTP 明文代理（高隐私防护）", "Plaintext HTTP Proxy (Privacy Guard)"),
             Detail: AppLocalization.T(
-                "HTTP 代理仅代理 TCP 且握手为明文；已自动开启 Fake-IP 与「严格阻断公网 UDP」，建议敏感场景改用 HTTPS 或 VLESS 节点。",
-                "HTTP proxies are TCP-only and unencrypted; Fake-IP and public UDP blocking are enabled. Prefer HTTPS or encrypted Xray nodes."),
+                "HTTP 代理仅代理 TCP 且握手为明文；已自动开启 Fake-IP 与「严格阻断公网 UDP」，建议敏感场景改用 HTTPS 或加密 Xray 节点（VLESS / Trojan / VMess / Shadowsocks）。",
+                "HTTP proxies are TCP-only and unencrypted; Fake-IP and public UDP blocking are enabled. Prefer HTTPS or encrypted Xray nodes (VLESS / Trojan / VMess / Shadowsocks)."),
             ShortSummary: AppLocalization.T("Fake-IP + 阻断公网 UDP（仅 TCP）", "Fake-IP + Block UDP (TCP only)"))
     };
 

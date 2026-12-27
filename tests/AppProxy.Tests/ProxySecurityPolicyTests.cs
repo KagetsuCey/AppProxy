@@ -36,6 +36,108 @@ public class ProxySecurityPolicyTests
             ProxySecurityPolicyAdvisor.Recommend(null));
         AssertPreset((true, true, true, true, false, true), ProxySecuritySeverity.Safe,
             ProxySecurityPolicyAdvisor.RecommendForBrowser());
+
+        // Plaintext / unencrypted Xray protocol nodes must warn and block public UDP
+        AssertPreset((true, true, true, true, false, true), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vless,
+                Host = "vl.example.com",
+                Port = 443,
+                Vless = new VlessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "none" }
+            }));
+        AssertPreset((true, true, true, true, false, true), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Trojan,
+                Host = "tr.example.com",
+                Port = 443,
+                Trojan = new TrojanSettings { Password = "pw", Security = "none" }
+            }));
+        AssertPreset((true, true, true, true, false, true), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vmess,
+                Host = "vm.example.com",
+                Port = 443,
+                Vmess = new VmessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "none", Cipher = "none" }
+            }));
+        AssertPreset((true, true, true, true, false, true), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vmess,
+                Host = "vm.example.com",
+                Port = 443,
+                Vmess = new VmessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "none", Cipher = "zero" }
+            }));
+        AssertPreset((true, true, true, true, false, true), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Shadowsocks,
+                Host = "ss.example.com",
+                Port = 8388,
+                Shadowsocks = new ShadowsocksSettings { Method = "none", Uot = true }
+            }));
+
+        // TLS with allowInsecure must downgrade severity to Warning while preserving encrypted UDP
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vless,
+                Host = "vl.example.com",
+                Port = 443,
+                Vless = new VlessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "tls", AllowInsecure = true }
+            }));
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Trojan,
+                Host = "tr.example.com",
+                Port = 443,
+                Trojan = new TrojanSettings { Password = "pw", Security = "tls", AllowInsecure = true }
+            }));
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Warning,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vmess,
+                Host = "vm.example.com",
+                Port = 443,
+                Vmess = new VmessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "tls", AllowInsecure = true }
+            }));
+
+        // Properly encrypted Xray configurations remain Safe
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Safe,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vless,
+                Host = "vl.example.com",
+                Port = 443,
+                Vless = new VlessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "reality", PublicKey = "PBK", Sni = "example.com" }
+            }));
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Safe,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Trojan,
+                Host = "tr.example.com",
+                Port = 443,
+                Trojan = new TrojanSettings { Password = "pw", Security = "tls" }
+            }));
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Safe,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Vmess,
+                Host = "vm.example.com",
+                Port = 443,
+                Vmess = new VmessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Security = "none", Cipher = "auto" }
+            }));
+        AssertPreset((true, true, true, true, true, false), ProxySecuritySeverity.Safe,
+            ProxySecurityPolicyAdvisor.Recommend(new ProxyProfile
+            {
+                Protocol = ProxyProtocol.Shadowsocks,
+                Host = "ss.example.com",
+                Port = 8388,
+                Shadowsocks = new ShadowsocksSettings { Method = "2022-blake3-aes-128-gcm", Password = "pw", Uot = true }
+            }));
     }
 
     [Fact]

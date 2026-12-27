@@ -1,5 +1,7 @@
 # AppProxy
 
+**简体中文** | [English](README.en.md)
+
 Windows Fluent WPF 应用级代理注入启动工具。启动应用时拉起独立的后台桥接进程（`AppProxy.Bridge.exe`），挂起主线程并通过 Early-Bird APC 注入原生 x86/x64 Hook DLL，将 TCP、UDP、Fake-IP DNS 及派生子进程流量透明转发到指定代理节点。
 
 - **原生支持**：`SOCKS5`（含 RFC 1929 认证与 `UDP ASSOCIATE`）、`HTTP` / `HTTPS CONNECT`（仅 TCP）
@@ -49,7 +51,7 @@ AppProxy.sln
 > 安全防泄露与高隐私配置请参阅 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)。
 
 1. **配置代理节点**：在「代理节点」页手动添加、粘贴单条链接快填或批量导入；支持 `vless://` / `trojan://` / `vmess://` / `ss://` 时需先在「系统设置 → Xray-core 托管内核」配置或下载 `xray.exe`。
-2. **添加应用与策略**：拖放 `.exe` 或 `.lnk` 到应用列表并绑定代理节点。`ProxySecurityPolicyAdvisor` 会按协议自动推荐隐私开关（VLESS / Trojan / VMess / 启用 UoT 的 SS 及回环 SOCKS5 开启 Fake-IP + UDP；公网明文 SOCKS5 / HTTP(S) / 未开 UoT 的 SS 及新增浏览器开启 Fake-IP + 严格阻断公网 UDP；编辑已有应用保留自定义开关）。
+2. **添加应用与策略**：拖放 `.exe` 或 `.lnk` 到应用列表并绑定代理节点。`ProxySecurityPolicyAdvisor` 会按协议自动推荐隐私开关（加密的 `VLESS` / `Trojan` / `VMess`、启用 `UoT` 的 `SS` 及回环 `SOCKS5` 开启 Fake-IP + UDP；明文 Xray 节点如 `VLESS`/`Trojan` `security=none`、`VMess` `security=none` + `cipher=none|zero`、`SS` `none`/`plain` 以及开启 `AllowInsecure` 的 TLS 节点给出 `Warning` 告警并严格阻断公网 UDP；公网明文 `SOCKS5` / `HTTP(S)` / 未开 `UoT` 的 `SS` 及新增浏览器同样开启 Fake-IP + 严格阻断公网 UDP；编辑已有应用保留自定义开关）。
 3. **关键选项**：
    - `IgnoreSystemProxy`（推荐开启）：忽略系统代理与 `HTTP_PROXY` 等环境变量。
    - `RemoteDns`（推荐开启）：Fake-IP 防本地 DNS 泄漏。
@@ -67,7 +69,7 @@ AppProxy.sln
 ### 常见问题与升级提示
 
 - **应用秒退或未接管流量**：退出后台已有的未注入单实例进程，或使用浏览器多账户隔离模式启动。
-- **从旧版本升级至 `v1.2.1`**：需预先安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)；旧版不带 `--account-id` 的浏览器快捷方式需在自动迁移至 `account1` 后重新生成；便携版覆盖升级前请先退出所有旧版 UI/Bridge 及已注入应用（共享内存 ABI 为 `v3`）。
+- **从旧版本升级至 `v1.3.0`**：需预先安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)；旧版不带 `--account-id` 的浏览器快捷方式需在自动迁移至 `account1` 后重新生成；便携版覆盖升级前请先退出所有旧版 UI/Bridge 及已注入应用（共享内存 ABI 为 `v3`）。
 - **本机同时开启全局代理/TUN**：确认 `IgnoreSystemProxy` 与 `BypassGlobalTun` 已开启，在监控事件中核查 `system-proxy-isolated` 与 `[Outbound: <物理网卡> (TUN Bypassed)]`。
 - **排查命令行凭据**：`Get-CimInstance Win32_Process -Filter "Name='AppProxy.Bridge.exe'" | Select-Object ProcessId, CommandLine`（UI 启动应仅见 `--launch-stdin`）。
 - **SmartScreen / 杀软提示**：未签名发布包请先核对 `SHA256SUMS.txt` 后放行。
@@ -86,7 +88,7 @@ scripts\package.bat   :: 精简框架依赖单文件打包（便携 ZIP + 安装
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.1
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.3.0
 ```
 
 ## 维护约定（Architecture & Invariants）
@@ -96,7 +98,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.1
 3. **共享内存单一真相源与 DNS 超集**：修改 `src/protocol/shared_layout.json` 后须运行 `scripts/generate_shared_layout.ps1` 并双架构重编，严禁手改 `.g.h` / `.g.cs`；`HookedGetAddrInfoExW` 必须保留 `FakeAddrInfoExNode`。
 4. **管道 ACL 与线程安全**：`AppProxy_Ui_<pid>` 保持当前用户 ACL，**切勿**收紧 `AppProxy_Log_<pid>` ACL 以免阻断沙盒低完整性子进程；`MainViewModel.Monitor` 仅在 UI 线程批量刷盘 `_pendingConnectionOps`。
 5. **精简打包不变量**：`Directory.Build.props` 设置 `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>`；仅在 `scripts\package.ps1` 启用 `--self-contained false -p:PublishSingleFile=true`，不要写入 `.csproj`。打包前请备份 `artifacts\package\AppProxy\data\`。
-6. **回归测试基线**：`dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` 当前共 **257 项**测试（含 `UiUxOptimizationsTests`、`LocalizationTests`、`ProxySubscriptionTests`、`XrayProtocolsTests`、`XrayCoreTests`、`SecurityHardeningTests`、`ArchitectureGuardTests`、`SharedLayoutAbiTests`、`SystemProxyIsolationTests`、`TunBypassTests`、`Socks5UdpProxyTests`、`ProxyUdpTesterTests`、`ItemActionMenuTests` 等），全量原生+托管回归运行 `scripts\build.bat`。
+6. **回归测试基线**：`dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` 当前共 **324 项**测试（含 `ProxySecurityPolicyTests`、`UiUxOptimizationsTests`、`LocalizationTests`、`ProxySubscriptionTests`、`XrayProtocolsTests`、`XrayCoreTests`、`SecurityHardeningTests`、`ArchitectureGuardTests`、`SharedLayoutAbiTests`、`SystemProxyIsolationTests`、`TunBypassTests`、`Socks5UdpProxyTests`、`ProxyUdpTesterTests`、`ItemActionMenuTests` 等），全量原生+托管回归运行 `scripts\build.bat`。
 
 ## UDP / QUIC 与注入边界
 

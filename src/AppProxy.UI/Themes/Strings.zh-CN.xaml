@@ -209,8 +209,8 @@
     <sys:String x:Key="Str_DlgApp_IsolateProfileDesc">为 Edge/Chrome/Firefox 分配独立目录，避免被常驻单实例接管；多账户独立节点请在应用卡片内添加账户</sys:String>
     <sys:String x:Key="Str_DlgApp_IgnoreSystemProxyTitle">忽略系统代理 (v2rayN / Clash 等)</sys:String>
     <sys:String x:Key="Str_DlgApp_IgnoreSystemProxyDesc">屏蔽 Windows 系统代理、HTTP_PROXY 环境变量并启用全局 TUN 绕过，确保严格使用 AppProxy 绑定节点</sys:String>
-    <sys:String x:Key="Str_DlgApp_EnableUdpTitle">启用 UDP 代理 (SOCKS5 / VLESS)</sys:String>
-    <sys:String x:Key="Str_DlgApp_EnableUdpDesc">SOCKS5（UDP ASSOCIATE）与 VLESS（Xray XUDP 加密隧道）支持转发 UDP（含 QUIC 和 DNS）；HTTP/HTTPS 仅代理 TCP。开启下方阻断后，公网 UDP 将被拦截。</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnableUdpTitle">启用 UDP 代理 (SOCKS5 / Xray)</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnableUdpDesc">SOCKS5（UDP ASSOCIATE）与 Xray 节点（VLESS / Trojan / VMess / SS UoT）支持转发 UDP（含 QUIC 和 DNS）；HTTP/HTTPS 仅代理 TCP。开启下方阻断后，公网 UDP 将被拦截。</sys:String>
     <sys:String x:Key="Str_DlgApp_BlockPublicUdpTitle">严格阻断公网 UDP (防 WebRTC / UDP 泄漏)</sys:String>
     <sys:String x:Key="Str_DlgApp_BlockPublicUdpDesc">仅代理 TCP 流量；开启后除回环与局域网外拒绝所有公网 UDP 出站，防止直连 IP 暴露（游戏/VoIP 等纯 UDP 应用请勿开启）</sys:String>
     <sys:String x:Key="Str_DlgApp_MaxInstancesTitle">最大运行实例数 (最低为 1)</sys:String>
@@ -376,7 +376,7 @@
     <sys:String x:Key="Str_Proxies_TestAll">全部测速</sys:String>
     <sys:String x:Key="Str_Proxies_DetectAllExit">全部查出口</sys:String>
     <sys:String x:Key="Str_Proxies_TestAllUdp">全部测 UDP</sys:String>
-    <sys:String x:Key="Str_Proxies_TestAllUdpTip">批量检测节点的 UDP / VLESS XUDP 转发能力（含 DNS、STUN NAT 映射与 QUIC 443）</sys:String>
+    <sys:String x:Key="Str_Proxies_TestAllUdpTip">批量检测节点的 UDP / Xray UDP 转发能力（含 DNS、STUN NAT 映射与 QUIC 443）</sys:String>
     <sys:String x:Key="Str_Proxies_ExportTip">打开导出向导（支持勾选节点、URI 列表与 JSON 格式）</sys:String>
     <sys:String x:Key="Str_Proxies_SelectedPrefix" xml:space="preserve">已选中 </sys:String>
     <sys:String x:Key="Str_Proxies_SelectedSuffix" xml:space="preserve"> 个代理节点</sys:String>
@@ -386,7 +386,7 @@
     <sys:String x:Key="Str_Proxies_TestSelected">测速选中</sys:String>
     <sys:String x:Key="Str_Proxies_DetectSelectedExit">查出口选中</sys:String>
     <sys:String x:Key="Str_Proxies_TestSelectedUdp">测 UDP 选中</sys:String>
-    <sys:String x:Key="Str_Proxies_TestSelectedUdpTip">检测选中节点的 UDP / VLESS XUDP 转发能力</sys:String>
+    <sys:String x:Key="Str_Proxies_TestSelectedUdpTip">检测选中节点的 UDP / Xray UDP 转发能力</sys:String>
     <sys:String x:Key="Str_Proxies_DeleteSelected">删除选中</sys:String>
     <sys:String x:Key="Str_Proxies_FilterEmptyTitle">没有符合筛选条件的代理节点</sys:String>
     <sys:String x:Key="Str_Proxies_FilterEmptyDesc">请尝试调整搜索关键词或切换协议筛选条件。</sys:String>

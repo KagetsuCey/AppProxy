@@ -146,7 +146,7 @@
     <sys:String x:Key="Str_Settings_XrayDesc">Native SOCKS5 / HTTP / HTTPS work without Xray; configure or download xray.exe to unlock VLESS, Trojan, VMess, and Shadowsocks (SS-2022) with TUN bypass</sys:String>
     <sys:String x:Key="Str_Settings_XrayPathPlaceholder">Leave empty to auto-detect data\cores\xray.exe, or browse</sys:String>
     <sys:String x:Key="Str_Settings_DownloadProxy">Download Proxy</sys:String>
-    <sys:String x:Key="Str_Settings_DownloadProxyTip">Download Xray-core directly or through an existing proxy node.</sys:String>
+    <sys:String x:Key="Str_Settings_DownloadProxyTip">Download Xray-core directly or via an existing proxy; once installed, VLESS / Trojan / VMess / SS nodes can also be used for updates.</sys:String>
     <sys:String x:Key="Str_Settings_DownloadXray">Download Xray-core</sys:String>
     <sys:String x:Key="Str_Settings_UpdateXray">Update Xray-core</sys:String>
     <sys:String x:Key="Str_Settings_CancelDownload">Cancel Download</sys:String>
@@ -209,8 +209,8 @@
     <sys:String x:Key="Str_DlgApp_IsolateProfileDesc">Use a separate profile dir for Edge/Chrome/Firefox to avoid reusing an existing instance; add accounts on the app card for multi-node isolation</sys:String>
     <sys:String x:Key="Str_DlgApp_IgnoreSystemProxyTitle">Ignore System Proxy (v2rayN / Clash, etc.)</sys:String>
     <sys:String x:Key="Str_DlgApp_IgnoreSystemProxyDesc">Suppress Windows system proxy and HTTP_PROXY env vars with TUN bypass so traffic strictly uses the bound node</sys:String>
-    <sys:String x:Key="Str_DlgApp_EnableUdpTitle">Enable UDP Proxy (SOCKS5 / VLESS)</sys:String>
-    <sys:String x:Key="Str_DlgApp_EnableUdpDesc">SOCKS5 (UDP ASSOCIATE) and VLESS/Xray (XUDP) support UDP (incl. QUIC and DNS); HTTP/HTTPS only proxy TCP. When blocked below, public UDP is dropped.</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnableUdpTitle">Enable UDP Proxy (SOCKS5 / Xray)</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnableUdpDesc">SOCKS5 (UDP ASSOCIATE) and Xray nodes (VLESS / Trojan / VMess / SS UoT) support UDP (incl. QUIC and DNS); HTTP/HTTPS only proxy TCP. When blocked below, public UDP is dropped.</sys:String>
     <sys:String x:Key="Str_DlgApp_BlockPublicUdpTitle">Strictly Block Public UDP (Anti WebRTC / UDP Leak)</sys:String>
     <sys:String x:Key="Str_DlgApp_BlockPublicUdpDesc">Proxy TCP only; drops all outbound public UDP except loopback and LAN to prevent real IP leaks (disable for games/VoIP)</sys:String>
     <sys:String x:Key="Str_DlgApp_MaxInstancesTitle">Max Concurrent Instances (min 1)</sys:String>
@@ -376,7 +376,7 @@
     <sys:String x:Key="Str_Proxies_TestAll">Test All</sys:String>
     <sys:String x:Key="Str_Proxies_DetectAllExit">Check Exits</sys:String>
     <sys:String x:Key="Str_Proxies_TestAllUdp">Test UDP</sys:String>
-    <sys:String x:Key="Str_Proxies_TestAllUdpTip">Test UDP / VLESS XUDP forwarding capability (DNS, STUN NAT mapping, QUIC 443)</sys:String>
+    <sys:String x:Key="Str_Proxies_TestAllUdpTip">Test UDP / Xray UDP forwarding capability (DNS, STUN NAT mapping, QUIC 443)</sys:String>
     <sys:String x:Key="Str_Proxies_ExportTip">Open export wizard (select nodes, URI list, or JSON)</sys:String>
     <sys:String x:Key="Str_Proxies_SelectedPrefix" xml:space="preserve">Selected </sys:String>
     <sys:String x:Key="Str_Proxies_SelectedSuffix" xml:space="preserve"> node(s)</sys:String>
@@ -386,7 +386,7 @@
     <sys:String x:Key="Str_Proxies_TestSelected">Test</sys:String>
     <sys:String x:Key="Str_Proxies_DetectSelectedExit">Check Exit</sys:String>
     <sys:String x:Key="Str_Proxies_TestSelectedUdp">Test UDP</sys:String>
-    <sys:String x:Key="Str_Proxies_TestSelectedUdpTip">Test UDP / VLESS XUDP forwarding for selected nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_TestSelectedUdpTip">Test UDP / Xray UDP forwarding for selected nodes</sys:String>
     <sys:String x:Key="Str_Proxies_DeleteSelected">Delete</sys:String>
     <sys:String x:Key="Str_Proxies_FilterEmptyTitle">No Matching Proxy Nodes</sys:String>
     <sys:String x:Key="Str_Proxies_FilterEmptyDesc">Try adjusting your search query or protocol filter.</sys:String>
