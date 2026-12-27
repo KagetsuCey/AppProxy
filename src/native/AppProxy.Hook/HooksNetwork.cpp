@@ -37,6 +37,7 @@ std::atomic<uint64_t> g_nextPendingRecvGen{1};
 std::mutex g_sockMapMutex;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_redirectedSockets;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_udpPeerMap;
+std::atomic<size_t> g_udpPeerCount{0};
 std::unordered_map<LPWSAOVERLAPPED, PendingUdpRecvFrom> g_pendingUdpRecvFrom;
 
 std::mutex g_udpLogThrottleMutex;
@@ -76,6 +77,7 @@ void EraseRedirectedSocket(SOCKET s, bool eraseUdpPeer = false) {
     g_redirectedSockets.erase(s);
     if (eraseUdpPeer) {
         g_udpPeerMap.erase(s);
+        g_udpPeerCount.store(g_udpPeerMap.size(), std::memory_order_release);
     }
 }
 
@@ -264,11 +266,14 @@ bool ShouldBlockUdpTarget(const sockaddr* name, int namelen, const char** outRea
 }
 
 int GetSocketType(SOCKET s) {
+    const int savedErr = WSAGetLastError();
     int sockType = 0;
     int optLen = sizeof(sockType);
-    return getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optLen) == 0
-        ? sockType
-        : -1;
+    const int ok = getsockopt(s, SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&sockType), &optLen);
+    if (WSAGetLastError() != savedErr) {
+        WSASetLastError(savedErr);
+    }
+    return ok == 0 ? sockType : -1;
 }
 
 bool IsUdpSocket(SOCKET s) {
@@ -503,6 +508,7 @@ void RestoreOrEraseUdpPeer(SOCKET s, bool hadPrev, const RedirectedSocketInfo& p
     } else {
         g_udpPeerMap.erase(s);
     }
+    g_udpPeerCount.store(g_udpPeerMap.size(), std::memory_order_release);
 }
 
 RedirectResult TryPrepareUdpRedirect(
@@ -575,6 +581,7 @@ RedirectResult TryPrepareUdpRedirect(
         if (outPrevUdpPeer) *outPrevUdpPeer = existingIt->second;
     }
     g_udpPeerMap[s] = info;
+    g_udpPeerCount.store(g_udpPeerMap.size(), std::memory_order_release);
     if (saveConnectedPeer) {
         g_redirectedSockets[s] = info;
     }
@@ -582,6 +589,7 @@ RedirectResult TryPrepareUdpRedirect(
 }
 
 void RewriteUdpFromIfBridge(SOCKET s, sockaddr* from, int* fromlen, int fallbackFromLen = 0) {
+    if (g_udpPeerCount.load(std::memory_order_acquire) == 0) return;
     const int availableLen = fromlen ? *fromlen : fallbackFromLen;
     if (!from || availableLen < static_cast<int>(sizeof(from->sa_family))) return;
 
@@ -1030,6 +1038,7 @@ int WSAAPI HookedCloseSocket(SOCKET s) {
         std::lock_guard<std::mutex> lock(g_sockMapMutex);
         g_redirectedSockets.erase(s);
         g_udpPeerMap.erase(s);
+        g_udpPeerCount.store(g_udpPeerMap.size(), std::memory_order_release);
         for (auto it = g_pendingUdpRecvFrom.begin(); it != g_pendingUdpRecvFrom.end();) {
             if (it->second.socket == s) {
                 it = g_pendingUdpRecvFrom.erase(it);

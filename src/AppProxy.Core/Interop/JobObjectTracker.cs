@@ -294,7 +294,7 @@ public sealed class JobObjectTracker : IDisposable
         finally
         {
             _trackedPids.TryRemove(pid, out _);
-            if (_assignedCount == 0 && _trackedPids.IsEmpty)
+            if (Volatile.Read(ref _assignedCount) == 0 && _trackedPids.IsEmpty)
             {
                 _allExitedTcs.TrySetResult();
             }

@@ -127,7 +127,13 @@ public static class PhysicalNetworkSelector
 
     private static readonly object CacheLock = new();
     private static long _networkEpoch = 1;
+    private static long _networkChangeVersion;
     private static NetworkSnapshot? _cachedSnapshot;
+
+    private static readonly string[] WindowsTransitionTunnelKeywords =
+    [
+        "teredo", "isatap", "6to4", "ip-https", "iphttps"
+    ];
 
     public static long NetworkEpoch => Volatile.Read(ref _networkEpoch);
 
@@ -150,19 +156,27 @@ public static class PhysicalNetworkSelector
     {
         InvalidateCache();
         Action? handlers = NetworkChanged;
-        if (handlers is not null)
+        if (handlers is null) return;
+
+        long version = Interlocked.Increment(ref _networkChangeVersion);
+        _ = Task.Run(async () =>
         {
-            _ = Task.Run(() =>
+            await Task.Delay(150);
+            if (Volatile.Read(ref _networkChangeVersion) != version) return;
+
+            Action? currentHandlers = NetworkChanged;
+            if (currentHandlers is null) return;
+            foreach (Delegate handler in currentHandlers.GetInvocationList())
             {
                 try
                 {
-                    handlers.Invoke();
+                    ((Action)handler)();
                 }
                 catch
                 {
                 }
-            });
-        }
+            }
+        });
     }
 
     public static void InvalidateCache()
@@ -192,8 +206,27 @@ public static class PhysicalNetworkSelector
     public static bool IsTunOrVpnAdapter(NetworkInterfaceType type, string? name, string? description)
     {
         int rawType = (int)type;
-        if (type == NetworkInterfaceType.Tunnel || rawType == IfTypePropVirtual)
+        if (rawType == IfTypePropVirtual)
         {
+            return true;
+        }
+
+        if (type == NetworkInterfaceType.Tunnel)
+        {
+            bool isWindowsTransitionTunnel =
+                ContainsAnyKeyword(name, WindowsTransitionTunnelKeywords) ||
+                ContainsAnyKeyword(description, WindowsTransitionTunnelKeywords);
+            if (isWindowsTransitionTunnel)
+            {
+                bool hasExplicitVpnKeyword = TunOrVpnKeywords.Any(kw =>
+                    kw != "tun" &&
+                    ((name?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                     (description?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)));
+                if (!hasExplicitVpnKeyword)
+                {
+                    return false;
+                }
+            }
             return true;
         }
 
@@ -476,42 +509,51 @@ public static class PhysicalNetworkSelector
                 return metrics;
             }
 
-            IntPtr buffer = Marshal.AllocHGlobal(size);
-            try
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                uint status = GetIpForwardTable(buffer, ref size, bOrder: false);
-                if (status != 0)
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
                 {
-                    return metrics;
-                }
-
-                int count = Marshal.ReadInt32(buffer);
-                int rowSize = Marshal.SizeOf<MIB_IPFORWARDROW>();
-                if (count < 0 || 4 + ((long)count * rowSize) > size)
-                {
-                    return metrics;
-                }
-
-                for (int i = 0; i < count; i++)
-                {
-                    MIB_IPFORWARDROW row = Marshal.PtrToStructure<MIB_IPFORWARDROW>(
-                        IntPtr.Add(buffer, 4 + (i * rowSize)));
-
-                    // Default route 0.0.0.0/0
-                    if (row.dwForwardDest == 0 && row.dwForwardMask == 0 && row.dwForwardIfIndex > 0)
+                    uint status = GetIpForwardTable(buffer, ref size, bOrder: false);
+                    if (status == ErrorInsufficientBuffer)
                     {
-                        int ifIdx = unchecked((int)row.dwForwardIfIndex);
-                        int metric = row.dwForwardMetric1 >= 0 ? row.dwForwardMetric1 : int.MaxValue;
-                        if (!metrics.TryGetValue(ifIdx, out int existing) || metric < existing)
+                        if (size <= 4) return metrics;
+                        continue;
+                    }
+                    if (status != 0)
+                    {
+                        return metrics;
+                    }
+
+                    int count = Marshal.ReadInt32(buffer);
+                    int rowSize = Marshal.SizeOf<MIB_IPFORWARDROW>();
+                    if (count < 0 || 4 + ((long)count * rowSize) > size)
+                    {
+                        return metrics;
+                    }
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        MIB_IPFORWARDROW row = Marshal.PtrToStructure<MIB_IPFORWARDROW>(
+                            IntPtr.Add(buffer, 4 + (i * rowSize)));
+
+                        // Default route 0.0.0.0/0
+                        if (row.dwForwardDest == 0 && row.dwForwardMask == 0 && row.dwForwardIfIndex > 0)
                         {
-                            metrics[ifIdx] = metric;
+                            int ifIdx = unchecked((int)row.dwForwardIfIndex);
+                            int metric = row.dwForwardMetric1 >= 0 ? row.dwForwardMetric1 : int.MaxValue;
+                            if (!metrics.TryGetValue(ifIdx, out int existing) || metric < existing)
+                            {
+                                metrics[ifIdx] = metric;
+                            }
                         }
                     }
+                    break;
                 }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(buffer);
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
             }
         }
         catch

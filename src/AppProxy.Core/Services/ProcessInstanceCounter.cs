@@ -353,6 +353,34 @@ public static class ProcessInstanceCounter
         for (int i = 0; i < commandLine.Length; i++)
         {
             char c = commandLine[i];
+            if (c == '\\')
+            {
+                int bsCount = 0;
+                while (i + bsCount < commandLine.Length && commandLine[i + bsCount] == '\\')
+                {
+                    bsCount++;
+                }
+
+                if (i + bsCount < commandLine.Length && commandLine[i + bsCount] == '"')
+                {
+                    current.Append('\\', bsCount / 2);
+                    if (bsCount % 2 == 1)
+                    {
+                        current.Append('"');
+                    }
+                    else
+                    {
+                        inQuotes = !inQuotes;
+                    }
+                    i += bsCount;
+                    continue;
+                }
+
+                current.Append('\\', bsCount);
+                i += bsCount - 1;
+                continue;
+            }
+
             if (c == '"')
             {
                 inQuotes = !inQuotes;

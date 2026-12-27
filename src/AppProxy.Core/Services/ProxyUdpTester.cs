@@ -262,7 +262,10 @@ public static class ProxyUdpTester
         return Math.Max(1, (int)sw.ElapsedMilliseconds);
 
         bool MatchesDnsResponse(ReadOnlySpan<byte> payload, ushort _) =>
-            payload.Length >= 12 && payload[..2].SequenceEqual(query.AsSpan(0, 2)) && (payload[2] & 0x80) != 0;
+            payload.Length >= 12 &&
+            payload[..2].SequenceEqual(query.AsSpan(0, 2)) &&
+            (payload[2] & 0x80) != 0 &&
+            (payload[3] & 0x0F) is 0 or 3;
     }
 
     private static async Task<string?> ProbeStunAsync(

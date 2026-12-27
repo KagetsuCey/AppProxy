@@ -322,7 +322,20 @@ public class TargetCompatibilityAndUdpTests
             }
             Assert.True(File.Exists(outFile), "UDP probe output was not written");
 
-            string[] parts = File.ReadAllText(outFile).Trim().Split('|');
+            string probeText = string.Empty;
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                try
+                {
+                    probeText = File.ReadAllText(outFile).Trim();
+                    break;
+                }
+                catch (IOException) when (attempt < 19)
+                {
+                    await Task.Delay(30);
+                }
+            }
+            string[] parts = probeText.Split('|');
             Assert.Equal(3, parts.Length);
             Assert.Equal("-1:10061", parts[0]); // Fake-IP blocked with WSAECONNREFUSED
             Assert.Equal("-1:10061", parts[1]); // Public IP blocked with WSAECONNREFUSED

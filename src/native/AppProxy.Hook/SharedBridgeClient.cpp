@@ -450,7 +450,8 @@ uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {
         {
             std::lock_guard<std::mutex> lock(g_fakeCacheMutex);
             if (!evictedDomain.empty()) {
-                auto evictedIt = g_fakeIpCache.find(evictedDomain);
+                std::string normEvicted = NormalizeDomain(evictedDomain.c_str());
+                auto evictedIt = g_fakeIpCache.find(normEvicted);
                 if (evictedIt != g_fakeIpCache.end() && evictedIt->second == resultIp) {
                     g_fakeIpCache.erase(evictedIt);
                 }

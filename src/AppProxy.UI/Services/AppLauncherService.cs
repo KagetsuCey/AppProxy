@@ -14,7 +14,7 @@ public sealed class AppLauncherService : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<uint, BridgeStatusDto> _activeBridges = new();
     private readonly ConcurrentDictionary<uint, byte> _attachedPipes = new();
-    private bool _disposed;
+    private int _disposed;
 
     public event Action<ProcessEventRecord>? ProcessEventReceived;
     public event Action<BridgeConnectionDto>? ConnectionUpserted;
@@ -204,7 +204,7 @@ public sealed class AppLauncherService : IDisposable
 
     private void EnsureAttachedToBridgePipe(uint bridgePid)
     {
-        if (bridgePid == 0 || _disposed || !_attachedPipes.TryAdd(bridgePid, 1))
+        if (bridgePid == 0 || Volatile.Read(ref _disposed) != 0 || !_attachedPipes.TryAdd(bridgePid, 1))
         {
             return;
         }
@@ -271,6 +271,11 @@ public sealed class AppLauncherService : IDisposable
             }
 
             if (line is null) break;
+            if (lineBuffer.Capacity > 16 * 1024)
+            {
+                lineBuffer.SetLength(0);
+                lineBuffer.Capacity = 4096;
+            }
             if (string.IsNullOrWhiteSpace(line)) continue;
 
             try
@@ -375,8 +380,7 @@ public sealed class AppLauncherService : IDisposable
     public void Dispose()
     {
         // Only detach UI pipe subscriptions; never terminate running AppProxy.Bridge.exe processes.
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try { _cts.Cancel(); } catch (ObjectDisposedException) { }
     }
 }

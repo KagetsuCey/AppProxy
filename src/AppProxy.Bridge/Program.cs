@@ -1,5 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
@@ -191,7 +193,38 @@ internal static class Program
                 Directory.CreateDirectory(dir);
             }
             string content = $"[{DateTimeOffset.Now:O}] Bridge Startup Exception{Environment.NewLine}{ex}{Environment.NewLine}{new string('-', 60)}{Environment.NewLine}";
-            File.AppendAllText(path, content);
+            var fi = new FileInfo(path);
+            if (fi.Exists && fi.Length > 1024 * 1024)
+            {
+                File.WriteAllText(path, content);
+            }
+            else
+            {
+                File.AppendAllText(path, content);
+            }
+            TryRestrictCrashLogToCurrentUser(path);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void TryRestrictCrashLogToCurrentUser(string path)
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            SecurityIdentifier? currentUser = identity.User;
+            if (currentUser is null) return;
+
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(
+                currentUser,
+                FileSystemRights.FullControl,
+                AccessControlType.Allow));
+            new FileInfo(path).SetAccessControl(security);
         }
         catch
         {
@@ -226,9 +259,11 @@ internal static class Program
     }
 
     private const int MaxStdinPayloadBytes = 256 * 1024;
+    private static readonly TimeSpan StdinReadTimeout = TimeSpan.FromSeconds(10);
 
     private static async Task<string?> ReadLaunchPayloadFromStdinAsync()
     {
+        using var cts = new CancellationTokenSource(StdinReadTimeout);
         using Stream stdin = Console.OpenStandardInput();
         using var ms = new MemoryStream();
         byte[] buf = new byte[4096];
@@ -236,7 +271,7 @@ internal static class Program
 
         while (true)
         {
-            int n = await stdin.ReadAsync(buf.AsMemory(0, buf.Length));
+            int n = await stdin.ReadAsync(buf.AsMemory(0, buf.Length), cts.Token).AsTask().WaitAsync(cts.Token);
             if (n <= 0) break;
 
             total += n;

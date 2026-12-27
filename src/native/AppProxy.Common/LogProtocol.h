@@ -52,11 +52,11 @@ inline std::string FormatLogLineJson(
     json += ",\"parentPid\":";
     json += std::to_string(parentPid);
     json += ",\"arch\":\"";
-    json += (arch ? arch : "");
+    json += EscapeJsonString(arch ? arch : "");
     json += "\",\"process\":\"";
     json += EscapeJsonString(processName);
     json += "\",\"event\":\"";
-    json += (eventType ? eventType : "");
+    json += EscapeJsonString(eventType ? eventType : "");
     json += "\",\"message\":\"";
     json += EscapeJsonString(message);
     json += "\"}\n";

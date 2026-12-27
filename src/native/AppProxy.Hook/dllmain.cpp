@@ -39,6 +39,31 @@ uint32_t ReadEnvUInt32(const wchar_t* name) {
     return static_cast<uint32_t>(std::wcstoul(buf, nullptr, 10));
 }
 
+std::wstring GetModulePathDynamic(HMODULE hMod) {
+    size_t cap = 512;
+    while (cap <= 32768) {
+        std::wstring buf(cap, L'\0');
+        DWORD len = GetModuleFileNameW(hMod, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) return {};
+        if (len < buf.size() - 1) {
+            buf.resize(len);
+            return buf;
+        }
+        cap *= 2;
+    }
+    return {};
+}
+
+std::wstring GetEnvVarDynamic(const wchar_t* name) {
+    DWORD needed = GetEnvironmentVariableW(name, nullptr, 0);
+    if (needed == 0 || needed > 32768) return {};
+    std::wstring buf(needed, L'\0');
+    DWORD len = GetEnvironmentVariableW(name, buf.data(), needed);
+    if (len == 0 || len >= needed) return {};
+    buf.resize(len);
+    return buf;
+}
+
 void InitializeRuntimeConfig(HMODULE hSelfModule) {
     g_config.bridgePid = ReadEnvUInt32(L"APPPROXY_BRIDGE_PID");
     g_config.sessionId = ReadEnvUInt32(L"APPPROXY_SESSION_ID");
@@ -47,9 +72,8 @@ void InitializeRuntimeConfig(HMODULE hSelfModule) {
     g_config.parentPid = QueryParentPid();
 
     if (hSelfModule) {
-        wchar_t modPath[MAX_PATH]{};
-        if (GetModuleFileNameW(hSelfModule, modPath, MAX_PATH) > 0) {
-            std::wstring full(modPath);
+        std::wstring full = GetModulePathDynamic(hSelfModule);
+        if (!full.empty()) {
             size_t slash = full.find_last_of(L"\\/");
             if (slash != std::wstring::npos) {
                 g_config.selfDir = full.substr(0, slash);
@@ -57,18 +81,13 @@ void InitializeRuntimeConfig(HMODULE hSelfModule) {
         }
     }
     if (g_config.selfDir.empty()) {
-        wchar_t dirBuf[MAX_PATH]{};
-        DWORD envLen = GetEnvironmentVariableW(L"APPPROXY_SELF_DIR", dirBuf, MAX_PATH);
-        if (envLen > 0 && envLen < MAX_PATH) {
-            g_config.selfDir = dirBuf;
-        }
+        g_config.selfDir = GetEnvVarDynamic(L"APPPROXY_SELF_DIR");
     }
 
-    wchar_t exePath[MAX_PATH]{};
-    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
-        std::wstring full(exePath);
-        size_t slash = full.find_last_of(L"\\/");
-        std::wstring base = (slash != std::wstring::npos) ? full.substr(slash + 1) : full;
+    std::wstring exeFull = GetModulePathDynamic(nullptr);
+    if (!exeFull.empty()) {
+        size_t slash = exeFull.find_last_of(L"\\/");
+        std::wstring base = (slash != std::wstring::npos) ? exeFull.substr(slash + 1) : exeFull;
         g_config.processName = WideToUtf8(base.c_str());
     } else {
         g_config.processName = "unknown.exe";
