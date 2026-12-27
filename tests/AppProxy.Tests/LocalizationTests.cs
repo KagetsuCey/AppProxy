@@ -45,7 +45,8 @@ public class LocalizationTests
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
-                if (line.Contains("x:Key=\"Str_Settings_LanguageTitle\"", StringComparison.Ordinal) &&
+                if ((line.Contains("x:Key=\"Str_Settings_LanguageTitle\"", StringComparison.Ordinal) ||
+                     line.Contains("x:Key=\"Str_Nav_SwitchLang\"", StringComparison.Ordinal)) &&
                     string.Equals(Path.GetFileName(xamlFile), "Strings.en-US.xaml", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;

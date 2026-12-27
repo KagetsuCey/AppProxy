@@ -114,6 +114,7 @@
 
         <DataTemplate x:Key="CardAppItemTemplate">
             <Border Padding="14,12"
+                    MouseLeftButtonDown="OnAppItemMouseLeftButtonDown"
                     ContextMenuOpening="OnAppItemContextMenuOpening">
                 <Border.ContextMenu>
                     <ContextMenu />
@@ -946,7 +947,8 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <ui:TextBox Text="{Binding AppSearchText, UpdateSourceTrigger=PropertyChanged}"
+                    <ui:TextBox x:Name="AppSearchBox"
+                                Text="{Binding AppSearchText, UpdateSourceTrigger=PropertyChanged}"
                                 PlaceholderText="{DynamicResource Str_Apps_SearchPlaceholder}"
                                 Icon="{ui:SymbolIcon Search24}"
                                 VerticalAlignment="Center" />

@@ -29,6 +29,12 @@ public sealed class AppConfig
     public string ProxiesViewMode { get; set; } = "Card";
     public string AppsSortMode { get; set; } = "Default";
     public bool IsAppsOverviewCollapsed { get; set; }
+    public bool IsProxiesOverviewCollapsed { get; set; }
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public double? WindowLeft { get; set; }
+    public double? WindowTop { get; set; }
+    public bool IsWindowMaximized { get; set; }
     public bool IsDarkTheme { get; set; } = true;
     public string Language { get; set; } = AppLocalization.LanguageAuto;
     public string TestProbeHost { get; set; } = "www.gstatic.com";

@@ -112,6 +112,79 @@ public partial class MainViewModel
     public string TestProbeHostDisplayText => AppLocalization.T($"探测目标: {TestProbeHost}", $"Probe: {TestProbeHost}");
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowProxiesOverviewStrip))]
+    private bool _isProxiesOverviewCollapsed;
+
+    public bool ShowProxiesOverviewStrip => Proxies.Count > 0 && !IsProxiesOverviewCollapsed;
+
+    partial void OnIsProxiesOverviewCollapsedChanged(bool value)
+    {
+        if (!_isInitializing) SaveConfiguration();
+    }
+
+    [RelayCommand]
+    private void ToggleProxiesOverview() => IsProxiesOverviewCollapsed = !IsProxiesOverviewCollapsed;
+
+    private CancellationTokenSource? _proxyBatchCts;
+
+    [ObservableProperty]
+    private bool _isProxyBatchRunning;
+
+    [ObservableProperty]
+    private string _proxyBatchProgressText = string.Empty;
+
+    [ObservableProperty]
+    private double _proxyBatchProgressPercent;
+
+    [RelayCommand]
+    public void CancelProxyBatch()
+    {
+        try { _proxyBatchCts?.Cancel(); } catch { }
+    }
+
+    private CancellationTokenSource BeginProxyBatch(string labelZh, string labelEn, int total)
+    {
+        CancelProxyBatch();
+        var cts = new CancellationTokenSource();
+        _proxyBatchCts = cts;
+        IsProxyBatchRunning = true;
+        ProxyBatchProgressPercent = 0;
+        ProxyBatchProgressText = AppLocalization.T($"{labelZh} 0 / {total}", $"{labelEn} 0 / {total}");
+        return cts;
+    }
+
+    private void ReportProxyBatchStep(string labelZh, string labelEn, int completed, int total)
+    {
+        double pct = total > 0 ? Math.Min(100, completed * 100.0 / total) : 0;
+        void Apply()
+        {
+            ProxyBatchProgressPercent = pct;
+            ProxyBatchProgressText = AppLocalization.T($"{labelZh} {completed} / {total}", $"{labelEn} {completed} / {total}");
+        }
+
+        if (Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(Apply);
+        }
+        else
+        {
+            Apply();
+        }
+    }
+
+    private void EndProxyBatch(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_proxyBatchCts, cts))
+        {
+            _proxyBatchCts = null;
+            IsProxyBatchRunning = false;
+            ProxyBatchProgressPercent = 0;
+            ProxyBatchProgressText = string.Empty;
+        }
+        cts.Dispose();
+    }
+
+    [ObservableProperty]
     private string _proxyViewMode = "Card";
 
     [ObservableProperty]
@@ -550,6 +623,7 @@ public partial class MainViewModel
                 ? AppLocalization.T($"显示 {visibleCount} / {total} 个", $"{visibleCount} / {total} shown")
                 : AppLocalization.T($"共 {total} 个节点", $"{total} nodes");
         ShowProxyFilterEmptyState = total > 0 && visibleCount == 0;
+        OnPropertyChanged(nameof(ShowProxiesOverviewStrip));
 
         int selectedCount = all.Count(p => p.IsSelected);
         SelectedProxyCount = selectedCount;
@@ -942,6 +1016,10 @@ public partial class MainViewModel
             : PreferredOutboundInterface;
         using var gate = new SemaphoreSlim(4, 4);
         int succeeded = 0;
+        int completed = 0;
+        bool canceled = false;
+        CancellationTokenSource batchCts = BeginProxyBatch("正在检测出口", "Checking exits", list.Count);
+        CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
         try
@@ -957,7 +1035,11 @@ public partial class MainViewModel
                         vlessProxies,
                         BypassGlobalTun,
                         preferredNic,
-                        CancellationToken.None);
+                        ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    canceled = true;
                 }
                 catch
                 {
@@ -965,35 +1047,56 @@ public partial class MainViewModel
                 }
             }
 
-            var tasks = list.Select(async proxy =>
+            if (!canceled)
             {
-                if (proxy.IsDetectingExitIp) return;
-                await gate.WaitAsync();
-                try
+                var tasks = list.Select(async proxy =>
                 {
-                    ProxyProfile? transportOverride = batchSidecar?.GetLocalSocksProfile(proxy.Id);
-                    ProxyExitIpInfo? info = await ProxyExitIpDetector.DetectAsync(
-                        proxy,
-                        BypassGlobalTun,
-                        preferredNic,
-                        xrayCorePath: XrayCorePath,
-                        resolvedTransportOverride: transportOverride);
-                    if (info is not null)
+                    if (proxy.IsDetectingExitIp || ct.IsCancellationRequested)
                     {
-                        Interlocked.Increment(ref succeeded);
+                        ReportProxyBatchStep("正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
+                        return;
                     }
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            });
+                    try
+                    {
+                        await gate.WaitAsync(ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    try
+                    {
+                        ProxyProfile? transportOverride = batchSidecar?.GetLocalSocksProfile(proxy.Id);
+                        ProxyExitIpInfo? info = await ProxyExitIpDetector.DetectAsync(
+                            proxy,
+                            BypassGlobalTun,
+                            preferredNic,
+                            ct: ct,
+                            xrayCorePath: XrayCorePath,
+                            resolvedTransportOverride: transportOverride);
+                        if (info is not null)
+                        {
+                            Interlocked.Increment(ref succeeded);
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                    }
+                    finally
+                    {
+                        ReportProxyBatchStep("正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
+                        gate.Release();
+                    }
+                });
 
-            await Task.WhenAll(tasks);
+                await Task.WhenAll(tasks);
+            }
+            canceled = canceled || ct.IsCancellationRequested;
         }
         finally
         {
             batchSidecar?.Dispose();
+            EndProxyBatch(batchCts);
         }
 
         if (succeeded > 0)
@@ -1005,9 +1108,13 @@ public partial class MainViewModel
             }
         }
         RefreshProxyStatsAndSelection();
-        StatusMessage = AppLocalization.T(
-            $"{scopeLabel}出口检测完成: {succeeded}/{list.Count} 个节点成功识别",
-            $"Exit check complete ({scopeLabel}): {succeeded}/{list.Count} detected");
+        StatusMessage = canceled
+            ? AppLocalization.T(
+                $"已取消{scopeLabel}出口检测（已完成 {succeeded}/{list.Count}）",
+                $"Exit check canceled ({scopeLabel}: {succeeded}/{list.Count} detected)")
+            : AppLocalization.T(
+                $"{scopeLabel}出口检测完成: {succeeded}/{list.Count} 个节点成功识别",
+                $"Exit check complete ({scopeLabel}): {succeeded}/{list.Count} detected");
     }
 
     [RelayCommand]
@@ -1055,6 +1162,10 @@ public partial class MainViewModel
             : PreferredOutboundInterface;
         using var gate = new SemaphoreSlim(4, 4);
         int succeeded = 0;
+        int completed = 0;
+        bool canceled = false;
+        CancellationTokenSource batchCts = BeginProxyBatch("正在检测 UDP", "Testing UDP", list.Count);
+        CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
         try
@@ -1065,7 +1176,11 @@ public partial class MainViewModel
                 try
                 {
                     batchSidecar = await XraySidecarSession.StartBatchAsync(
-                        xrayExe, vlessProxies, BypassGlobalTun, preferredNic, CancellationToken.None, enableUdp: true);
+                        xrayExe, vlessProxies, BypassGlobalTun, preferredNic, ct, enableUdp: true);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    canceled = true;
                 }
                 catch
                 {
@@ -1073,32 +1188,52 @@ public partial class MainViewModel
                 }
             }
 
-            var tasks = list.Select(async proxy =>
+            if (!canceled)
             {
-                if (proxy.IsTestingUdp) return;
-                await gate.WaitAsync();
-                try
+                var tasks = list.Select(async proxy =>
                 {
-                    if (proxy.IsTestingUdp) return;
-                    ProxyUdpTestResult result = await ProxyUdpTester.TestUdpAsync(
-                        proxy, BypassGlobalTun, preferredNic, xrayCorePath: XrayCorePath,
-                        resolvedTransportOverride: batchSidecar?.GetLocalSocksProfile(proxy.Id));
-                    if (result.Supported)
+                    if (proxy.IsTestingUdp || ct.IsCancellationRequested)
                     {
-                        Interlocked.Increment(ref succeeded);
+                        ReportProxyBatchStep("正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
+                        return;
                     }
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            });
+                    try
+                    {
+                        await gate.WaitAsync(ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    try
+                    {
+                        if (proxy.IsTestingUdp) return;
+                        ProxyUdpTestResult result = await ProxyUdpTester.TestUdpAsync(
+                            proxy, BypassGlobalTun, preferredNic, ct: ct, xrayCorePath: XrayCorePath,
+                            resolvedTransportOverride: batchSidecar?.GetLocalSocksProfile(proxy.Id));
+                        if (result.Supported)
+                        {
+                            Interlocked.Increment(ref succeeded);
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                    }
+                    finally
+                    {
+                        ReportProxyBatchStep("正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
+                        gate.Release();
+                    }
+                });
 
-            await Task.WhenAll(tasks);
+                await Task.WhenAll(tasks);
+            }
+            canceled = canceled || ct.IsCancellationRequested;
         }
         finally
         {
             batchSidecar?.Dispose();
+            EndProxyBatch(batchCts);
         }
 
         if (HasActiveProxyFilter)
@@ -1106,9 +1241,13 @@ public partial class MainViewModel
             FilteredProxies.Refresh();
         }
         RefreshProxyStatsAndSelection();
-        StatusMessage = AppLocalization.T(
-            $"{scopeLabel} UDP/XUDP 检测完成: {succeeded}/{list.Count} 个节点支持",
-            $"UDP/XUDP test complete ({scopeLabel}): {succeeded}/{list.Count} supported");
+        StatusMessage = canceled
+            ? AppLocalization.T(
+                $"已取消{scopeLabel} UDP/XUDP 检测（{succeeded}/{list.Count} 支持）",
+                $"UDP/XUDP test canceled ({scopeLabel}: {succeeded}/{list.Count} supported)")
+            : AppLocalization.T(
+                $"{scopeLabel} UDP/XUDP 检测完成: {succeeded}/{list.Count} 个节点支持",
+                $"UDP/XUDP test complete ({scopeLabel}): {succeeded}/{list.Count} supported");
     }
 
     public List<ProxyProfile> GetSelectedProxies() =>
@@ -1499,6 +1638,11 @@ public partial class MainViewModel
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
+        int completed = 0;
+        bool canceled = false;
+        CancellationTokenSource batchCts = BeginProxyBatch("正在测速", "Testing latency", list.Count);
+        CancellationToken ct = batchCts.Token;
+
         XraySidecarSession? batchSidecar = null;
         try
         {
@@ -1513,7 +1657,11 @@ public partial class MainViewModel
                         vlessProxies,
                         BypassGlobalTun,
                         preferredNic,
-                        CancellationToken.None);
+                        ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    canceled = true;
                 }
                 catch
                 {
@@ -1521,20 +1669,41 @@ public partial class MainViewModel
                 }
             }
 
-            var tasks = list.Select(p => ProxyTester.TestProxyAsync(
-                p,
-                TestProbeHost,
-                TestProbePort,
-                default,
-                BypassGlobalTun,
-                preferredNic,
-                XrayCorePath,
-                batchSidecar?.GetLocalSocksProfile(p.Id)));
-            await Task.WhenAll(tasks);
+            if (!canceled)
+            {
+                var tasks = list.Select(async p =>
+                {
+                    try
+                    {
+                        if (!ct.IsCancellationRequested)
+                        {
+                            await ProxyTester.TestProxyAsync(
+                                p,
+                                TestProbeHost,
+                                TestProbePort,
+                                ct,
+                                BypassGlobalTun,
+                                preferredNic,
+                                XrayCorePath,
+                                batchSidecar?.GetLocalSocksProfile(p.Id));
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                    }
+                    finally
+                    {
+                        ReportProxyBatchStep("正在测速", "Testing latency", Interlocked.Increment(ref completed), list.Count);
+                    }
+                });
+                await Task.WhenAll(tasks);
+            }
+            canceled = canceled || ct.IsCancellationRequested;
         }
         finally
         {
             batchSidecar?.Dispose();
+            EndProxyBatch(batchCts);
         }
 
         if (string.Equals(ProxySortMode, "Latency", StringComparison.Ordinal))
@@ -1542,9 +1711,13 @@ public partial class MainViewModel
             FilteredProxies.Refresh();
         }
         RefreshProxyStatsAndSelection();
-        StatusMessage = AppLocalization.T(
-            $"已完成{scopeLabel} {list.Count} 个代理节点测速",
-            $"Latency test complete ({scopeLabel}): {list.Count} node(s)");
+        StatusMessage = canceled
+            ? AppLocalization.T(
+                $"已取消{scopeLabel}测速",
+                $"Latency test canceled ({scopeLabel})")
+            : AppLocalization.T(
+                $"已完成{scopeLabel} {list.Count} 个代理节点测速",
+                $"Latency test complete ({scopeLabel}): {list.Count} node(s)");
     }
 
     public SubscriptionMergeStats ApplySubscriptionNodes(

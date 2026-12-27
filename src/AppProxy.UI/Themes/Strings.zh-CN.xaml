@@ -401,4 +401,19 @@
     <sys:String x:Key="Str_Monitor_EmptyEventsTitle">暂无注入与 DNS 解析事件</sys:String>
     <sys:String x:Key="Str_Monitor_EmptyEventsDesc">进程注入、子进程派生、Fake-IP 分配及网卡切换事件日志将在此汇总显示。</sys:String>
 
+    <!-- UI/UX Enhancements -->
+    <sys:String x:Key="Str_Nav_SwitchLang">EN</sys:String>
+    <sys:String x:Key="Str_Nav_SwitchLangTip">快速切换简体中文 / English</sys:String>
+    <sys:String x:Key="Str_Proxies_CollapseOverviewTip">收起顶部概览卡片</sys:String>
+    <sys:String x:Key="Str_Proxies_ExpandOverviewTip">展开顶部概览卡片</sys:String>
+    <sys:String x:Key="Str_Proxies_CancelBatch">取消任务</sys:String>
+    <sys:String x:Key="Str_Monitor_Pause">暂停刷新</sys:String>
+    <sys:String x:Key="Str_Monitor_Resume">继续刷新</sys:String>
+    <sys:String x:Key="Str_Monitor_PauseTip">暂停或恢复实时连接与事件列表刷新</sys:String>
+    <sys:String x:Key="Str_Monitor_FilterEmptyTitle">没有符合筛选条件的记录</sys:String>
+    <sys:String x:Key="Str_Monitor_FilterEmptyDesc">请尝试调整搜索关键词或切换状态/事件类别筛选。</sys:String>
+    <sys:String x:Key="Str_DlgApp_CoreLeakHeader">核心防泄漏策略</sys:String>
+    <sys:String x:Key="Str_DlgApp_RuntimePolicyHeader">进程与运行策略</sys:String>
+    <sys:String x:Key="Str_Settings_ApplyProbe">应用</sys:String>
+
 </ResourceDictionary>

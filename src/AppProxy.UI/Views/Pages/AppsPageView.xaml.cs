@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using AppProxy.UI.Services;
@@ -14,6 +16,36 @@ public partial class AppsPageView : UserControl
     public AppsPageView()
     {
         InitializeComponent();
+    }
+
+    internal void FocusSearchBox()
+    {
+        AppSearchBox?.Focus();
+        AppSearchBox?.SelectAll();
+    }
+
+    private void OnAppItemMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || ViewModel is not { } vm) return;
+        if (sender is not FrameworkElement { DataContext: AppProfile app }) return;
+        if (IsInteractiveChild(e.OriginalSource as DependencyObject)) return;
+        e.Handled = true;
+        OpenEditAppDialog(vm, app);
+    }
+
+    private static bool IsInteractiveChild(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is System.Windows.Controls.Primitives.ButtonBase or ComboBox or ComboBoxItem or TextBox or PasswordBox)
+            {
+                return true;
+            }
+            source = source is FrameworkElement or System.Windows.Media.Visual
+                ? VisualTreeHelper.GetParent(source)
+                : LogicalTreeHelper.GetParent(source);
+        }
+        return false;
     }
 
     private Window? OwnerWindow => Window.GetWindow(this);

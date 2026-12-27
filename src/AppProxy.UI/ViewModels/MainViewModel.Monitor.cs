@@ -37,6 +37,26 @@ public partial class MainViewModel
     private bool _hasActiveMonitorFilter;
 
     [ObservableProperty]
+    private bool _isMonitorPaused;
+
+    [ObservableProperty]
+    private bool _showConnectionsFilterEmptyState;
+
+    [ObservableProperty]
+    private bool _showEventsFilterEmptyState;
+
+    partial void OnIsMonitorPausedChanged(bool value)
+    {
+        if (!value)
+        {
+            FlushMonitorQueues();
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleMonitorPaused() => IsMonitorPaused = !IsMonitorPaused;
+
+    [ObservableProperty]
     private string _bridgeStatusText = AppLocalization.T("独立后台桥接就绪 (按需随应用启动)", "Bridge ready (starts on demand per app)");
 
     [ObservableProperty]
@@ -191,6 +211,13 @@ public partial class MainViewModel
             !string.Equals(EventCategoryFilter, "All", StringComparison.OrdinalIgnoreCase);
         FilteredConnections.Refresh();
         FilteredProcessEvents.Refresh();
+        RefreshMonitorEmptyStates();
+    }
+
+    private void RefreshMonitorEmptyStates()
+    {
+        ShowConnectionsFilterEmptyState = Connections.Count > 0 && FilteredConnections.IsEmpty;
+        ShowEventsFilterEmptyState = ProcessEvents.Count > 0 && FilteredProcessEvents.IsEmpty;
     }
 
     [RelayCommand]
@@ -251,6 +278,20 @@ public partial class MainViewModel
 
     private void OnFlushTimerTick(object? sender, EventArgs e)
     {
+        if (IsMonitorPaused)
+        {
+            while (_pendingConnectionOps.Count > 4000 && _pendingConnectionOps.TryDequeue(out _)) { }
+            while (_pendingEvents.Count > 4000 && _pendingEvents.TryDequeue(out _)) { }
+            Interlocked.Exchange(ref _bridgeSummaryDirty, 0);
+            RefreshBridgeSummary();
+            return;
+        }
+
+        FlushMonitorQueues();
+    }
+
+    private void FlushMonitorQueues()
+    {
         ProcessPendingConnectionOpsBatch(128);
 
         int evAdded = 0;
@@ -270,6 +311,7 @@ public partial class MainViewModel
         }
 
         RefreshTrafficTotals();
+        RefreshMonitorEmptyStates();
         Interlocked.Exchange(ref _bridgeSummaryDirty, 0);
         RefreshBridgeSummary();
     }
@@ -280,11 +322,13 @@ public partial class MainViewModel
         _connectionIndex.Clear();
         Connections.Clear();
         RefreshTrafficTotals();
+        RefreshMonitorEmptyStates();
     }
 
     [RelayCommand]
     private void ClearProcessEvents()
     {
         ProcessEvents.Clear();
+        RefreshMonitorEmptyStates();
     }
 }

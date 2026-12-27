@@ -118,7 +118,7 @@
                                         Text="{Binding TestProbePort, UpdateSourceTrigger=LostFocus}"
                                         PlaceholderText="80" />
                             <ui:Button Grid.Column="4"
-                                       Content="{DynamicResource Str_Settings_SaveBtn}"
+                                       Content="{DynamicResource Str_Settings_ApplyProbe}"
                                        Appearance="Primary"
                                        Command="{Binding SaveConfigurationCommand}" />
                         </Grid>
@@ -274,9 +274,18 @@
                                 <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="19" Foreground="{DynamicResource SemanticPurpleBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="{DynamicResource Str_Settings_XrayTitle}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <Border Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{DynamicResource Str_Settings_XrayTitle}"
+                                               FontSize="15"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
@@ -309,7 +318,7 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </Border>
-                                </StackPanel>
+                                </Grid>
                                 <TextBlock Text="{DynamicResource Str_Settings_XrayDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"

@@ -27,6 +27,36 @@ public partial class ProxiesPageView : UserControl
         };
     }
 
+    internal void FocusSearchBox()
+    {
+        ProxySearchBox?.Focus();
+        ProxySearchBox?.SelectAll();
+    }
+
+    private void OnProxyItemMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || ViewModel is not { } vm) return;
+        if (sender is not FrameworkElement { DataContext: ProxyProfile proxy }) return;
+        if (IsInteractiveChild(e.OriginalSource as DependencyObject)) return;
+        e.Handled = true;
+        EditProxy(vm, proxy);
+    }
+
+    private static bool IsInteractiveChild(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is System.Windows.Controls.Primitives.ButtonBase or ComboBox or ComboBoxItem or TextBox or PasswordBox)
+            {
+                return true;
+            }
+            source = source is FrameworkElement or System.Windows.Media.Visual
+                ? VisualTreeHelper.GetParent(source)
+                : LogicalTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
     private Window? OwnerWindow => Window.GetWindow(this);
     private MainViewModel? ViewModel => DataContext as MainViewModel ?? (Application.Current is App ? App.ViewModel : null);
 

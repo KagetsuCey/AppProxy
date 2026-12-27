@@ -74,6 +74,51 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private string _statusMessage = "Ready";
 
     [ObservableProperty]
+    private string _statusSeverity = "Info";
+
+    partial void OnStatusMessageChanged(string value) =>
+        StatusSeverity = InferStatusSeverity(value);
+
+    internal static string InferStatusSeverity(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return "Info";
+        if (message.Contains("失败", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("错误", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("异常", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("error", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Error";
+        }
+        if (message.Contains("取消", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("警告", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("提示", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("跳过", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("cancel", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("warning", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("skipped", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Warning";
+        }
+        if (message.Contains("成功", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("完成", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("已复制", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("已保存", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("已导出", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("已批量导入", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("copied", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("saved", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("complete", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("updated", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("exported", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("imported", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Success";
+        }
+        return "Info";
+    }
+
+    [ObservableProperty]
     private bool _isDarkTheme = true;
 
     [ObservableProperty]
@@ -82,10 +127,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _testProbeHost = "www.gstatic.com";
 
-    partial void OnTestProbeHostChanged(string value) => OnPropertyChanged(nameof(TestProbeHostDisplayText));
+    partial void OnTestProbeHostChanged(string value)
+    {
+        OnPropertyChanged(nameof(TestProbeHostDisplayText));
+        if (!_isInitializing && !string.IsNullOrWhiteSpace(value))
+        {
+            SaveConfiguration();
+        }
+    }
 
     [ObservableProperty]
     private int _testProbePort = 80;
+
+    partial void OnTestProbePortChanged(int value)
+    {
+        if (!_isInitializing && value is > 0 and <= 65535)
+        {
+            SaveConfiguration();
+        }
+    }
 
     public MainViewModel() : this(new ConfigService(), startBridgeDiscovery: true)
     {
@@ -120,6 +180,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ProxyViewMode = NormalizeProxyViewMode(_config.ProxiesViewMode);
         AppSortMode = NormalizeAppSortMode(_config.AppsSortMode);
         IsAppsOverviewCollapsed = _config.IsAppsOverviewCollapsed;
+        IsProxiesOverviewCollapsed = _config.IsProxiesOverviewCollapsed;
         IsProxiesGroupedView = _config.IsProxiesGroupedView;
         ProxyAutoGroupRule = ProxyAutoGrouper.ParseStrategy(_config.ProxyAutoGroupRule).ToString();
         _collapsedProxyGroups.UnionWith((_config.CollapsedProxyGroups ?? [])
@@ -345,6 +406,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void ToggleLanguage()
+    {
+        AppLanguage = AppLocalization.IsEnglish
+            ? AppLocalization.LanguageZhCn
+            : AppLocalization.LanguageEnUs;
+    }
+
+    public (double? Width, double? Height, double? Left, double? Top, bool IsMaximized) GetSavedWindowBounds() =>
+        (_config.WindowWidth, _config.WindowHeight, _config.WindowLeft, _config.WindowTop, _config.IsWindowMaximized);
+
+    public void SaveWindowBounds(double width, double height, double left, double top, bool isMaximized)
+    {
+        _config.WindowWidth = double.IsFinite(width) && width > 0 ? Math.Round(width) : _config.WindowWidth;
+        _config.WindowHeight = double.IsFinite(height) && height > 0 ? Math.Round(height) : _config.WindowHeight;
+        _config.WindowLeft = double.IsFinite(left) ? Math.Round(left) : _config.WindowLeft;
+        _config.WindowTop = double.IsFinite(top) ? Math.Round(top) : _config.WindowTop;
+        _config.IsWindowMaximized = isMaximized;
+        SaveConfiguration();
+    }
+
+    [RelayCommand]
     public void SaveConfiguration()
     {
         _config.Proxies = Proxies.ToList();
@@ -357,6 +439,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.ProxiesViewMode = ProxyViewMode;
         _config.AppsSortMode = AppSortMode;
         _config.IsAppsOverviewCollapsed = IsAppsOverviewCollapsed;
+        _config.IsProxiesOverviewCollapsed = IsProxiesOverviewCollapsed;
         _config.IsDarkTheme = IsDarkTheme;
         _config.Language = AppLanguage;
         _config.TestProbeHost = TestProbeHost;
@@ -397,6 +480,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        CancelProxyBatch();
         PhysicalNetworkSelector.NetworkChanged -= OnPhysicalNetworkChanged;
         Proxies.CollectionChanged -= OnProxiesCollectionChanged;
         foreach (ProxyProfile proxy in _observedProxies) proxy.PropertyChanged -= OnProxyItemPropertyChanged;

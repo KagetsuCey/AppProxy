@@ -401,4 +401,19 @@
     <sys:String x:Key="Str_Monitor_EmptyEventsTitle">No Injection or DNS Events Yet</sys:String>
     <sys:String x:Key="Str_Monitor_EmptyEventsDesc">Process injection, child spawning, Fake-IP allocations, and NIC switch events appear here.</sys:String>
 
+    <!-- UI/UX Enhancements -->
+    <sys:String x:Key="Str_Nav_SwitchLang">中文</sys:String>
+    <sys:String x:Key="Str_Nav_SwitchLangTip">Quick-switch between English and Simplified Chinese</sys:String>
+    <sys:String x:Key="Str_Proxies_CollapseOverviewTip">Collapse overview cards</sys:String>
+    <sys:String x:Key="Str_Proxies_ExpandOverviewTip">Expand overview cards</sys:String>
+    <sys:String x:Key="Str_Proxies_CancelBatch">Cancel</sys:String>
+    <sys:String x:Key="Str_Monitor_Pause">Pause</sys:String>
+    <sys:String x:Key="Str_Monitor_Resume">Resume</sys:String>
+    <sys:String x:Key="Str_Monitor_PauseTip">Pause or resume live connection and event updates</sys:String>
+    <sys:String x:Key="Str_Monitor_FilterEmptyTitle">No Matching Records</sys:String>
+    <sys:String x:Key="Str_Monitor_FilterEmptyDesc">Try adjusting your search query or status/category filter.</sys:String>
+    <sys:String x:Key="Str_DlgApp_CoreLeakHeader">Core Leak Protection</sys:String>
+    <sys:String x:Key="Str_DlgApp_RuntimePolicyHeader">Process &amp; Runtime Policy</sys:String>
+    <sys:String x:Key="Str_Settings_ApplyProbe">Apply</sys:String>
+
 </ResourceDictionary>

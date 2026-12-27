@@ -154,14 +154,15 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <ui:TextBox Grid.Column="0"
+                    <ui:TextBox x:Name="MonitorSearchBox"
+                                Grid.Column="0"
                                 Text="{Binding ConnectionSearchText, UpdateSourceTrigger=PropertyChanged}"
                                 PlaceholderText="{DynamicResource Str_Monitor_SearchPlaceholder}"
                                 Icon="{ui:SymbolIcon Search24}"
                                 VerticalAlignment="Center" />
 
                     <ComboBox Grid.Column="1"
-                              Width="138"
+                              Width="148"
                               Margin="8,0,0,0"
                               VerticalAlignment="Center"
                               SelectedValuePath="Tag"
@@ -185,7 +186,7 @@
                     </ComboBox>
 
                     <ComboBox Grid.Column="2"
-                              Width="142"
+                              Width="156"
                               Margin="8,0,0,0"
                               VerticalAlignment="Center"
                               SelectedValuePath="Tag"
@@ -229,6 +230,24 @@
                 </Grid>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <ui:Button Margin="0,0,8,0"
+                               ToolTip="{DynamicResource Str_Monitor_PauseTip}"
+                               Command="{Binding ToggleMonitorPausedCommand}">
+                        <ui:Button.Style>
+                            <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                <Setter Property="Content" Value="{DynamicResource Str_Monitor_Pause}" />
+                                <Setter Property="Icon" Value="{ui:SymbolIcon Pause24}" />
+                                <Setter Property="Appearance" Value="Secondary" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsMonitorPaused}" Value="True">
+                                        <Setter Property="Content" Value="{DynamicResource Str_Monitor_Resume}" />
+                                        <Setter Property="Icon" Value="{ui:SymbolIcon Play24}" />
+                                        <Setter Property="Appearance" Value="Primary" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ui:Button.Style>
+                    </ui:Button>
                     <ui:Button Content="{DynamicResource Str_Monitor_ClearConns}"
                                Icon="{ui:SymbolIcon Broom24}"
                                Appearance="Secondary"
@@ -284,7 +303,8 @@
                         BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                         Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                     <Grid>
-                        <DataGrid ItemsSource="{Binding FilteredConnections}"
+                        <DataGrid x:Name="ConnectionsGrid"
+                                  ItemsSource="{Binding FilteredConnections}"
                                   AutoGenerateColumns="False"
                                   IsReadOnly="True"
                                   CanUserAddRows="False"
@@ -301,28 +321,35 @@
                                   SelectionMode="Single"
                                   SelectionUnit="FullRow"
                                   BorderThickness="0"
-                                  Background="Transparent">
+                                  Background="Transparent"
+                                  ContextMenuOpening="OnConnectionContextMenuOpening">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu />
+                            </DataGrid.ContextMenu>
                             <DataGrid.Columns>
-                                <DataGridTextColumn Binding="{Binding FormattedTime}" Width="96" ElementStyle="{StaticResource GridMonoTextStyle}">
+                                <DataGridTextColumn Binding="{Binding FormattedTime}" Width="84" ElementStyle="{StaticResource GridMonoTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColTime}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Binding="{Binding ProcessName}" Width="130" ElementStyle="{StaticResource GridCellTextStyle}">
+                                <DataGridTextColumn Binding="{Binding ProcessWithPid}" Width="148" ElementStyle="{StaticResource GridCellTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColProcess}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="66" ElementStyle="{StaticResource GridMonoRightTextStyle}" />
-                                <DataGridTextColumn Binding="{Binding TargetDisplay}" Width="220" ElementStyle="{StaticResource GridMonoTextStyle}">
+                                <DataGridTextColumn Binding="{Binding TargetDisplay}" Width="*" MinWidth="170">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColTarget}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource GridMonoTextStyle}">
+                                            <Setter Property="ToolTip" Value="{Binding TargetTooltip}" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="Fake-IP" Binding="{Binding FakeIp}" Width="118" ElementStyle="{StaticResource GridMonoTextStyle}" />
-                                <DataGridTextColumn Binding="{Binding ProxyName}" Width="125" ElementStyle="{StaticResource GridCellTextStyle}">
+                                <DataGridTextColumn Binding="{Binding ProxyName}" Width="110" ElementStyle="{StaticResource GridCellTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColProxy}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Binding="{Binding Protocol}" Width="74" ElementStyle="{StaticResource GridCellTextStyle}">
+                                <DataGridTextColumn Binding="{Binding Protocol}" Width="66" ElementStyle="{StaticResource GridCellTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColProtocol}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
 
                                 <!-- Status Pill Column -->
-                                <DataGridTemplateColumn Width="96">
+                                <DataGridTemplateColumn Width="90">
                                     <DataGridTemplateColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColStatus}" /></DataTemplate></DataGridTemplateColumn.HeaderTemplate>
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
@@ -375,16 +402,16 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
 
-                                <DataGridTextColumn Binding="{Binding LatencyMs}" Width="76" ElementStyle="{StaticResource GridMonoRightTextStyle}">
+                                <DataGridTextColumn Binding="{Binding LatencyDisplay}" Width="70" ElementStyle="{StaticResource GridMonoRightTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColLatency}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Binding="{Binding FormattedUp}" Width="86" ElementStyle="{StaticResource GridMonoRightTextStyle}">
+                                <DataGridTextColumn Binding="{Binding FormattedUp}" Width="76" ElementStyle="{StaticResource GridMonoRightTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColUp}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Binding="{Binding FormattedDown}" Width="86" ElementStyle="{StaticResource GridMonoRightTextStyle}">
+                                <DataGridTextColumn Binding="{Binding FormattedDown}" Width="76" ElementStyle="{StaticResource GridMonoRightTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColDown}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Binding="{Binding ErrorMessage}" Width="*" ElementStyle="{StaticResource GridCellTextStyle}">
+                                <DataGridTextColumn Binding="{Binding ErrorMessage}" Width="120" ElementStyle="{StaticResource GridCellTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColError}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
                                 </DataGridTextColumn>
                             </DataGrid.Columns>
@@ -407,6 +434,22 @@
                                        FontSize="12"
                                        TextAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowConnectionsFilterEmptyState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="{DynamicResource Str_Monitor_FilterEmptyTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_Monitor_FilterEmptyDesc}" FontSize="12" TextAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                            <ui:Button Content="{DynamicResource Str_Common_ResetFilters}" Icon="{ui:SymbolIcon Broom24}" Appearance="Secondary" HorizontalAlignment="Center" Margin="0,12,0,0" Command="{Binding ResetMonitorFiltersCommand}" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -431,7 +474,8 @@
                         BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                         Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                     <Grid>
-                        <DataGrid ItemsSource="{Binding FilteredProcessEvents}"
+                        <DataGrid x:Name="EventsGrid"
+                                  ItemsSource="{Binding FilteredProcessEvents}"
                                   AutoGenerateColumns="False"
                                   IsReadOnly="True"
                                   CanUserAddRows="False"
@@ -448,7 +492,11 @@
                                   SelectionMode="Single"
                                   SelectionUnit="FullRow"
                                   BorderThickness="0"
-                                  Background="Transparent">
+                                  Background="Transparent"
+                                  ContextMenuOpening="OnEventContextMenuOpening">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu />
+                            </DataGrid.ContextMenu>
                             <DataGrid.Columns>
                                 <DataGridTextColumn Binding="{Binding FormattedTime}" Width="96" ElementStyle="{StaticResource GridMonoTextStyle}">
                                     <DataGridTextColumn.HeaderTemplate><DataTemplate><TextBlock Text="{DynamicResource Str_Monitor_ColTime}" /></DataTemplate></DataGridTextColumn.HeaderTemplate>
@@ -610,6 +658,22 @@
                                        FontSize="12"
                                        TextAlignment="Center"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        </StackPanel>
+
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ShowEventsFilterEmptyState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="{DynamicResource Str_Monitor_FilterEmptyTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_Monitor_FilterEmptyDesc}" FontSize="12" TextAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                            <ui:Button Content="{DynamicResource Str_Common_ResetFilters}" Icon="{ui:SymbolIcon Broom24}" Appearance="Secondary" HorizontalAlignment="Center" Margin="0,12,0,0" Command="{Binding ResetMonitorFiltersCommand}" />
                         </StackPanel>
                     </Grid>
                 </Border>

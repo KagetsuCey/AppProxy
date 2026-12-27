@@ -8,6 +8,7 @@
         <conv:ProxyGroupCountConverter x:Key="ProxyGroupCountConverter" />
         <DataTemplate x:Key="CardProxyItemTemplate">
             <Border Padding="14,11"
+                    MouseLeftButtonDown="OnProxyItemMouseLeftButtonDown"
                     ContextMenuOpening="OnProxyItemContextMenuOpening">
                 <Border.ContextMenu>
                     <ContextMenu />
@@ -551,6 +552,7 @@
 
         <DataTemplate x:Key="CompactProxyItemTemplate">
             <Border Padding="10,6" Margin="0,0,0,5" CornerRadius="8"
+                    MouseLeftButtonDown="OnProxyItemMouseLeftButtonDown"
                     ContextMenuOpening="OnProxyItemContextMenuOpening">
                 <Border.ContextMenu>
                     <ContextMenu />
@@ -1038,10 +1040,10 @@
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.Style>
                 <Style TargetType="Grid">
-                    <Setter Property="Visibility" Value="Visible" />
+                    <Setter Property="Visibility" Value="Collapsed" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding Proxies.Count}" Value="0">
-                            <Setter Property="Visibility" Value="Collapsed" />
+                        <DataTrigger Binding="{Binding ShowProxiesOverviewStrip}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
                         </DataTrigger>
                     </Style.Triggers>
                 </Style>
@@ -1149,7 +1151,8 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <ui:TextBox Grid.Column="0"
+                    <ui:TextBox x:Name="ProxySearchBox"
+                                Grid.Column="0"
                                 Text="{Binding ProxySearchText, UpdateSourceTrigger=PropertyChanged}"
                                 PlaceholderText="{DynamicResource Str_Proxies_SearchPlaceholder}"
                                 Icon="{ui:SymbolIcon Search24}"
@@ -1305,6 +1308,26 @@
                             </ui:Button.Style>
                         </ui:Button>
                         <Border Style="{StaticResource ToolbarVerticalDividerStyle}" />
+                        <ui:Button Appearance="Secondary" Padding="7,4" Margin="0,2,6,2"
+                                   Command="{Binding ToggleProxiesOverviewCommand}">
+                            <ui:Button.Style>
+                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                    <Setter Property="Icon" Value="{ui:SymbolIcon ChevronUp20}" />
+                                    <Setter Property="ToolTip" Value="{DynamicResource Str_Proxies_CollapseOverviewTip}" />
+                                    <Setter Property="AutomationProperties.Name" Value="{DynamicResource Str_Proxies_CollapseOverviewTip}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Proxies.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsProxiesOverviewCollapsed}" Value="True">
+                                            <Setter Property="Icon" Value="{ui:SymbolIcon ChevronDown20}" />
+                                            <Setter Property="ToolTip" Value="{DynamicResource Str_Proxies_ExpandOverviewTip}" />
+                                            <Setter Property="AutomationProperties.Name" Value="{DynamicResource Str_Proxies_ExpandOverviewTip}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ui:Button.Style>
+                        </ui:Button>
                         <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
                             <ui:Button x:Name="CardProxiesViewButton" Content="{DynamicResource Str_Common_ViewCard}" Icon="{ui:SymbolIcon Grid20}" Padding="8,4" Margin="0,0,2,0"
                                        Command="{Binding SetProxiesViewModeCommand}" CommandParameter="Card">
@@ -1335,6 +1358,45 @@
                         </StackPanel>
                     </WrapPanel>
                 </DockPanel>
+
+                <!-- Batch Operation Progress Bar -->
+                <Grid Margin="0,8,0,0">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsProxyBatchRunning}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding ProxyBatchProgressText}"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource AppAccentBrush}" />
+                    <ProgressBar Grid.Column="2"
+                                 Height="5"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 VerticalAlignment="Center"
+                                 Value="{Binding ProxyBatchProgressPercent, Mode=OneWay}" />
+                    <ui:Button Grid.Column="4"
+                               Content="{DynamicResource Str_Proxies_CancelBatch}"
+                               Appearance="Secondary"
+                               FontSize="11"
+                               Padding="8,2.5"
+                               Command="{Binding CancelProxyBatchCommand}" />
+                </Grid>
             </StackPanel>
         </Border>
 

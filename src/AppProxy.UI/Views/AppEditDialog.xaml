@@ -4,8 +4,10 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="{DynamicResource Str_DlgApp_WindowTitle}"
                  Width="560"
-                 Height="760"
-                 ResizeMode="NoResize"
+                 Height="660"
+                 MinWidth="520"
+                 MinHeight="520"
+                 ResizeMode="CanResize"
                  WindowStartupLocation="CenterOwner"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica"
@@ -175,7 +177,13 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Height="1" Margin="0,0,0,12" Background="{DynamicResource SubtleDividerBrush}" />
+                        <Border Height="1" Margin="0,0,0,10" Background="{DynamicResource SubtleDividerBrush}" />
+
+                        <TextBlock Text="{DynamicResource Str_DlgApp_CoreLeakHeader}"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,8"
+                                   Foreground="{DynamicResource AppAccentBrush}" />
 
                         <Grid Margin="0,0,0,10">
                             <StackPanel Margin="0,0,64,0">
@@ -202,6 +210,12 @@
                         </Grid>
 
                         <Border Height="1" Margin="0,0,0,10" Background="{DynamicResource SubtleDividerBrush}" />
+
+                        <TextBlock Text="{DynamicResource Str_DlgApp_RuntimePolicyHeader}"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Margin="0,0,0,8"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 
                         <Grid Margin="0,0,0,10">
                             <StackPanel Margin="0,0,64,0">

@@ -41,6 +41,9 @@ public partial class ConnectionRecord : ObservableObject
     public string FormattedTime => StartTime.ToString("HH:mm:ss.fff");
     public string FormattedUp => FormatBytes(BytesUp);
     public string FormattedDown => FormatBytes(BytesDown);
+    public string ProcessWithPid => Pid > 0 ? $"{ProcessName} ({Pid})" : ProcessName;
+    public string TargetTooltip => string.IsNullOrWhiteSpace(FakeIp) ? TargetDisplay : $"{TargetDisplay}\nFake-IP: {FakeIp}";
+    public string LatencyDisplay => LatencyMs > 0 ? $"{LatencyMs} ms" : "-";
 
     public long RawBytesUp => Interlocked.Read(ref _rawBytesUp);
     public long RawBytesDown => Interlocked.Read(ref _rawBytesDown);
