@@ -391,6 +391,12 @@ public partial class ProxiesPageView : UserControl
         ViewModel?.CopyProxyExitIp(proxy);
     }
 
+    private void OnManageSubscriptionsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+        new ProxySubscriptionsDialog(vm) { Owner = OwnerWindow }.ShowDialog();
+    }
+
     private void EditProxy(MainViewModel vm, ProxyProfile proxy)
     {
         var dlg = new ProxyEditDialog(proxy, xrayAvailable: vm.IsXrayCoreAvailable,

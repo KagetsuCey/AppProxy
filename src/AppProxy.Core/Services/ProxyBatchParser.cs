@@ -65,9 +65,13 @@ public static class ProxyBatchParser
             return jsonResult!;
         }
 
+        string effectiveInput = TryDecodeSubscriptionPayload(trimmedWhole, out string decodedSub)
+            ? decodedSub
+            : input;
+
         var proxies = new List<ProxyProfile>();
         var errors = new List<ProxyBatchParseError>();
-        string[] lines = input.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
+        string[] lines = effectiveInput.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
 
         for (int i = 0; i < lines.Length; i++)
         {
@@ -90,6 +94,58 @@ public static class ProxyBatchParser
         }
 
         return new ProxyBatchParseResult(proxies, errors);
+    }
+
+    public static bool TryDecodeSubscriptionPayload(string? raw, out string decoded)
+    {
+        decoded = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var compact = new StringBuilder(trimmed.Length);
+        foreach (char c in trimmed)
+        {
+            if (c is not ('\r' or '\n' or ' ' or '\t'))
+            {
+                compact.Append(c);
+            }
+        }
+
+        if (compact.Length < 12) return false;
+        if (!TryDecodeBase64Utf8(compact.ToString(), out string text))
+        {
+            return false;
+        }
+
+        if (!text.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        decoded = text;
+        return true;
+    }
+
+    public static string? TryExtractScheme(string? rawLine)
+    {
+        if (string.IsNullOrWhiteSpace(rawLine)) return null;
+        string trimmed = rawLine.Trim();
+        int idx = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (idx <= 0 || idx > 16) return null;
+
+        string prefix = trimmed[..idx];
+        if (!char.IsLetter(prefix[0])) return null;
+        for (int i = 1; i < prefix.Length; i++)
+        {
+            char c = prefix[i];
+            if (!char.IsLetterOrDigit(c) && c is not ('+' or '.' or '-')) return null;
+        }
+        return prefix.ToLowerInvariant();
     }
 
     public static bool TryParseSingle(
@@ -579,11 +635,105 @@ public static class ProxyBatchParser
             string prefix = line[..schemeIdx];
             if (prefix.All(char.IsLetterOrDigit))
             {
+                if (TryParseBase64BodyProxyUri(line, prefix.ToLowerInvariant(), out ProxyProfile? b64Proxy))
+                {
+                    proxy = b64Proxy;
+                    return true;
+                }
                 return TryParseUriLine(line, allowXrayProtocols, out proxy, out error);
             }
         }
 
         return TryParsePlainLine(line, defaultProtocol, out proxy, out error);
+    }
+
+    private static bool TryParseBase64BodyProxyUri(string line, string scheme, out ProxyProfile? proxy)
+    {
+        proxy = null;
+        ProxyProtocol protocol;
+        switch (scheme)
+        {
+            case "socks":
+            case "socks5":
+            case "socks5h":
+                protocol = ProxyProtocol.Socks5;
+                break;
+            case "http":
+                protocol = ProxyProtocol.Http;
+                break;
+            case "https":
+                protocol = ProxyProtocol.Https;
+                break;
+            default:
+                return false;
+        }
+
+        string rest = line[(scheme.Length + 3)..].Trim();
+        string outerRemark = string.Empty;
+        int outerHash = rest.IndexOf('#');
+        if (outerHash >= 0)
+        {
+            outerRemark = Uri.UnescapeDataString(rest[(outerHash + 1)..]).Trim();
+            rest = rest[..outerHash];
+        }
+
+        if (rest.Length == 0 || rest.Contains('@') || rest.Contains(':'))
+        {
+            return false;
+        }
+
+        if (!TryDecodeBase64Utf8(rest.TrimEnd('/'), out string decoded))
+        {
+            return false;
+        }
+
+        string innerRemark = string.Empty;
+        int innerHash = decoded.IndexOf('#');
+        if (innerHash >= 0)
+        {
+            innerRemark = decoded[(innerHash + 1)..].Trim();
+            try { innerRemark = Uri.UnescapeDataString(innerRemark).Trim(); } catch { }
+            decoded = decoded[..innerHash];
+        }
+
+        int queryIdx = decoded.IndexOf('?');
+        if (queryIdx >= 0)
+        {
+            decoded = decoded[..queryIdx];
+        }
+
+        decoded = decoded.Trim().TrimEnd('/');
+        if (decoded.Length == 0) return false;
+
+        string username = string.Empty;
+        string password = string.Empty;
+        string endpointPart = decoded;
+
+        int atIdx = decoded.LastIndexOf('@');
+        if (atIdx >= 0)
+        {
+            string authPart = decoded[..atIdx];
+            endpointPart = decoded[(atIdx + 1)..].Trim().TrimEnd('/');
+            int colon = authPart.IndexOf(':');
+            if (colon >= 0)
+            {
+                username = authPart[..colon].Trim();
+                password = authPart[(colon + 1)..];
+            }
+            else
+            {
+                username = authPart.Trim();
+            }
+        }
+
+        if (!TryParseHostAndPort(endpointPart, out string host, out int port, out _))
+        {
+            return false;
+        }
+
+        string remark = !string.IsNullOrEmpty(outerRemark) ? outerRemark : innerRemark;
+        proxy = CreatePlainProxy(protocol, host, port, username, password, remark);
+        return true;
     }
 
     private static bool TryParseUriLine(string line, bool allowXrayProtocols, out ProxyProfile? proxy, out string error)

@@ -18,7 +18,7 @@ Windows Fluent WPF 应用级代理注入启动工具。启动应用时拉起独�
 - **安全加固**：UI 启动桥接采用 `--launch-stdin` 匿名管道（凭据不进命令行）；子进程使用 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 句柄白名单；`AppProxy_Ui_<pid>` 限制当前用户 ACL，`AppProxy_Log_<pid>` 保留沙盒可写并限流/限长（16 KB）/校验父子 PID；Xray 下载校验 `.dgst` SHA-256；配置读写受跨进程命名 `Mutex` 保护并自动备份损坏 JSON；共享内存布局由 `src/protocol/shared_layout.json` 单一真相源生成并校验 `LayoutHash`。
 - **WPF Fluent UI 与便携存储**：
   - **应用管理**：支持拖放 `.exe` / `.lnk`、卡片/紧凑双视图与 UI 虚拟化、置顶/筛选/排序、最大实例数上限、**浏览器强制多账户独立 Profile 与专属代理绑定**（Chromium 系与 Firefox 系）、免 UI 桌面快捷方式、右键/下拉操作菜单（`⋯ 操作 ▾`）。
-  - **代理节点**：支持单链接快填与批量导入/双栏导出（`socks5://`、`http(s)://`、`vless://`、`trojan://`、`vmess://`、`ss://`、`host:port:user:pass`、JSON）、节点分组与 6 种自动分组策略、卡片/紧凑双视图、延迟测速、落地出口 IP 检测、UDP/XUDP 能力检测（DNS + 双 STUN + QUIC 443）。
+  - **代理节点**：支持订阅链接导入与管理（兼容 Base64 订阅列表、Shadowrocket/GHelper Base64 体 URI、`Subscription-Userinfo` 流量/到期解析与增量更新）、单链接快填与批量导入/双栏导出（`socks5://`、`http(s)://`、`vless://`、`trojan://`、`vmess://`、`ss://`、`host:port:user:pass`、JSON）、节点分组与 6 种自动分组策略、卡片/紧凑双视图、延迟测速、落地出口 IP 检测、UDP/XUDP 能力检测（DNS + 双 STUN + QUIC 443）。
   - **可选托管 `xray-core`**：未配置时仅开放原生 `SOCKS5 / HTTP / HTTPS`；在「系统设置」可指定本地 `xray.exe` 或经直连/代理一键下载至 `data\cores\xray.exe`。运行时通过 `xray.exe run -c stdin:` 内存管道传递配置，绑定 Kill-on-Close Job Object，并通过 `dialerProxy` 链入 `PhysicalDirectSocksProxy` 继承全局 TUN 绕过。
   - **实时监控**：活跃连接与事件日志双标签页筛选，UI 线程 FIFO 批量刷盘。
   - **便携目录**：所有用户数据统一存于程序根目录相对 `data\`（`config.json`、`profiles\`、`cores\`、`logs\`）。
@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.2.1
 3. **共享内存单一真相源与 DNS 超集**：修改 `src/protocol/shared_layout.json` 后须运行 `scripts/generate_shared_layout.ps1` 并双架构重编，严禁手改 `.g.h` / `.g.cs`；`HookedGetAddrInfoExW` 必须保留 `FakeAddrInfoExNode`。
 4. **管道 ACL 与线程安全**：`AppProxy_Ui_<pid>` 保持当前用户 ACL，**切勿**收紧 `AppProxy_Log_<pid>` ACL 以免阻断沙盒低完整性子进程；`MainViewModel.Monitor` 仅在 UI 线程批量刷盘 `_pendingConnectionOps`。
 5. **精简打包不变量**：`Directory.Build.props` 设置 `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>`；仅在 `scripts\package.ps1` 启用 `--self-contained false -p:PublishSingleFile=true`，不要写入 `.csproj`。打包前请备份 `artifacts\package\AppProxy\data\`。
-6. **回归测试基线**：`dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` 当前共 **243 项**测试（含 `XrayProtocolsTests`、`XrayCoreTests`、`SecurityHardeningTests`、`ArchitectureGuardTests`、`SharedLayoutAbiTests`、`SystemProxyIsolationTests`、`TunBypassTests`、`Socks5UdpProxyTests`、`ProxyUdpTesterTests`、`ItemActionMenuTests` 等），全量原生+托管回归运行 `scripts\build.bat`。
+6. **回归测试基线**：`dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` 当前共 **248 项**测试（含 `ProxySubscriptionTests`、`XrayProtocolsTests`、`XrayCoreTests`、`SecurityHardeningTests`、`ArchitectureGuardTests`、`SharedLayoutAbiTests`、`SystemProxyIsolationTests`、`TunBypassTests`、`Socks5UdpProxyTests`、`ProxyUdpTesterTests`、`ItemActionMenuTests` 等），全量原生+托管回归运行 `scripts\build.bat`。
 
 ## UDP / QUIC 与注入边界
 

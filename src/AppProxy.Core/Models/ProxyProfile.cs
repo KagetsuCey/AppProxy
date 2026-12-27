@@ -124,6 +124,10 @@ public partial class ProxyProfile : ObservableObject
     private ShadowsocksSettings? _shadowsocks;
 
     [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private Guid? _subscriptionId;
+
+    [ObservableProperty]
     [property: JsonIgnore]
     private bool _isSelected;
 
@@ -604,6 +608,7 @@ public partial class ProxyProfile : ObservableObject
     public ProxyProfile Clone() => new()
     {
         Id = Id,
+        SubscriptionId = SubscriptionId,
         Name = Name,
         GroupName = GroupName,
         Protocol = Protocol,

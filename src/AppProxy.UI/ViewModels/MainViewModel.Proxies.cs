@@ -1501,4 +1501,254 @@ public partial class MainViewModel
         RefreshProxyStatsAndSelection();
         StatusMessage = $"已完成{scopeLabel} {list.Count} 个代理节点测速";
     }
+
+    public SubscriptionMergeStats ApplySubscriptionNodes(
+        ProxySubscription subscription,
+        SubscriptionFetchResult fetchResult)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        ArgumentNullException.ThrowIfNull(fetchResult);
+
+        if (!Subscriptions.Contains(subscription))
+        {
+            Subscriptions.Add(subscription);
+        }
+
+        SubscriptionMetadata meta = fetchResult.Metadata;
+        if (string.IsNullOrWhiteSpace(subscription.Name))
+        {
+            subscription.Name = ProxySubscriptionService.InferDefaultName(subscription.Url, meta.Title);
+        }
+        subscription.UploadBytes = meta.UploadBytes;
+        subscription.DownloadBytes = meta.DownloadBytes;
+        subscription.TotalBytes = meta.TotalBytes;
+        subscription.ExpireUnixSeconds = meta.ExpireUnixSeconds;
+        subscription.UpdateIntervalHours = meta.UpdateIntervalHours;
+        subscription.LastUpdatedUtc = DateTime.UtcNow;
+        subscription.LastNodeCount = fetchResult.Proxies.Count;
+        subscription.LastUnsupportedCount = fetchResult.UnsupportedProtocols.Values.Sum();
+        subscription.LastError = string.Empty;
+
+        string targetGroup = ProxyAutoGrouper.NormalizeGroupName(subscription.GroupName);
+        int added = 0;
+        int updated = 0;
+        int removed = 0;
+
+        _suppressProxyCollectionRefresh = true;
+        try
+        {
+            var existingByKey = new Dictionary<string, ProxyProfile>(StringComparer.Ordinal);
+            foreach (ProxyProfile p in Proxies.Where(p => p.SubscriptionId == subscription.Id))
+            {
+                existingByKey.TryAdd(ProxyBatchParser.BuildDedupeKey(p), p);
+            }
+
+            var otherNames = new HashSet<string>(
+                Proxies.Where(p => p.SubscriptionId != subscription.Id)
+                    .Select(p => p.Name)
+                    .Where(n => !string.IsNullOrWhiteSpace(n)),
+                StringComparer.OrdinalIgnoreCase);
+
+            var keptIds = new HashSet<Guid>();
+            var usedNames = new HashSet<string>(otherNames, StringComparer.OrdinalIgnoreCase);
+
+            foreach (ProxyProfile incoming in fetchResult.Proxies)
+            {
+                string key = ProxyBatchParser.BuildDedupeKey(incoming);
+                string groupName = targetGroup.Length > 0
+                    ? targetGroup
+                    : subscription.AutoGroupNodes
+                        ? ProxyAutoGrouper.NormalizeGroupName(ProxyAutoGrouper.InferGroupName(incoming, ProxyAutoGroupStrategy.Smart))
+                        : string.Empty;
+
+                if (existingByKey.TryGetValue(key, out ProxyProfile? existing) && keptIds.Add(existing.Id))
+                {
+                    string desiredName = string.IsNullOrWhiteSpace(incoming.Name)
+                        ? $"{existing.ProtocolDisplay} {existing.Host}:{existing.Port}"
+                        : incoming.Name.Trim();
+                    if (!usedNames.Add(desiredName))
+                    {
+                        desiredName = ProxyProfile.BuildDuplicateName(desiredName, usedNames);
+                        usedNames.Add(desiredName);
+                    }
+
+                    existing.Name = desiredName;
+                    if (targetGroup.Length > 0 || subscription.AutoGroupNodes)
+                    {
+                        existing.GroupName = groupName;
+                    }
+                    updated++;
+                }
+                else
+                {
+                    var toAdd = incoming.Clone();
+                    toAdd.Id = Guid.NewGuid();
+                    toAdd.SubscriptionId = subscription.Id;
+                    toAdd.GroupName = groupName;
+
+                    string desiredName = string.IsNullOrWhiteSpace(incoming.Name)
+                        ? $"{toAdd.ProtocolDisplay} {toAdd.Host}:{toAdd.Port}"
+                        : incoming.Name.Trim();
+                    if (!usedNames.Add(desiredName))
+                    {
+                        desiredName = ProxyProfile.BuildDuplicateName(desiredName, usedNames);
+                        usedNames.Add(desiredName);
+                    }
+                    toAdd.Name = desiredName;
+
+                    Proxies.Add(toAdd);
+                    keptIds.Add(toAdd.Id);
+                    added++;
+                }
+            }
+
+            for (int i = Proxies.Count - 1; i >= 0; i--)
+            {
+                ProxyProfile p = Proxies[i];
+                if (p.SubscriptionId == subscription.Id && !keptIds.Contains(p.Id))
+                {
+                    Proxies.RemoveAt(i);
+                    removed++;
+                }
+            }
+        }
+        finally
+        {
+            _suppressProxyCollectionRefresh = false;
+        }
+
+        foreach (AppProfile app in Apps)
+        {
+            SyncAppBoundProxyName(app);
+        }
+        RefreshProxyChoices();
+        RefreshProxyViewAfterCollectionChange();
+        SaveConfiguration();
+        return new SubscriptionMergeStats(added, updated, removed);
+    }
+
+    public async Task<(bool Ok, string Summary)> AddOrUpdateAndFetchSubscriptionAsync(
+        ProxySubscription subscription,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+
+        if (!Subscriptions.Contains(subscription))
+        {
+            Subscriptions.Add(subscription);
+        }
+
+        subscription.IsUpdating = true;
+        subscription.LastError = string.Empty;
+        try
+        {
+            ProxyProfile? fetchProxy = subscription.FetchProxyId.HasValue
+                ? Proxies.FirstOrDefault(p => p.Id == subscription.FetchProxyId.Value)
+                : null;
+            string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+                ? null
+                : PreferredOutboundInterface;
+
+            SubscriptionFetchResult result = await ProxySubscriptionService.FetchAsync(
+                subscription.Url,
+                allowXrayProtocols: IsXrayCoreAvailable,
+                fetchProxy: fetchProxy,
+                bypassGlobalTun: BypassGlobalTun,
+                preferredOutboundInterface: preferredNic,
+                xrayCorePath: XrayCorePath,
+                ct: ct);
+
+            SubscriptionMergeStats stats = ApplySubscriptionNodes(subscription, result);
+
+            string summary = $"订阅「{subscription.Name}」更新成功：新增 {stats.Added}，更新 {stats.Updated}，移除 {stats.Removed}";
+            string unsupportedSummary = ProxySubscriptionService.FormatUnsupportedSummary(result.UnsupportedProtocols);
+            if (!string.IsNullOrEmpty(unsupportedSummary))
+            {
+                summary += $"；已跳过暂不支持协议: {unsupportedSummary}";
+            }
+
+            int xraySkipped = result.Errors.Count - result.UnsupportedProtocols.Values.Sum();
+            if (xraySkipped > 0 && !IsXrayCoreAvailable)
+            {
+                summary += $"；另有 {xraySkipped} 个节点需配置 Xray-core";
+            }
+
+            StatusMessage = summary;
+            return (true, summary);
+        }
+        catch (Exception ex)
+        {
+            subscription.LastError = ex.Message;
+            SaveConfiguration();
+            string errMsg = $"订阅「{subscription.Name}」更新失败: {ex.Message}";
+            StatusMessage = errMsg;
+            return (false, errMsg);
+        }
+        finally
+        {
+            subscription.IsUpdating = false;
+        }
+    }
+
+    public async Task<string> RefreshAllSubscriptionsAsync(CancellationToken ct = default)
+    {
+        if (Subscriptions.Count == 0)
+        {
+            return "暂无已保存的订阅";
+        }
+
+        int ok = 0;
+        int fail = 0;
+        foreach (ProxySubscription sub in Subscriptions.ToList())
+        {
+            if (ct.IsCancellationRequested) break;
+            var (success, _) = await AddOrUpdateAndFetchSubscriptionAsync(sub, ct);
+            if (success) ok++; else fail++;
+        }
+
+        string msg = fail == 0
+            ? $"已更新全部 {ok} 个订阅"
+            : $"订阅更新完成：成功 {ok} 个，失败 {fail} 个";
+        StatusMessage = msg;
+        return msg;
+    }
+
+    public void DeleteSubscription(ProxySubscription subscription, bool removeNodes)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+
+        Subscriptions.Remove(subscription);
+        _suppressProxyCollectionRefresh = true;
+        try
+        {
+            for (int i = Proxies.Count - 1; i >= 0; i--)
+            {
+                ProxyProfile p = Proxies[i];
+                if (p.SubscriptionId != subscription.Id) continue;
+                if (removeNodes)
+                {
+                    Proxies.RemoveAt(i);
+                }
+                else
+                {
+                    p.SubscriptionId = null;
+                }
+            }
+        }
+        finally
+        {
+            _suppressProxyCollectionRefresh = false;
+        }
+
+        foreach (AppProfile app in Apps)
+        {
+            SyncAppBoundProxyName(app);
+        }
+        RefreshProxyChoices();
+        RefreshProxyViewAfterCollectionChange();
+        SaveConfiguration();
+        StatusMessage = removeNodes
+            ? $"已删除订阅「{subscription.Name}」及其关联节点"
+            : $"已删除订阅「{subscription.Name}」（已保留节点）";
+    }
 }

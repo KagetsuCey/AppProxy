@@ -46,6 +46,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _isInitializing = true;
 
     public ObservableCollection<ProxyProfile> Proxies { get; } = new();
+    public ObservableCollection<ProxySubscription> Subscriptions { get; } = new();
     public ObservableCollection<ProxyChoiceItem> ProxyChoices { get; } = new();
     public ObservableCollection<ProxyGroupFilterItem> ProxyGroupFilterChoices { get; } = new();
     public ObservableCollection<ProxyChoiceItem> XrayDownloadProxyChoices { get; } = new();
@@ -120,6 +121,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             ObserveProxy(proxy);
             Proxies.Add(proxy);
+        }
+        foreach (var sub in _config.Subscriptions ?? [])
+        {
+            Subscriptions.Add(sub);
         }
         XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
         RefreshProxyChoices();
@@ -227,6 +232,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void SaveConfiguration()
     {
         _config.Proxies = Proxies.ToList();
+        _config.Subscriptions = Subscriptions.ToList();
         _config.IsProxiesGroupedView = IsProxiesGroupedView;
         _config.ProxyAutoGroupRule = ProxyAutoGroupRule;
         _config.CollapsedProxyGroups = _collapsedProxyGroups.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase).ToList();

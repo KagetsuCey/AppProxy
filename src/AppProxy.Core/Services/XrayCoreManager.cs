@@ -396,7 +396,7 @@ public static class XrayCoreManager
         throw new InvalidOperationException($"未在 GitHub Release 中找到 {assetName} 下载资源。");
     }
 
-    private static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface)
+    internal static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface)
     {
         var handler = new SocketsHttpHandler
         {
@@ -426,7 +426,7 @@ public static class XrayCoreManager
         return new HttpClient(handler, disposeHandler: true);
     }
 
-    private static HttpClient CreateProxyHttpClient(
+    internal static HttpClient CreateProxyHttpClient(
         ProxyProfile transportProxy, bool bypassGlobalTun, string? preferredOutboundInterface)
     {
         var handler = new SocketsHttpHandler

@@ -1014,6 +1014,11 @@
                            Style="{StaticResource PageSubtitleTextStyle}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:Button Content="订阅管理"
+                           Icon="{ui:SymbolIcon CloudSync24}"
+                           Appearance="Secondary"
+                           Margin="0,0,8,0"
+                           Click="OnManageSubscriptionsClick" />
                 <ui:Button Content="批量导入"
                            Icon="{ui:SymbolIcon ArrowDownload24}"
                            Appearance="Secondary"
@@ -1452,6 +1457,11 @@
                                Appearance="Primary"
                                Margin="0,0,8,0"
                                Click="OnAddProxyClick" />
+                    <ui:Button Content="导入订阅"
+                               Icon="{ui:SymbolIcon CloudSync24}"
+                               Appearance="Secondary"
+                               Margin="0,0,8,0"
+                               Click="OnManageSubscriptionsClick" />
                     <ui:Button Content="批量导入"
                                Icon="{ui:SymbolIcon ArrowDownload24}"
                                Appearance="Secondary"
