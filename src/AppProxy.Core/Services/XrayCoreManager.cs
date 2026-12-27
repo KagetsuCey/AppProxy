@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AppProxy.Core.Models;
 
@@ -185,12 +186,9 @@ public static class XrayCoreManager
             using (HttpResponseMessage resp = await http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 resp.EnsureSuccessStatusCode();
-                if (!isLoopbackApi && resp.RequestMessage?.RequestUri is { } finalUri &&
-                    !string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                if (resp.RequestMessage?.RequestUri is { } finalUri)
                 {
-                    throw new InvalidDataException(AppLocalization.T(
-                        $"下载被重定向到非 HTTPS 地址: {finalUri}",
-                        $"Download redirected to a non-HTTPS URL: {finalUri}"));
+                    ValidateDownloadUrl(finalUri.AbsoluteUri, isLoopbackApi);
                 }
 
                 long? totalBytes = resp.Content.Headers.ContentLength;
@@ -230,18 +228,28 @@ public static class XrayCoreManager
                     AppLocalization.T("正在校验 Xray-core 压缩包 SHA-256...", "Verifying Xray-core archive SHA-256..."),
                     0,
                     null));
-                string dgstText = await http.GetStringAsync(dgstUrl, ct);
+                string dgstText = await ReadBoundedDgstAsync(http, dgstUrl, isLoopbackApi, ct);
                 string? expectedSha256 = ParseSha256FromDgst(dgstText);
-                if (!string.IsNullOrEmpty(expectedSha256))
+                if (string.IsNullOrEmpty(expectedSha256))
                 {
-                    string actualSha256 = await ComputeFileSha256Async(tempZipPath, ct);
-                    if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new InvalidDataException(AppLocalization.T(
-                            $"Xray-core 压缩包 SHA-256 校验失败（期望 {expectedSha256}，实际 {actualSha256}）。",
-                            $"Xray-core SHA-256 verification failed (expected {expectedSha256}, actual {actualSha256})."));
-                    }
+                    throw new InvalidDataException(AppLocalization.T(
+                        "Xray-core .dgst 校验文件缺少有效的 SHA-256 摘要，已中止安装。",
+                        "Xray-core .dgst file is missing a valid SHA-256 digest; installation aborted."));
                 }
+
+                string actualSha256 = await ComputeFileSha256Async(tempZipPath, ct);
+                if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"Xray-core 压缩包 SHA-256 校验失败（期望 {expectedSha256}，实际 {actualSha256}）。",
+                        $"Xray-core SHA-256 verification failed (expected {expectedSha256}, actual {actualSha256})."));
+                }
+            }
+            else if (!isLoopbackApi)
+            {
+                throw new InvalidDataException(AppLocalization.T(
+                    "GitHub Release 缺少 .dgst SHA-256 校验文件，已拒绝安装未校验的 xray.exe。",
+                    "GitHub Release is missing the .dgst SHA-256 checksum file; refusing to install unverified xray.exe."));
             }
 
             // A VLESS sidecar may be running the same xray.exe that we are about to replace.
@@ -430,12 +438,45 @@ public static class XrayCoreManager
             $"Could not find {assetName} in the GitHub Release assets."));
     }
 
-    internal static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface)
+    private const long MaxDgstDownloadBytes = 64 * 1024;
+
+    private static async Task<string> ReadBoundedDgstAsync(HttpClient http, string dgstUrl, bool isLoopbackApi, CancellationToken ct)
+    {
+        using HttpResponseMessage resp = await http.GetAsync(dgstUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+        resp.EnsureSuccessStatusCode();
+        if (resp.RequestMessage?.RequestUri is { } finalUri)
+        {
+            ValidateDownloadUrl(finalUri.AbsoluteUri, isLoopbackApi);
+        }
+
+        if (resp.Content.Headers.ContentLength is > MaxDgstDownloadBytes)
+        {
+            throw new InvalidDataException(AppLocalization.T("校验文件体积超出安全上限。", "Checksum file exceeds safety size limit."));
+        }
+
+        await using Stream stream = await resp.Content.ReadAsStreamAsync(ct);
+        using var ms = new MemoryStream();
+        byte[] buf = new byte[4096];
+        while (true)
+        {
+            int read = await stream.ReadAsync(buf.AsMemory(0, buf.Length), ct);
+            if (read <= 0) break;
+            if (ms.Length + read > MaxDgstDownloadBytes)
+            {
+                throw new InvalidDataException(AppLocalization.T("校验文件体积超出安全上限。", "Checksum file exceeds safety size limit."));
+            }
+            ms.Write(buf, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    internal static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface, bool allowAutoRedirect = true)
     {
         var handler = new SocketsHttpHandler
         {
             UseProxy = false,
-            AllowAutoRedirect = true,
+            AllowAutoRedirect = allowAutoRedirect,
             ConnectCallback = async (context, token) =>
             {
                 TcpClient client = await OutboundSocketConnector.ConnectAsync(
@@ -461,12 +502,12 @@ public static class XrayCoreManager
     }
 
     internal static HttpClient CreateProxyHttpClient(
-        ProxyProfile transportProxy, bool bypassGlobalTun, string? preferredOutboundInterface)
+        ProxyProfile transportProxy, bool bypassGlobalTun, string? preferredOutboundInterface, bool allowAutoRedirect = true)
     {
         var handler = new SocketsHttpHandler
         {
             UseProxy = false,
-            AllowAutoRedirect = true,
+            AllowAutoRedirect = allowAutoRedirect,
             ConnectCallback = async (context, token) =>
             {
                 TcpClient client = await OutboundSocketConnector.ConnectAsync(transportProxy.Host,

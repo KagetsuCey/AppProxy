@@ -70,13 +70,14 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
         }
 
         if (hPipe == INVALID_HANDLE_VALUE) {
+            const DWORD pipeFlags = FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS;
             hPipe = CreateFileW(
                 pipeName,
                 GENERIC_WRITE,
                 0,
                 nullptr,
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
+                pipeFlags,
                 nullptr);
             if (hPipe == INVALID_HANDLE_VALUE) {
                 if (GetLastError() == ERROR_PIPE_BUSY) {
@@ -87,8 +88,15 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
                         0,
                         nullptr,
                         OPEN_EXISTING,
-                        FILE_ATTRIBUTE_NORMAL,
+                        pipeFlags,
                         nullptr);
+                }
+            }
+            if (hPipe != INVALID_HANDLE_VALUE) {
+                ULONG serverPid = 0;
+                if (!GetNamedPipeServerProcessId(hPipe, &serverPid) || serverPid != g_config.bridgePid) {
+                    CloseHandle(hPipe);
+                    hPipe = INVALID_HANDLE_VALUE;
                 }
             }
         }
@@ -172,7 +180,8 @@ bool SharedBridgeClient::EnsureConnected() {
             if (g_shared->magic != IPC::kSharedMagic ||
                 g_shared->version != IPC::kSharedVersion ||
                 g_shared->layoutHash != IPC::kSharedLayoutHash ||
-                g_shared->totalSharedBytes != sizeof(IPC::SharedState)) {
+                g_shared->totalSharedBytes != sizeof(IPC::SharedState) ||
+                g_shared->bridgePid != g_config.bridgePid) {
                 if (!g_abiMismatchLogged) {
                     g_abiMismatchLogged = true;
                     char buf[320]{};

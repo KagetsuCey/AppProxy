@@ -144,14 +144,15 @@ public sealed class AppLauncherService : IDisposable
 
     private void StartBridgeDiscoveryLoop()
     {
+        CancellationToken ct = _cts.Token;
         _ = Task.Run(async () =>
         {
-            while (!_cts.IsCancellationRequested)
+            while (!ct.IsCancellationRequested)
             {
                 try
                 {
                     DiscoverRunningBridges();
-                    await Task.Delay(2000, _cts.Token);
+                    await Task.Delay(2000, ct);
                 }
                 catch (OperationCanceledException)
                 {
@@ -203,8 +204,16 @@ public sealed class AppLauncherService : IDisposable
 
     private void EnsureAttachedToBridgePipe(uint bridgePid)
     {
-        if (bridgePid == 0 || !_attachedPipes.TryAdd(bridgePid, 1))
+        if (bridgePid == 0 || _disposed || !_attachedPipes.TryAdd(bridgePid, 1))
         {
+            return;
+        }
+
+        CancellationToken ct;
+        try { ct = _cts.Token; }
+        catch (ObjectDisposedException)
+        {
+            _attachedPipes.TryRemove(bridgePid, out _);
             return;
         }
 
@@ -212,7 +221,7 @@ public sealed class AppLauncherService : IDisposable
         {
             try
             {
-                await ConnectAndReadBridgePipeAsync(bridgePid, _cts.Token);
+                await ConnectAndReadBridgePipeAsync(bridgePid, ct);
             }
             finally
             {
@@ -311,7 +320,6 @@ public sealed class AppLauncherService : IDisposable
         // Only detach UI pipe subscriptions; never terminate running AppProxy.Bridge.exe processes.
         if (_disposed) return;
         _disposed = true;
-        _cts.Cancel();
-        _cts.Dispose();
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
     }
 }

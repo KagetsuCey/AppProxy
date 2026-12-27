@@ -635,12 +635,13 @@ public partial class MainViewModel
             SaveConfiguration();
             string dir = AppPaths.GetBrowserAccountProfileDirectory(app, account);
             Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = $"\"{dir}\"",
-                UseShellExecute = true
-            });
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(dir);
+            Process.Start(psi);
             StatusMessage = AppLocalization.T($"已打开账户数据目录: {dir}", $"Opened account folder: {dir}");
         }
         catch (Exception ex)

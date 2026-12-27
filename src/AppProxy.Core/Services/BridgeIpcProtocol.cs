@@ -127,11 +127,34 @@ public sealed class BridgeLaunchRequest
         return Path.Combine(appProfileDir, AppPaths.AccountsFolderName);
     }
 
+    public static string EscapeArgForQuotes(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        string cleaned = value
+            .Replace("\"", string.Empty, StringComparison.Ordinal)
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", string.Empty, StringComparison.Ordinal)
+            .Replace("\0", string.Empty, StringComparison.Ordinal)
+            .Trim();
+        int trailingBackslashes = 0;
+        for (int i = cleaned.Length - 1; i >= 0 && cleaned[i] == '\\'; i--)
+        {
+            trailingBackslashes++;
+        }
+        return trailingBackslashes > 0 ? cleaned + new string('\\', trailingBackslashes) : cleaned;
+    }
+
     public string BuildEffectiveArguments(string baseDir)
     {
         string rawArgs = Arguments?.Trim() ?? string.Empty;
         string? profileDir = ResolveEffectiveProfileDirectory(baseDir);
         if (string.IsNullOrWhiteSpace(profileDir))
+        {
+            return rawArgs;
+        }
+
+        string safeProfileDir = EscapeArgForQuotes(profileDir);
+        if (string.IsNullOrEmpty(safeProfileDir))
         {
             return rawArgs;
         }
@@ -143,7 +166,7 @@ public sealed class BridgeLaunchRequest
 
             var parts = new List<string>(3);
             if (!string.IsNullOrEmpty(rawArgs)) parts.Add(rawArgs);
-            if (!hasProfileFlag) parts.Add($"-profile \"{profileDir}\"");
+            if (!hasProfileFlag) parts.Add($"-profile \"{safeProfileDir}\"");
             if (!hasNoRemoteFlag) parts.Add("-no-remote");
             return string.Join(' ', parts);
         }
@@ -153,7 +176,7 @@ public sealed class BridgeLaunchRequest
             return rawArgs;
         }
 
-        string userDataArg = $"--user-data-dir=\"{profileDir}\"";
+        string userDataArg = $"--user-data-dir=\"{safeProfileDir}\"";
         return string.IsNullOrEmpty(rawArgs) ? userDataArg : $"{rawArgs} {userDataArg}";
     }
 

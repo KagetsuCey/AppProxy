@@ -221,15 +221,28 @@ public static class ShortcutResolver
             exeName = space > 0 ? rest[..space] : rest;
         }
 
-        if (!exeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+        if (!exeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            Path.IsPathRooted(exeName) ||
+            exeName.Contains("..", StringComparison.Ordinal) ||
+            exeName.Contains('\\') ||
+            exeName.Contains('/') ||
+            !string.Equals(Path.GetFileName(exeName), exeName, StringComparison.Ordinal))
+        {
+            return;
+        }
 
         string? rootDir = Path.GetDirectoryName(targetExe);
         if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) return;
 
         string? resolvedAppExe = Directory.GetDirectories(rootDir, "app-*")
             .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
-            .Select(d => Path.Combine(d, exeName))
-            .FirstOrDefault(File.Exists);
+            .Select(d =>
+            {
+                string fullDir = Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string candidate = Path.GetFullPath(Path.Combine(d, exeName));
+                return candidate.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase) ? candidate : null;
+            })
+            .FirstOrDefault(p => p is not null && File.Exists(p));
 
         if (resolvedAppExe is null) return;
 

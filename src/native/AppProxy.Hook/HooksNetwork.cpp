@@ -26,9 +26,11 @@ struct PendingUdpRecvFrom {
     SOCKET socket;
     sockaddr* from;
     int* fromLen;
+    uint64_t createdTick;
 };
 
 constexpr size_t kMaxPendingUdpRecvFrom = 1024;
+constexpr uint64_t kPendingUdpRecvFromStaleMs = 30000ULL;
 std::mutex g_sockMapMutex;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_redirectedSockets;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_udpPeerMap;
@@ -493,6 +495,7 @@ RedirectResult TryPrepareUdpRedirect(
     int origCopyLen = (name->sa_family == AF_INET) ? static_cast<int>(sizeof(sockaddr_in)) : static_cast<int>(sizeof(sockaddr_in6));
     int clampedLen = (std::min)(namelen, origCopyLen);
     uint64_t nowTick = GetTickCount64();
+    uint64_t effectiveNatTick = nowTick;
     bool needNatRegister = true;
     {
         std::lock_guard<std::mutex> lock(g_sockMapMutex);
@@ -503,6 +506,7 @@ RedirectResult TryPrepareUdpRedirect(
             std::memcmp(&it->second.origAddr, name, static_cast<size_t>(clampedLen)) == 0 &&
             (nowTick - it->second.lastNatRegisterTick) < 2000ULL) {
             needNatRegister = false;
+            effectiveNatTick = it->second.lastNatRegisterTick;
         }
     }
 
@@ -517,7 +521,7 @@ RedirectResult TryPrepareUdpRedirect(
     info.bridgeAddr = outBridgeAddr;
     info.bridgeLen = outBridgeLen;
     info.localPort = localPort;
-    info.lastNatRegisterTick = nowTick;
+    info.lastNatRegisterTick = effectiveNatTick;
 
     std::lock_guard<std::mutex> lock(g_sockMapMutex);
     g_udpPeerMap[s] = info;
@@ -947,10 +951,20 @@ int WSAAPI HookedWSARecvFrom(
     LPWSAOVERLAPPED lpOverlapped,
     LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine) {
     bool registered = false;
-    if (lpOverlapped && lpFrom && lpFromlen) {
+    if (lpOverlapped && !lpCompletionRoutine && lpFrom && lpFromlen) {
+        const uint64_t nowTick = GetTickCount64();
         std::lock_guard<std::mutex> lock(g_sockMapMutex);
+        if (g_pendingUdpRecvFrom.size() >= kMaxPendingUdpRecvFrom) {
+            for (auto it = g_pendingUdpRecvFrom.begin(); it != g_pendingUdpRecvFrom.end(); ) {
+                if ((nowTick - it->second.createdTick) > kPendingUdpRecvFromStaleMs) {
+                    it = g_pendingUdpRecvFrom.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
         if (g_pendingUdpRecvFrom.size() < kMaxPendingUdpRecvFrom) {
-            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpFrom, lpFromlen};
+            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpFrom, lpFromlen, nowTick};
             registered = true;
         }
     }
@@ -966,7 +980,11 @@ int WSAAPI HookedWSARecvFrom(
                 g_pendingUdpRecvFrom.erase(it);
             }
         }
-        RewriteUdpFromIfBridge(s, lpFrom, lpFromlen);
+        // Only touch caller buffers when completion is NOT dispatched to an IOCP worker thread
+        // (an IOCP worker may dequeue and free lpFrom/lpFromlen concurrently before we return).
+        if (!lpOverlapped || lpOverlapped->hEvent != nullptr) {
+            RewriteUdpFromIfBridge(s, lpFrom, lpFromlen);
+        }
     } else if (ret == SOCKET_ERROR) {
         const DWORD err = WSAGetLastError();
         if (err != WSA_IO_PENDING && registered) {

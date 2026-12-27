@@ -30,6 +30,7 @@ public sealed record SubscriptionMergeStats(int Added, int Updated, int Removed)
 public static class ProxySubscriptionService
 {
     private const long MaxSubscriptionBytes = 10 * 1024 * 1024;
+    private const int MaxRedirects = 5;
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
 
     private static readonly HashSet<string> KnownAppProxySchemes = new(StringComparer.OrdinalIgnoreCase)
@@ -44,7 +45,8 @@ public static class ProxySubscriptionService
         bool bypassGlobalTun = true,
         string? preferredOutboundInterface = null,
         string? xrayCorePath = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool allowInsecureTls = false)
     {
         if (string.IsNullOrWhiteSpace(url))
         {
@@ -58,8 +60,7 @@ public static class ProxySubscriptionService
             throw new ArgumentException(AppLocalization.T("订阅链接必须以 http:// 或 https:// 开头。", "Subscription URL must start with http:// or https://."), nameof(url));
         }
 
-        bool isLoopback = uri.IsLoopback ||
-            (IPAddress.TryParse(uri.Host, out IPAddress? ip) && IPAddress.IsLoopback(ip));
+        bool isLoopback = IsLoopbackOrPrivateHost(uri.Host);
 
         XraySidecarSession? sidecar = null;
         HttpClient? http = null;
@@ -85,16 +86,15 @@ public static class ProxySubscriptionService
             }
 
             http = transportProxy is not null
-                ? XrayCoreManager.CreateProxyHttpClient(transportProxy, effectiveBypass, preferredOutboundInterface)
+                ? XrayCoreManager.CreateProxyHttpClient(transportProxy, effectiveBypass, preferredOutboundInterface, allowAutoRedirect: false)
                 : (!isLoopback && bypassGlobalTun
-                    ? XrayCoreManager.CreateDirectHttpClient(bypassGlobalTun, preferredOutboundInterface)
-                    : new HttpClient());
+                    ? XrayCoreManager.CreateDirectHttpClient(bypassGlobalTun, preferredOutboundInterface, allowAutoRedirect: false)
+                    : new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }));
             http.Timeout = FetchTimeout;
             http.DefaultRequestHeaders.UserAgent.Clear();
             http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("v2rayN", "7.0"));
 
-            using HttpResponseMessage response = await http.GetAsync(
-                uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            using HttpResponseMessage response = await GetWithValidatedRedirectsAsync(http, uri, allowPrivateTargets: isLoopback, ct);
             response.EnsureSuccessStatusCode();
 
             long? contentLength = response.Content.Headers.ContentLength;
@@ -127,6 +127,16 @@ public static class ProxySubscriptionService
             ProxyBatchParseResult parsed = ProxyBatchParser.Parse(
                 bodyText, ProxyProtocol.Socks5, allowXrayProtocols);
 
+            if (!allowInsecureTls)
+            {
+                foreach (ProxyProfile node in parsed.Proxies)
+                {
+                    if (node.Vless is not null) node.Vless.AllowInsecure = false;
+                    if (node.Trojan is not null) node.Trojan.AllowInsecure = false;
+                    if (node.Vmess is not null) node.Vmess.AllowInsecure = false;
+                }
+            }
+
             var unsupported = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (ProxyBatchParseError err in parsed.Errors)
             {
@@ -144,6 +154,84 @@ public static class ProxySubscriptionService
             http?.Dispose();
             sidecar?.Dispose();
         }
+    }
+
+    private static async Task<HttpResponseMessage> GetWithValidatedRedirectsAsync(
+        HttpClient http,
+        Uri currentUri,
+        bool allowPrivateTargets,
+        CancellationToken ct)
+    {
+        for (int hop = 0; hop <= MaxRedirects; hop++)
+        {
+            HttpResponseMessage response = await http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct);
+            int status = (int)response.StatusCode;
+            if (status is not (301 or 302 or 303 or 307 or 308))
+            {
+                return response;
+            }
+
+            Uri? location = response.Headers.Location;
+            response.Dispose();
+            if (location is null)
+            {
+                throw new InvalidDataException(AppLocalization.T("订阅重定向响应缺少 Location 头。", "Subscription redirect is missing Location header."));
+            }
+
+            if (hop == MaxRedirects)
+            {
+                throw new InvalidDataException(AppLocalization.T("订阅重定向次数超过上限。", "Subscription exceeded maximum redirect count."));
+            }
+
+            Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+            if (nextUri.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidDataException(AppLocalization.T($"拒绝重定向到不支持的协议: {nextUri.Scheme}", $"Refusing redirect to unsupported scheme: {nextUri.Scheme}"));
+            }
+
+            if (!allowPrivateTargets && IsLoopbackOrPrivateHost(nextUri.Host))
+            {
+                throw new InvalidDataException(AppLocalization.T($"拒绝将订阅重定向到内网或本地地址: {nextUri.Host}", $"Refusing subscription redirect to local/private host: {nextUri.Host}"));
+            }
+
+            currentUri = nextUri;
+        }
+
+        throw new InvalidDataException(AppLocalization.T("订阅重定向次数超过上限。", "Subscription exceeded maximum redirect count."));
+    }
+
+    internal static bool IsLoopbackOrPrivateHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        string normalized = host.Trim().TrimEnd('.').Trim('[', ']');
+        if (string.Equals(normalized, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            normalized.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!IPAddress.TryParse(normalized, out IPAddress? ip))
+        {
+            return false;
+        }
+
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip))
+        {
+            return true;
+        }
+
+        byte[] b = ip.GetAddressBytes();
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return b[0] == 10 ||
+                   (b[0] == 172 && b[1] is >= 16 and <= 31) ||
+                   (b[0] == 192 && b[1] == 168) ||
+                   (b[0] == 169 && b[1] == 254) ||
+                   (b[0] == 100 && b[1] is >= 64 and <= 127);
+        }
+
+        return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || (b[0] & 0xFE) == 0xFC;
     }
 
     internal static SubscriptionMetadata ParseHeaders(HttpResponseMessage response)

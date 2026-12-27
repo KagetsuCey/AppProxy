@@ -581,10 +581,12 @@ internal sealed class BridgeDaemonHost : IDisposable
 
     private async Task MonitorEarlySingleInstanceExitAsync(uint pid, uint sessionId, string processName, bool hadExisting)
     {
+        if (Volatile.Read(ref _disposed) != 0) return;
         try
         {
+            CancellationToken telemetryToken = _telemetryCts.Token;
             using var target = Process.GetProcessById((int)pid);
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(_telemetryCts.Token);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(telemetryToken);
             cts.CancelAfter(TimeSpan.FromSeconds(2));
             await target.WaitForExitAsync(cts.Token);
 
@@ -650,15 +652,13 @@ internal sealed class BridgeDaemonHost : IDisposable
         PhysicalNetworkSelector.NetworkChanged -= OnPhysicalNetworkChanged;
         _bridge.ConnectionCreated -= OnBridgeConnectionCreated;
         _bridge.ConnectionUpdated -= OnBridgeConnectionUpdated;
-        _cts.Cancel();
-        _telemetryCts.Cancel();
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+        try { _telemetryCts.Cancel(); } catch (ObjectDisposedException) { }
 
         _telemetryServer.Dispose();
         _bridge.Dispose();
         _xraySidecar?.Dispose();
         _shm.Dispose();
         _jobTracker.Dispose();
-        _telemetryCts.Dispose();
-        _cts.Dispose();
     }
 }

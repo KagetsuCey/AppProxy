@@ -10,6 +10,7 @@ using Xunit;
 
 namespace AppProxy.Tests;
 
+[Collection("NativeHostBridge")]
 public class SharedLayoutAbiTests
 {
     private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
@@ -325,7 +326,7 @@ public class SharedLayoutAbiTests
                 Assert.Equal(0, csc.ExitCode);
             }
 
-            uint bridgeId = (uint)Random.Shared.Next(200000, 899999);
+            uint bridgeId = (uint)Environment.ProcessId;
             using var shm = new SharedMemoryService(bridgeId);
             shm.RegisterSession(1, NativeSessionFlags.RemoteDns | NativeSessionFlags.BypassLan);
             shm.CorruptLayoutHashForTest(SharedLayoutConstants.SharedLayoutHash ^ 0x1122334455667788UL);

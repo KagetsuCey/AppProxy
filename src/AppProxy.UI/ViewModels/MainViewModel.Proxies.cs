@@ -126,6 +126,7 @@ public partial class MainViewModel
     private void ToggleProxiesOverview() => IsProxiesOverviewCollapsed = !IsProxiesOverviewCollapsed;
 
     private CancellationTokenSource? _proxyBatchCts;
+    private long _proxyBatchGeneration;
 
     [ObservableProperty]
     private bool _isProxyBatchRunning;
@@ -139,25 +140,28 @@ public partial class MainViewModel
     [RelayCommand]
     public void CancelProxyBatch()
     {
-        try { _proxyBatchCts?.Cancel(); } catch { }
+        try { _proxyBatchCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 
-    private CancellationTokenSource BeginProxyBatch(string labelZh, string labelEn, int total)
+    private (CancellationTokenSource Cts, long Generation) BeginProxyBatch(string labelZh, string labelEn, int total)
     {
         CancelProxyBatch();
         var cts = new CancellationTokenSource();
+        long gen = Interlocked.Increment(ref _proxyBatchGeneration);
         _proxyBatchCts = cts;
         IsProxyBatchRunning = true;
         ProxyBatchProgressPercent = 0;
         ProxyBatchProgressText = AppLocalization.T($"{labelZh} 0 / {total}", $"{labelEn} 0 / {total}");
-        return cts;
+        return (cts, gen);
     }
 
-    private void ReportProxyBatchStep(string labelZh, string labelEn, int completed, int total)
+    private void ReportProxyBatchStep(long generation, string labelZh, string labelEn, int completed, int total)
     {
+        if (Volatile.Read(ref _proxyBatchGeneration) != generation) return;
         double pct = total > 0 ? Math.Min(100, completed * 100.0 / total) : 0;
         void Apply()
         {
+            if (Volatile.Read(ref _proxyBatchGeneration) != generation) return;
             ProxyBatchProgressPercent = pct;
             ProxyBatchProgressText = AppLocalization.T($"{labelZh} {completed} / {total}", $"{labelEn} {completed} / {total}");
         }
@@ -172,9 +176,9 @@ public partial class MainViewModel
         }
     }
 
-    private void EndProxyBatch(CancellationTokenSource cts)
+    private void EndProxyBatch(CancellationTokenSource cts, long generation)
     {
-        if (ReferenceEquals(_proxyBatchCts, cts))
+        if (Volatile.Read(ref _proxyBatchGeneration) == generation && ReferenceEquals(_proxyBatchCts, cts))
         {
             _proxyBatchCts = null;
             IsProxyBatchRunning = false;
@@ -1018,7 +1022,7 @@ public partial class MainViewModel
         int succeeded = 0;
         int completed = 0;
         bool canceled = false;
-        CancellationTokenSource batchCts = BeginProxyBatch("正在检测出口", "Checking exits", list.Count);
+        var (batchCts, batchGen) = BeginProxyBatch("正在检测出口", "Checking exits", list.Count);
         CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
@@ -1053,7 +1057,7 @@ public partial class MainViewModel
                 {
                     if (proxy.IsDetectingExitIp || ct.IsCancellationRequested)
                     {
-                        ReportProxyBatchStep("正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
+                        ReportProxyBatchStep(batchGen, "正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
                         return;
                     }
                     try
@@ -1062,6 +1066,7 @@ public partial class MainViewModel
                     }
                     catch (OperationCanceledException)
                     {
+                        ReportProxyBatchStep(batchGen, "正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
                         return;
                     }
                     try
@@ -1084,7 +1089,7 @@ public partial class MainViewModel
                     }
                     finally
                     {
-                        ReportProxyBatchStep("正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
+                        ReportProxyBatchStep(batchGen, "正在检测出口", "Checking exits", Interlocked.Increment(ref completed), list.Count);
                         gate.Release();
                     }
                 });
@@ -1096,7 +1101,7 @@ public partial class MainViewModel
         finally
         {
             batchSidecar?.Dispose();
-            EndProxyBatch(batchCts);
+            EndProxyBatch(batchCts, batchGen);
         }
 
         if (succeeded > 0)
@@ -1164,7 +1169,7 @@ public partial class MainViewModel
         int succeeded = 0;
         int completed = 0;
         bool canceled = false;
-        CancellationTokenSource batchCts = BeginProxyBatch("正在检测 UDP", "Testing UDP", list.Count);
+        var (batchCts, batchGen) = BeginProxyBatch("正在检测 UDP", "Testing UDP", list.Count);
         CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
@@ -1194,7 +1199,7 @@ public partial class MainViewModel
                 {
                     if (proxy.IsTestingUdp || ct.IsCancellationRequested)
                     {
-                        ReportProxyBatchStep("正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
+                        ReportProxyBatchStep(batchGen, "正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
                         return;
                     }
                     try
@@ -1203,6 +1208,7 @@ public partial class MainViewModel
                     }
                     catch (OperationCanceledException)
                     {
+                        ReportProxyBatchStep(batchGen, "正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
                         return;
                     }
                     try
@@ -1221,7 +1227,7 @@ public partial class MainViewModel
                     }
                     finally
                     {
-                        ReportProxyBatchStep("正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
+                        ReportProxyBatchStep(batchGen, "正在检测 UDP", "Testing UDP", Interlocked.Increment(ref completed), list.Count);
                         gate.Release();
                     }
                 });
@@ -1233,7 +1239,7 @@ public partial class MainViewModel
         finally
         {
             batchSidecar?.Dispose();
-            EndProxyBatch(batchCts);
+            EndProxyBatch(batchCts, batchGen);
         }
 
         if (HasActiveProxyFilter)
@@ -1640,7 +1646,7 @@ public partial class MainViewModel
             : PreferredOutboundInterface;
         int completed = 0;
         bool canceled = false;
-        CancellationTokenSource batchCts = BeginProxyBatch("正在测速", "Testing latency", list.Count);
+        var (batchCts, batchGen) = BeginProxyBatch("正在测速", "Testing latency", list.Count);
         CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
@@ -1675,7 +1681,7 @@ public partial class MainViewModel
                 {
                     try
                     {
-                        if (!ct.IsCancellationRequested)
+                        if (!p.IsTesting && !ct.IsCancellationRequested)
                         {
                             await ProxyTester.TestProxyAsync(
                                 p,
@@ -1693,7 +1699,7 @@ public partial class MainViewModel
                     }
                     finally
                     {
-                        ReportProxyBatchStep("正在测速", "Testing latency", Interlocked.Increment(ref completed), list.Count);
+                        ReportProxyBatchStep(batchGen, "正在测速", "Testing latency", Interlocked.Increment(ref completed), list.Count);
                     }
                 });
                 await Task.WhenAll(tasks);
@@ -1703,7 +1709,7 @@ public partial class MainViewModel
         finally
         {
             batchSidecar?.Dispose();
-            EndProxyBatch(batchCts);
+            EndProxyBatch(batchCts, batchGen);
         }
 
         if (string.Equals(ProxySortMode, "Latency", StringComparison.Ordinal))

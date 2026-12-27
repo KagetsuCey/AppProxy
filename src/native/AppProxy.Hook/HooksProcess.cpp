@@ -28,6 +28,11 @@ FnCreateProcessW g_TrueCreateProcessW = nullptr;
 FnCreateProcessA g_TrueCreateProcessA = nullptr;
 FnCreateProcessAsUserW g_TrueCreateProcessAsUserW = nullptr;
 FnResumeThread g_TrueResumeThread = nullptr;
+FnCreateProcessW g_TrueKbCreateProcessW = nullptr;
+FnCreateProcessA g_TrueKbCreateProcessA = nullptr;
+FnResumeThread g_TrueKbResumeThread = nullptr;
+thread_local bool t_inCreateProcessHook = false;
+thread_local bool t_inResumeThreadHook = false;
 FnLoadLibraryW g_TrueLoadLibraryW = nullptr;
 FnLoadLibraryExW g_TrueLoadLibraryExW = nullptr;
 FnLoadLibraryA g_TrueLoadLibraryA = nullptr;
@@ -253,21 +258,27 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
     std::wstring helperExe = g_config.selfDir + L"\\AppProxy.Injector." + archTag + L".exe";
     std::wstring targetDll = g_config.selfDir + L"\\AppProxy.Hook." + archTag + L".dll";
 
-    wchar_t cmdLine[1024]{};
-    swprintf_s(
-        cmdLine,
-        L"\"%s\" --attach-suspended --pid %lu --tid %lu --dll \"%s\" --no-resume",
-        helperExe.c_str(),
-        pid,
-        tid,
-        targetDll.c_str());
+    std::wstring cmdStr =
+        L"\"" + helperExe + L"\" --attach-suspended --pid " + std::to_wstring(pid) +
+        L" --tid " + std::to_wstring(tid) +
+        L" --dll \"" + targetDll + L"\" --no-resume";
+    std::vector<wchar_t> cmdLine(cmdStr.begin(), cmdStr.end());
+    cmdLine.push_back(L'\0');
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!g_TrueCreateProcessW || !g_TrueCreateProcessW(
+    FnCreateProcessW fnCreate = g_TrueCreateProcessW ? g_TrueCreateProcessW : g_TrueKbCreateProcessW;
+    if (!fnCreate) {
+        return false;
+    }
+    bool helperCreated = false;
+    {
+        bool prevInCreate = t_inCreateProcessHook;
+        t_inCreateProcessHook = true;
+        helperCreated = fnCreate(
             helperExe.c_str(),
-            cmdLine,
+            cmdLine.data(),
             nullptr,
             nullptr,
             FALSE,
@@ -275,7 +286,10 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
             nullptr,
             g_config.selfDir.c_str(),
             &si,
-            &pi)) {
+            &pi) != FALSE;
+        t_inCreateProcessHook = prevInCreate;
+    }
+    if (!helperCreated) {
         return false;
     }
 
@@ -285,6 +299,17 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return exitCode == 0;
+}
+
+DWORD SafeResumeThread(HANDLE hThread) {
+    bool prev = t_inResumeThreadHook;
+    t_inResumeThreadHook = true;
+    DWORD res = static_cast<DWORD>(-1);
+    if (g_TrueResumeThread) res = g_TrueResumeThread(hThread);
+    else if (g_TrueKbResumeThread) res = g_TrueKbResumeThread(hThread);
+    else res = ::ResumeThread(hThread);
+    t_inResumeThreadHook = prev;
+    return res;
 }
 
 bool InjectChildProcess(HANDLE hProcess, HANDLE hThread, DWORD pid, DWORD tid) {
@@ -412,7 +437,7 @@ BOOL WINAPI HookedCreateProcessW(
     LPSTARTUPINFOW lpStartupInfo,
     LPPROCESS_INFORMATION lpProcessInformation) {
     uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
-    if ((flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
+    if (t_inCreateProcessHook || (flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
         return g_TrueCreateProcessW(
             lpApplicationName,
             lpCommandLine,
@@ -439,6 +464,7 @@ BOOL WINAPI HookedCreateProcessW(
 
     BOOL ok = FALSE;
     {
+        t_inCreateProcessHook = true;
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
         ok = g_TrueCreateProcessW(
             lpApplicationName,
@@ -451,6 +477,7 @@ BOOL WINAPI HookedCreateProcessW(
             lpCurrentDirectory,
             lpStartupInfo,
             lpProcessInformation);
+        t_inCreateProcessHook = false;
     }
 
     if (ok) {
@@ -465,7 +492,7 @@ BOOL WINAPI HookedCreateProcessW(
                 lpProcessInformation->hThread,
                 lpProcessInformation->dwProcessId,
                 lpProcessInformation->dwThreadId);
-            g_TrueResumeThread(lpProcessInformation->hThread);
+            SafeResumeThread(lpProcessInformation->hThread);
         }
     }
     return ok;
@@ -483,7 +510,7 @@ BOOL WINAPI HookedCreateProcessA(
     LPSTARTUPINFOA lpStartupInfo,
     LPPROCESS_INFORMATION lpProcessInformation) {
     uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
-    if ((flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
+    if (t_inCreateProcessHook || (flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
         return g_TrueCreateProcessA(
             lpApplicationName,
             lpCommandLine,
@@ -510,6 +537,7 @@ BOOL WINAPI HookedCreateProcessA(
 
     BOOL ok = FALSE;
     {
+        t_inCreateProcessHook = true;
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
         ok = g_TrueCreateProcessA(
             lpApplicationName,
@@ -522,6 +550,7 @@ BOOL WINAPI HookedCreateProcessA(
             lpCurrentDirectory,
             lpStartupInfo,
             lpProcessInformation);
+        t_inCreateProcessHook = false;
     }
 
     if (ok) {
@@ -536,7 +565,7 @@ BOOL WINAPI HookedCreateProcessA(
                 lpProcessInformation->hThread,
                 lpProcessInformation->dwProcessId,
                 lpProcessInformation->dwThreadId);
-            g_TrueResumeThread(lpProcessInformation->hThread);
+            SafeResumeThread(lpProcessInformation->hThread);
         }
     }
     return ok;
@@ -555,7 +584,7 @@ BOOL WINAPI HookedCreateProcessAsUserW(
     LPSTARTUPINFOW lpStartupInfo,
     LPPROCESS_INFORMATION lpProcessInformation) {
     uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
-    if ((flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
+    if (t_inCreateProcessHook || (flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
         return g_TrueCreateProcessAsUserW(
             hToken,
             lpApplicationName,
@@ -583,6 +612,7 @@ BOOL WINAPI HookedCreateProcessAsUserW(
 
     BOOL ok = FALSE;
     {
+        t_inCreateProcessHook = true;
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
         ok = g_TrueCreateProcessAsUserW(
             hToken,
@@ -596,6 +626,7 @@ BOOL WINAPI HookedCreateProcessAsUserW(
             lpCurrentDirectory,
             lpStartupInfo,
             lpProcessInformation);
+        t_inCreateProcessHook = false;
     }
 
     if (ok) {
@@ -610,7 +641,123 @@ BOOL WINAPI HookedCreateProcessAsUserW(
                 lpProcessInformation->hThread,
                 lpProcessInformation->dwProcessId,
                 lpProcessInformation->dwThreadId);
-            g_TrueResumeThread(lpProcessInformation->hThread);
+            SafeResumeThread(lpProcessInformation->hThread);
+        }
+    }
+    return ok;
+}
+
+BOOL WINAPI HookedKbCreateProcessW(
+    LPCWSTR lpApplicationName,
+    LPWSTR lpCommandLine,
+    LPSECURITY_ATTRIBUTES lpProcessAttributes,
+    LPSECURITY_ATTRIBUTES lpThreadAttributes,
+    BOOL bInheritHandles,
+    DWORD dwCreationFlags,
+    LPVOID lpEnvironment,
+    LPCWSTR lpCurrentDirectory,
+    LPSTARTUPINFOW lpStartupInfo,
+    LPPROCESS_INFORMATION lpProcessInformation) {
+    uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
+    if (t_inCreateProcessHook || (flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
+        return g_TrueKbCreateProcessW(
+            lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
+            bInheritHandles, dwCreationFlags, lpEnvironment, lpCurrentDirectory,
+            lpStartupInfo, lpProcessInformation);
+    }
+
+    bool callerSuspended = (dwCreationFlags & CREATE_SUSPENDED) != 0;
+    DWORD patchedFlags = (dwCreationFlags | CREATE_SUSPENDED) & ~CREATE_BREAKAWAY_FROM_JOB;
+    std::vector<wchar_t> clonedEnv;
+    LPVOID effectiveEnv = lpEnvironment;
+    if (lpEnvironment) {
+        clonedEnv = CloneEnvironmentWithAppProxy(lpEnvironment, (dwCreationFlags & CREATE_UNICODE_ENVIRONMENT) != 0);
+        effectiveEnv = clonedEnv.data();
+        patchedFlags |= CREATE_UNICODE_ENVIRONMENT;
+    }
+
+    BOOL ok = FALSE;
+    {
+        t_inCreateProcessHook = true;
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ok = g_TrueKbCreateProcessW(
+            lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
+            bInheritHandles, patchedFlags, effectiveEnv, lpCurrentDirectory,
+            lpStartupInfo, lpProcessInformation);
+        t_inCreateProcessHook = false;
+    }
+
+    if (ok) {
+        if (callerSuspended) {
+            std::lock_guard<std::mutex> lock(g_pendingChildrenMutex);
+            g_pendingChildren[lpProcessInformation->hThread] = PendingChildInfo{
+                lpProcessInformation->dwProcessId,
+                lpProcessInformation->dwThreadId};
+        } else {
+            InjectChildProcess(
+                lpProcessInformation->hProcess,
+                lpProcessInformation->hThread,
+                lpProcessInformation->dwProcessId,
+                lpProcessInformation->dwThreadId);
+            SafeResumeThread(lpProcessInformation->hThread);
+        }
+    }
+    return ok;
+}
+
+BOOL WINAPI HookedKbCreateProcessA(
+    LPCSTR lpApplicationName,
+    LPSTR lpCommandLine,
+    LPSECURITY_ATTRIBUTES lpProcessAttributes,
+    LPSECURITY_ATTRIBUTES lpThreadAttributes,
+    BOOL bInheritHandles,
+    DWORD dwCreationFlags,
+    LPVOID lpEnvironment,
+    LPCSTR lpCurrentDirectory,
+    LPSTARTUPINFOA lpStartupInfo,
+    LPPROCESS_INFORMATION lpProcessInformation) {
+    uint32_t flags = SharedBridgeClient::GetEffectiveFlags();
+    if (t_inCreateProcessHook || (flags & IPC::FLAG_INJECT_CHILDREN) == 0 || !lpProcessInformation) {
+        return g_TrueKbCreateProcessA(
+            lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
+            bInheritHandles, dwCreationFlags, lpEnvironment, lpCurrentDirectory,
+            lpStartupInfo, lpProcessInformation);
+    }
+
+    bool callerSuspended = (dwCreationFlags & CREATE_SUSPENDED) != 0;
+    DWORD patchedFlags = (dwCreationFlags | CREATE_SUSPENDED) & ~CREATE_BREAKAWAY_FROM_JOB;
+    std::vector<wchar_t> clonedEnv;
+    LPVOID effectiveEnv = lpEnvironment;
+    if (lpEnvironment) {
+        clonedEnv = CloneEnvironmentWithAppProxy(lpEnvironment, (dwCreationFlags & CREATE_UNICODE_ENVIRONMENT) != 0);
+        effectiveEnv = clonedEnv.data();
+        patchedFlags |= CREATE_UNICODE_ENVIRONMENT;
+    }
+
+    BOOL ok = FALSE;
+    {
+        t_inCreateProcessHook = true;
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ok = g_TrueKbCreateProcessA(
+            lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
+            bInheritHandles, patchedFlags, effectiveEnv, lpCurrentDirectory,
+            lpStartupInfo, lpProcessInformation);
+        t_inCreateProcessHook = false;
+    }
+
+    if (ok) {
+        if (callerSuspended) {
+            std::lock_guard<std::mutex> lock(g_pendingChildrenMutex);
+            g_pendingChildren[lpProcessInformation->hThread] = PendingChildInfo{
+                lpProcessInformation->dwProcessId,
+                lpProcessInformation->dwThreadId};
+        } else {
+            InjectChildProcess(
+                lpProcessInformation->hProcess,
+                lpProcessInformation->hThread,
+                lpProcessInformation->dwProcessId,
+                lpProcessInformation->dwThreadId);
+            SafeResumeThread(lpProcessInformation->hThread);
         }
     }
     return ok;
@@ -661,7 +808,17 @@ DWORD WINAPI HookedResumeThread(HANDLE hThread) {
         }
     }
 
-    return g_TrueResumeThread ? g_TrueResumeThread(hThread) : static_cast<DWORD>(-1);
+    return SafeResumeThread(hThread);
+}
+
+DWORD WINAPI HookedKbResumeThread(HANDLE hThread) {
+    if (!t_inResumeThreadHook) {
+        t_inResumeThreadHook = true;
+        DWORD result = HookedResumeThread(hThread);
+        t_inResumeThreadHook = false;
+        return result;
+    }
+    return g_TrueKbResumeThread ? g_TrueKbResumeThread(hThread) : ::ResumeThread(hThread);
 }
 
 HMODULE WINAPI HookedLoadLibraryW(LPCWSTR lpLibFileName) {
@@ -759,6 +916,22 @@ bool InstallProcessHooks() {
     MH_CreateHookApi(L"kernel32", "LoadLibraryExA", &HookedLoadLibraryExA, reinterpret_cast<LPVOID*>(&g_TrueLoadLibraryExA));
 
     if (hKernelBase) {
+        FARPROC pK32CreateProcW = hKernel32 ? GetProcAddress(hKernel32, "CreateProcessW") : nullptr;
+        FARPROC pK32CreateProcA = hKernel32 ? GetProcAddress(hKernel32, "CreateProcessA") : nullptr;
+        FARPROC pK32ResumeThread = hKernel32 ? GetProcAddress(hKernel32, "ResumeThread") : nullptr;
+        FARPROC pKbCreateProcW = GetProcAddress(hKernelBase, "CreateProcessW");
+        FARPROC pKbCreateProcA = GetProcAddress(hKernelBase, "CreateProcessA");
+        FARPROC pKbResumeThread = GetProcAddress(hKernelBase, "ResumeThread");
+
+        if (pKbCreateProcW && pKbCreateProcW != pK32CreateProcW) {
+            MH_CreateHookApi(L"kernelbase", "CreateProcessW", &HookedKbCreateProcessW, reinterpret_cast<LPVOID*>(&g_TrueKbCreateProcessW));
+        }
+        if (pKbCreateProcA && pKbCreateProcA != pK32CreateProcA) {
+            MH_CreateHookApi(L"kernelbase", "CreateProcessA", &HookedKbCreateProcessA, reinterpret_cast<LPVOID*>(&g_TrueKbCreateProcessA));
+        }
+        if (pKbResumeThread && pKbResumeThread != pK32ResumeThread) {
+            MH_CreateHookApi(L"kernelbase", "ResumeThread", &HookedKbResumeThread, reinterpret_cast<LPVOID*>(&g_TrueKbResumeThread));
+        }
         if (pKbLoadLibW && pKbLoadLibW != pK32LoadLibW) {
             MH_CreateHookApi(L"kernelbase", "LoadLibraryW", &HookedKbLoadLibraryW, reinterpret_cast<LPVOID*>(&g_TrueKbLoadLibraryW));
         }

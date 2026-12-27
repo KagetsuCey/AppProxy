@@ -497,14 +497,12 @@ int wmain(int argc, wchar_t* argv[]) {
             // Delegate cross-bitness (e.g. AnyCPU .NET running as x64 or WoW64 x86)
             std::wstring helperExe = selfDir + L"\\AppProxy.Injector." + archTag + L".exe";
             std::wstring helperDll = selfDir + L"\\AppProxy.Hook." + archTag + L".dll";
-            wchar_t helperCmd[1024]{};
-            swprintf_s(
-                helperCmd,
-                L"\"%s\" --attach-suspended --pid %lu --tid %lu --dll \"%s\" --no-resume",
-                helperExe.c_str(),
-                pi.dwProcessId,
-                pi.dwThreadId,
-                helperDll.c_str());
+            std::wstring helperCmdStr =
+                L"\"" + helperExe + L"\" --attach-suspended --pid " + std::to_wstring(pi.dwProcessId) +
+                L" --tid " + std::to_wstring(pi.dwThreadId) +
+                L" --dll \"" + helperDll + L"\" --no-resume";
+            std::vector<wchar_t> helperCmd(helperCmdStr.begin(), helperCmdStr.end());
+            helperCmd.push_back(L'\0');
 
             STARTUPINFOW hsi{};
             hsi.cb = sizeof(hsi);
@@ -513,7 +511,7 @@ int wmain(int argc, wchar_t* argv[]) {
             hsi.hStdOutput = INVALID_HANDLE_VALUE;
             hsi.hStdError = INVALID_HANDLE_VALUE;
             PROCESS_INFORMATION hpi{};
-            if (CreateProcessW(helperExe.c_str(), helperCmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, selfDir.c_str(), &hsi, &hpi)) {
+            if (CreateProcessW(helperExe.c_str(), helperCmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, selfDir.c_str(), &hsi, &hpi)) {
                 WaitForSingleObject(hpi.hProcess, 10000);
                 DWORD exitCode = 1;
                 GetExitCodeProcess(hpi.hProcess, &exitCode);

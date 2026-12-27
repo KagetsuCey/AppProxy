@@ -9,6 +9,7 @@ using Xunit;
 
 namespace AppProxy.Tests;
 
+[Collection("NativeHostBridge")]
 public class TargetCompatibilityAndUdpTests
 {
     private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
@@ -246,7 +247,7 @@ public class TargetCompatibilityAndUdpTests
                 Assert.True(csc.ExitCode == 0, $"csc failed: {stderr}");
             }
 
-            uint bridgeId = (uint)Random.Shared.Next(200000, 899999);
+            uint bridgeId = (uint)Environment.ProcessId;
             using var shm = new SharedMemoryService(bridgeId);
             NativeSessionFlags flags =
                 NativeSessionFlags.RemoteDns |

@@ -131,12 +131,13 @@ public partial class MainViewModel
         try
         {
             string dataDir = AppPaths.EnsureDataDirectoryExists();
-            Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = $"\"{dataDir}\"",
-                UseShellExecute = true
-            });
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(dataDir);
+            Process.Start(psi);
             StatusMessage = AppLocalization.T($"已打开数据目录: {dataDir}", $"Opened data folder: {dataDir}");
         }
         catch (Exception ex)
@@ -445,12 +446,13 @@ public partial class MainViewModel
                 ? (Path.GetDirectoryName(resolved) ?? AppPaths.GetCoresDirectory())
                 : AppPaths.GetCoresDirectory();
             Directory.CreateDirectory(targetDir);
-            Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = "explorer.exe",
-                Arguments = $"\"{targetDir}\"",
-                UseShellExecute = true
-            });
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(targetDir);
+            Process.Start(psi);
         }
         catch (Exception ex)
         {
