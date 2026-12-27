@@ -59,6 +59,18 @@
                                         <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
                                         <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="TROJAN">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VMESS">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ProtocolDisplay}" Value="SS">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                    </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
@@ -76,6 +88,18 @@
                                             <Setter Property="Symbol" Value="ShieldCheckmark24" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="TROJAN">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VMESS">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            <Setter Property="Symbol" Value="ShieldCheckmark24" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="SS">
                                             <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
                                             <Setter Property="Symbol" Value="ShieldCheckmark24" />
                                         </DataTrigger>
@@ -114,6 +138,18 @@
                                                 <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
                                                 <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="TROJAN">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VMESS">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="SS">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                            </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Border.Style>
@@ -129,6 +165,15 @@
                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="TROJAN">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VMESS">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ProtocolDisplay}" Value="SS">
                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -554,6 +599,18 @@
                                             <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
                                             <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
                                         </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="TROJAN">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VMESS">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProtocolDisplay}" Value="SS">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticTealBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticTealBorderBrush}" />
+                                        </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
@@ -569,6 +626,15 @@
                                                 <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VLESS">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="TROJAN">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="VMESS">
+                                                <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ProtocolDisplay}" Value="SS">
                                                 <Setter Property="Foreground" Value="{DynamicResource SemanticTealBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -1103,6 +1169,9 @@
                         <ComboBoxItem Content="HTTP" Tag="Http" />
                         <ComboBoxItem Content="HTTPS" Tag="Https" />
                         <ComboBoxItem Content="VLESS" Tag="Vless" />
+                        <ComboBoxItem Content="Trojan" Tag="Trojan" />
+                        <ComboBoxItem Content="VMess" Tag="Vmess" />
+                        <ComboBoxItem Content="Shadowsocks" Tag="Shadowsocks" />
                     </ComboBox>
 
                     <ComboBox Grid.Column="3"
@@ -1372,7 +1441,7 @@
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center"
                            Margin="0,14,0,6" />
-                <TextBlock Text="点击“添加节点”可直接粘贴单条 socks5://、http(s)://、vless:// 或 host:port:user:pass 链接快速填充，也可通过“批量导入”一次添加多个节点。"
+                <TextBlock Text="点击“添加节点”可直接粘贴单条 socks5://、http(s)://、vless://、trojan://、vmess://、ss:// 或 host:port:user:pass 链接快速填充，也可通过“批量导入”一次添加多个节点。"
                            FontSize="12.5"
                            TextAlignment="Center"
                            TextWrapping="Wrap"

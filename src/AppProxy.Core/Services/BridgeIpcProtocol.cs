@@ -330,6 +330,18 @@ public sealed class BridgeProxyConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public VlessSettings? Vless { get; set; }
 
+    [JsonPropertyName("trojan")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TrojanSettings? Trojan { get; set; }
+
+    [JsonPropertyName("vmess")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public VmessSettings? Vmess { get; set; }
+
+    [JsonPropertyName("shadowsocks")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ShadowsocksSettings? Shadowsocks { get; set; }
+
     public static BridgeProxyConfig FromProfile(ProxyProfile profile) => new()
     {
         Name = profile.Name,
@@ -338,7 +350,10 @@ public sealed class BridgeProxyConfig
         Port = profile.Port,
         Username = profile.Username,
         Password = profile.Password,
-        Vless = profile.Vless?.Clone()
+        Vless = profile.Vless?.Clone(),
+        Trojan = profile.Trojan?.Clone(),
+        Vmess = profile.Vmess?.Clone(),
+        Shadowsocks = profile.Shadowsocks?.Clone()
     };
 
     public ProxyProfile ToProfile() => new()
@@ -349,7 +364,10 @@ public sealed class BridgeProxyConfig
         Port = Port,
         Username = Username,
         Password = Password,
-        Vless = Vless?.Clone()
+        Vless = Vless?.Clone(),
+        Trojan = Trojan?.Clone(),
+        Vmess = Vmess?.Clone(),
+        Shadowsocks = Shadowsocks?.Clone()
     };
 }
 

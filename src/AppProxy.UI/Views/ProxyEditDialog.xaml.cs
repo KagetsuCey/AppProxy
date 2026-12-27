@@ -13,8 +13,9 @@ namespace AppProxy.UI.Views;
 public partial class ProxyEditDialog : FluentWindow
 {
     private readonly bool _xrayAvailable;
-    private readonly bool _allowVlessOption;
-    private string _vlessHeaderType = "none";
+    private readonly bool _allowXrayOptions;
+    private string _streamHeaderType = "none";
+    private string _ssPlugin = string.Empty;
 
     public ProxyProfile ResultProxy { get; private set; }
 
@@ -30,19 +31,22 @@ public partial class ProxyEditDialog : FluentWindow
 
         ResultProxy = existing?.Clone() ?? new ProxyProfile();
 
-        _allowVlessOption = _xrayAvailable || ResultProxy.Protocol == ProxyProtocol.Vless;
-        if (!_allowVlessOption)
+        _allowXrayOptions = _xrayAvailable || ResultProxy.RequiresXrayCore;
+        if (!_allowXrayOptions)
         {
             ProtocolCombo.Items.Remove(VlessProtocolItem);
-            QuickFillHintText.Text = "支持 socks5:// · http(s):// · host:port:user:pass · user:pass@host:port · 单节点 JSON（配置 Xray-core 后解锁 vless://）";
+            ProtocolCombo.Items.Remove(TrojanProtocolItem);
+            ProtocolCombo.Items.Remove(VmessProtocolItem);
+            ProtocolCombo.Items.Remove(ShadowsocksProtocolItem);
+            QuickFillHintText.Text = "支持 socks5:// · http(s):// · host:port:user:pass · user:pass@host:port · 单节点 JSON（配置 Xray-core 后解锁 vless/trojan/vmess/ss）";
         }
         else
         {
-            BannerSubtitleText.Text = "支持 SOCKS5、HTTP CONNECT、HTTPS TLS 与 VLESS (Xray-core) 隧道转发";
-            QuickFillHintText.Text = "支持 socks5:// · http(s):// · vless:// · host:port:user:pass · user:pass@host:port · 单节点 JSON";
+            BannerSubtitleText.Text = "支持 SOCKS5、HTTP(S) 与 Xray-core（VLESS / Trojan / VMess / Shadowsocks）隧道转发";
+            QuickFillHintText.Text = "支持 socks5:// · http(s):// · vless:// · trojan:// · vmess:// · ss:// · host:port:user:pass · 单节点 JSON";
         }
 
-        if (ResultProxy.Protocol == ProxyProtocol.Vless && !_xrayAvailable)
+        if (ResultProxy.RequiresXrayCore && !_xrayAvailable)
         {
             XrayMissingWarningBorder.Visibility = Visibility.Visible;
         }
@@ -77,23 +81,77 @@ public partial class ProxyEditDialog : FluentWindow
         PasswordInput.Password = profile.Password;
 
         VlessSettings v = profile.Vless ?? new VlessSettings();
-        _vlessHeaderType = string.IsNullOrWhiteSpace(v.HeaderType) ? "none" : v.HeaderType;
+        TrojanSettings t = profile.Trojan ?? new TrojanSettings();
+        VmessSettings vm = profile.Vmess ?? new VmessSettings();
+        ShadowsocksSettings ss = profile.Shadowsocks ?? new ShadowsocksSettings();
+
         VlessUuidBox.Text = v.Uuid;
         VlessEncryptionBox.Text = string.IsNullOrWhiteSpace(v.Encryption) ? "none" : v.Encryption;
         VlessFlowCombo.Text = v.Flow;
-        SelectComboByTag(VlessNetworkCombo, v.NormalizedNetwork, "tcp");
-        SelectComboByTag(VlessSecurityCombo, v.NormalizedSecurity, "reality");
-        VlessSniBox.Text = v.Sni;
-        VlessFingerprintCombo.Text = string.IsNullOrWhiteSpace(v.Fingerprint) ? "chrome" : v.Fingerprint;
-        VlessPublicKeyBox.Text = v.PublicKey;
-        VlessShortIdBox.Text = v.ShortId;
-        VlessSpiderXBox.Text = v.SpiderX;
-        VlessAlpnBox.Text = v.Alpn;
-        VlessAllowInsecureCheck.IsChecked = v.AllowInsecure;
-        VlessPathBox.Text = v.Path;
-        VlessHostHeaderBox.Text = v.HostHeader;
-        VlessServiceNameBox.Text = v.ServiceName;
-        VlessModeBox.Text = v.Mode;
+
+        TrojanPasswordInput.Password = t.Password;
+        TrojanFlowCombo.Text = t.Flow;
+
+        VmessUuidBox.Text = vm.Uuid;
+        VmessAlterIdBox.Text = vm.AlterId.ToString();
+        VmessCipherCombo.Text = string.IsNullOrWhiteSpace(vm.Cipher) ? "auto" : vm.Cipher;
+
+        SsMethodCombo.Text = string.IsNullOrWhiteSpace(ss.Method) ? "aes-256-gcm" : ss.Method;
+        SsPasswordInput.Password = ss.Password;
+        SsUotCheck.IsChecked = ss.Uot;
+        _ssPlugin = ss.Plugin;
+
+        switch (profile.Protocol)
+        {
+            case ProxyProtocol.Trojan:
+                _streamHeaderType = string.IsNullOrWhiteSpace(t.HeaderType) ? "none" : t.HeaderType;
+                SelectComboByTag(VlessNetworkCombo, t.NormalizedNetwork, "tcp");
+                SelectComboByTag(VlessSecurityCombo, t.NormalizedSecurity, "tls");
+                VlessSniBox.Text = t.Sni;
+                VlessFingerprintCombo.Text = string.IsNullOrWhiteSpace(t.Fingerprint) ? "chrome" : t.Fingerprint;
+                VlessPublicKeyBox.Text = t.PublicKey;
+                VlessShortIdBox.Text = t.ShortId;
+                VlessSpiderXBox.Text = t.SpiderX;
+                VlessAlpnBox.Text = t.Alpn;
+                VlessAllowInsecureCheck.IsChecked = t.AllowInsecure;
+                VlessPathBox.Text = t.Path;
+                VlessHostHeaderBox.Text = t.HostHeader;
+                VlessServiceNameBox.Text = t.ServiceName;
+                VlessModeBox.Text = t.Mode;
+                break;
+            case ProxyProtocol.Vmess:
+                _streamHeaderType = string.IsNullOrWhiteSpace(vm.HeaderType) ? "none" : vm.HeaderType;
+                SelectComboByTag(VlessNetworkCombo, vm.NormalizedNetwork, "tcp");
+                SelectComboByTag(VlessSecurityCombo, vm.NormalizedSecurity, "none");
+                VlessSniBox.Text = vm.Sni;
+                VlessFingerprintCombo.Text = vm.Fingerprint;
+                VlessPublicKeyBox.Text = string.Empty;
+                VlessShortIdBox.Text = string.Empty;
+                VlessSpiderXBox.Text = string.Empty;
+                VlessAlpnBox.Text = vm.Alpn;
+                VlessAllowInsecureCheck.IsChecked = vm.AllowInsecure;
+                VlessPathBox.Text = vm.Path;
+                VlessHostHeaderBox.Text = vm.HostHeader;
+                VlessServiceNameBox.Text = vm.ServiceName;
+                VlessModeBox.Text = vm.Mode;
+                break;
+            default:
+                _streamHeaderType = string.IsNullOrWhiteSpace(v.HeaderType) ? "none" : v.HeaderType;
+                SelectComboByTag(VlessNetworkCombo, v.NormalizedNetwork, "tcp");
+                SelectComboByTag(VlessSecurityCombo, v.NormalizedSecurity, "reality");
+                VlessSniBox.Text = v.Sni;
+                VlessFingerprintCombo.Text = string.IsNullOrWhiteSpace(v.Fingerprint) ? "chrome" : v.Fingerprint;
+                VlessPublicKeyBox.Text = v.PublicKey;
+                VlessShortIdBox.Text = v.ShortId;
+                VlessSpiderXBox.Text = v.SpiderX;
+                VlessAlpnBox.Text = v.Alpn;
+                VlessAllowInsecureCheck.IsChecked = v.AllowInsecure;
+                VlessPathBox.Text = v.Path;
+                VlessHostHeaderBox.Text = v.HostHeader;
+                VlessServiceNameBox.Text = v.ServiceName;
+                VlessModeBox.Text = v.Mode;
+                break;
+        }
 
         SelectComboByTag(ProtocolCombo, profile.Protocol.ToString(), "Socks5");
         UpdateProtocolPanels();
@@ -130,6 +188,23 @@ public partial class ProxyEditDialog : FluentWindow
     private void OnProtocolSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsInitialized) return;
+        string protoTag = (ProtocolCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Socks5";
+        if (string.Equals(protoTag, "Vmess", StringComparison.OrdinalIgnoreCase))
+        {
+            string curSec = ((VlessSecurityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "none").ToLowerInvariant();
+            if (curSec == "reality")
+            {
+                SelectComboByTag(VlessSecurityCombo, "none", "none");
+            }
+        }
+        else if (string.Equals(protoTag, "Trojan", StringComparison.OrdinalIgnoreCase))
+        {
+            string curSec = ((VlessSecurityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "tls").ToLowerInvariant();
+            if (curSec == "reality" && string.IsNullOrWhiteSpace(VlessPublicKeyBox.Text))
+            {
+                SelectComboByTag(VlessSecurityCombo, "tls", "tls");
+            }
+        }
         UpdateProtocolPanels();
     }
 
@@ -141,21 +216,42 @@ public partial class ProxyEditDialog : FluentWindow
 
     private void UpdateProtocolPanels()
     {
-        if (ProtocolCombo is null || StandardAuthPanel is null || VlessSettingsPanel is null) return;
+        if (ProtocolCombo is null || StandardAuthPanel is null || VlessSettingsPanel is null || ShadowsocksSettingsPanel is null) return;
 
         string protoTag = (ProtocolCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Socks5";
         bool isVless = string.Equals(protoTag, "Vless", StringComparison.OrdinalIgnoreCase);
+        bool isTrojan = string.Equals(protoTag, "Trojan", StringComparison.OrdinalIgnoreCase);
+        bool isVmess = string.Equals(protoTag, "Vmess", StringComparison.OrdinalIgnoreCase);
+        bool isSs = string.Equals(protoTag, "Shadowsocks", StringComparison.OrdinalIgnoreCase);
+        bool isXrayStream = isVless || isTrojan || isVmess;
 
-        StandardAuthPanel.Visibility = isVless ? Visibility.Collapsed : Visibility.Visible;
-        VlessSettingsPanel.Visibility = isVless ? Visibility.Visible : Visibility.Collapsed;
+        StandardAuthPanel.Visibility = isXrayStream || isSs ? Visibility.Collapsed : Visibility.Visible;
+        VlessSettingsPanel.Visibility = isXrayStream ? Visibility.Visible : Visibility.Collapsed;
+        ShadowsocksSettingsPanel.Visibility = isSs ? Visibility.Visible : Visibility.Collapsed;
 
-        if (!isVless) return;
+        if (!isXrayStream) return;
+
+        XrayPanelHeaderText.Text = isTrojan
+            ? "Trojan / 传输安全参数"
+            : isVmess
+                ? "VMess / 传输安全参数"
+                : "VLESS / 传输安全参数";
+
+        VlessIdentityPanel.Visibility = isVless ? Visibility.Visible : Visibility.Collapsed;
+        VlessFlowEncryptionRow.Visibility = isVless ? Visibility.Visible : Visibility.Collapsed;
+        TrojanIdentityPanel.Visibility = isTrojan ? Visibility.Visible : Visibility.Collapsed;
+        VmessIdentityPanel.Visibility = isVmess ? Visibility.Visible : Visibility.Collapsed;
+        SecurityRealityItem.Visibility = isVmess ? Visibility.Collapsed : Visibility.Visible;
 
         string secTag = ((VlessSecurityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "none").ToLowerInvariant();
+        if (isVmess && secTag == "reality")
+        {
+            secTag = "none";
+        }
         string netTag = ((VlessNetworkCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "tcp").ToLowerInvariant();
 
         VlessTlsCommonPanel.Visibility = secTag is "reality" or "tls" ? Visibility.Visible : Visibility.Collapsed;
-        VlessRealityPanel.Visibility = secTag == "reality" ? Visibility.Visible : Visibility.Collapsed;
+        VlessRealityPanel.Visibility = !isVmess && secTag == "reality" ? Visibility.Visible : Visibility.Collapsed;
         VlessTlsExtraPanel.Visibility = secTag == "tls" ? Visibility.Visible : Visibility.Collapsed;
         VlessTransportExtraPanel.Visibility = netTag != "tcp" ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -218,14 +314,14 @@ public partial class ProxyEditDialog : FluentWindow
         }
 
         string tag = (ProtocolCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Socks5";
-        ProxyProtocol defaultProtocol = Enum.TryParse<ProxyProtocol>(tag, out var proto) && proto != ProxyProtocol.Vless
+        ProxyProtocol defaultProtocol = Enum.TryParse<ProxyProtocol>(tag, out var proto) && !IsXrayProtocol(proto)
             ? proto
             : ProxyProtocol.Socks5;
 
         if (!ProxyBatchParser.TryParseSingle(
                 trimmed,
                 defaultProtocol,
-                _allowVlessOption,
+                _allowXrayOptions,
                 out ProxyProfile? parsed,
                 out string error,
                 out int totalCount) ||
@@ -274,6 +370,10 @@ public partial class ProxyEditDialog : FluentWindow
         ProxyProtocol newProto = Enum.TryParse<ProxyProtocol>(tag, out var proto) ? proto : ProxyProtocol.Socks5;
 
         VlessSettings? newVless = null;
+        TrojanSettings? newTrojan = null;
+        VmessSettings? newVmess = null;
+        ShadowsocksSettings? newSs = null;
+
         if (newProto == ProxyProtocol.Vless)
         {
             newVless = new VlessSettings
@@ -282,7 +382,7 @@ public partial class ProxyEditDialog : FluentWindow
                 Encryption = string.IsNullOrWhiteSpace(VlessEncryptionBox.Text) ? "none" : VlessEncryptionBox.Text.Trim(),
                 Flow = VlessFlowCombo.Text?.Trim() ?? string.Empty,
                 Network = (VlessNetworkCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "tcp",
-                HeaderType = _vlessHeaderType,
+                HeaderType = _streamHeaderType,
                 Security = (VlessSecurityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "reality",
                 Sni = VlessSniBox.Text.Trim(),
                 Fingerprint = VlessFingerprintCombo.Text?.Trim() ?? string.Empty,
@@ -303,6 +403,86 @@ public partial class ProxyEditDialog : FluentWindow
                 return;
             }
         }
+        else if (newProto == ProxyProtocol.Trojan)
+        {
+            newTrojan = new TrojanSettings
+            {
+                Password = TrojanPasswordInput.Password ?? string.Empty,
+                Flow = TrojanFlowCombo.Text?.Trim() ?? string.Empty,
+                Network = (VlessNetworkCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "tcp",
+                HeaderType = _streamHeaderType,
+                Security = (VlessSecurityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "tls",
+                Sni = VlessSniBox.Text.Trim(),
+                Fingerprint = VlessFingerprintCombo.Text?.Trim() ?? string.Empty,
+                PublicKey = VlessPublicKeyBox.Text.Trim(),
+                ShortId = VlessShortIdBox.Text.Trim(),
+                SpiderX = VlessSpiderXBox.Text.Trim(),
+                Alpn = VlessAlpnBox.Text.Trim(),
+                AllowInsecure = VlessAllowInsecureCheck.IsChecked == true,
+                Path = VlessPathBox.Text.Trim(),
+                HostHeader = VlessHostHeaderBox.Text.Trim(),
+                ServiceName = VlessServiceNameBox.Text.Trim(),
+                Mode = VlessModeBox.Text.Trim()
+            };
+
+            if (!newTrojan.Validate(out string trojanErr))
+            {
+                System.Windows.MessageBox.Show(this, trojanErr, "Trojan 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+        else if (newProto == ProxyProtocol.Vmess)
+        {
+            if (!int.TryParse(string.IsNullOrWhiteSpace(VmessAlterIdBox.Text) ? "0" : VmessAlterIdBox.Text.Trim(), out int alterId) || alterId < 0)
+            {
+                System.Windows.MessageBox.Show(this, "AlterId (aid) 必须为非负整数。", "VMess 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string vmessSec = (VlessSecurityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "none";
+            if (string.Equals(vmessSec, "reality", StringComparison.OrdinalIgnoreCase)) vmessSec = "none";
+
+            newVmess = new VmessSettings
+            {
+                Uuid = VmessUuidBox.Text.Trim(),
+                AlterId = alterId,
+                Cipher = string.IsNullOrWhiteSpace(VmessCipherCombo.Text) ? "auto" : VmessCipherCombo.Text.Trim(),
+                Network = (VlessNetworkCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "tcp",
+                HeaderType = _streamHeaderType,
+                Security = vmessSec,
+                Sni = VlessSniBox.Text.Trim(),
+                Fingerprint = VlessFingerprintCombo.Text?.Trim() ?? string.Empty,
+                Alpn = VlessAlpnBox.Text.Trim(),
+                AllowInsecure = VlessAllowInsecureCheck.IsChecked == true,
+                Path = VlessPathBox.Text.Trim(),
+                HostHeader = VlessHostHeaderBox.Text.Trim(),
+                ServiceName = VlessServiceNameBox.Text.Trim(),
+                Mode = VlessModeBox.Text.Trim()
+            };
+
+            if (!newVmess.Validate(out string vmessErr))
+            {
+                System.Windows.MessageBox.Show(this, vmessErr, "VMess 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+        else if (newProto == ProxyProtocol.Shadowsocks)
+        {
+            newSs = new ShadowsocksSettings
+            {
+                Method = string.IsNullOrWhiteSpace(SsMethodCombo.Text) ? "aes-256-gcm" : SsMethodCombo.Text.Trim().ToLowerInvariant(),
+                Password = SsPasswordInput.Password ?? string.Empty,
+                Uot = SsUotCheck.IsChecked == true,
+                UotVersion = 2,
+                Plugin = _ssPlugin
+            };
+
+            if (!newSs.Validate(out string ssErr))
+            {
+                System.Windows.MessageBox.Show(this, ssErr, "Shadowsocks 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
 
         bool endpointChanged =
             ResultProxy.Protocol != newProto ||
@@ -311,7 +491,18 @@ public partial class ProxyEditDialog : FluentWindow
             (newProto == ProxyProtocol.Vless && (
                 !string.Equals(ResultProxy.Vless?.Uuid, newVless?.Uuid, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(ResultProxy.Vless?.PublicKey, newVless?.PublicKey, StringComparison.Ordinal) ||
-                !string.Equals(ResultProxy.Vless?.Sni, newVless?.Sni, StringComparison.OrdinalIgnoreCase)));
+                !string.Equals(ResultProxy.Vless?.Sni, newVless?.Sni, StringComparison.OrdinalIgnoreCase))) ||
+            (newProto == ProxyProtocol.Trojan && (
+                !string.Equals(ResultProxy.Trojan?.Password, newTrojan?.Password, StringComparison.Ordinal) ||
+                !string.Equals(ResultProxy.Trojan?.PublicKey, newTrojan?.PublicKey, StringComparison.Ordinal) ||
+                !string.Equals(ResultProxy.Trojan?.Sni, newTrojan?.Sni, StringComparison.OrdinalIgnoreCase))) ||
+            (newProto == ProxyProtocol.Vmess && (
+                !string.Equals(ResultProxy.Vmess?.Uuid, newVmess?.Uuid, StringComparison.OrdinalIgnoreCase) ||
+                ResultProxy.Vmess?.AlterId != newVmess?.AlterId ||
+                !string.Equals(ResultProxy.Vmess?.Sni, newVmess?.Sni, StringComparison.OrdinalIgnoreCase))) ||
+            (newProto == ProxyProtocol.Shadowsocks && (
+                !string.Equals(ResultProxy.Shadowsocks?.Method, newSs?.Method, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(ResultProxy.Shadowsocks?.Password, newSs?.Password, StringComparison.Ordinal)));
 
         ResultProxy.Protocol = newProto;
         ResultProxy.Host = host;
@@ -319,17 +510,23 @@ public partial class ProxyEditDialog : FluentWindow
         ResultProxy.Name = string.IsNullOrWhiteSpace(NameBox.Text) ? $"{ResultProxy.ProtocolDisplay} {host}:{port}" : NameBox.Text.Trim();
         ResultProxy.GroupName = ProxyAutoGrouper.NormalizeGroupName(GroupCombo.Text);
 
-        if (newProto == ProxyProtocol.Vless)
+        if (IsXrayProtocol(newProto))
         {
             ResultProxy.Username = string.Empty;
             ResultProxy.Password = string.Empty;
             ResultProxy.Vless = newVless;
+            ResultProxy.Trojan = newTrojan;
+            ResultProxy.Vmess = newVmess;
+            ResultProxy.Shadowsocks = newSs;
         }
         else
         {
             ResultProxy.Username = UsernameBox.Text.Trim();
             ResultProxy.Password = PasswordInput.Password ?? string.Empty;
             ResultProxy.Vless = null;
+            ResultProxy.Trojan = null;
+            ResultProxy.Vmess = null;
+            ResultProxy.Shadowsocks = null;
         }
 
         if (endpointChanged)
@@ -351,4 +548,7 @@ public partial class ProxyEditDialog : FluentWindow
         DialogResult = false;
         Close();
     }
+
+    private static bool IsXrayProtocol(ProxyProtocol protocol) =>
+        protocol is ProxyProtocol.Vless or ProxyProtocol.Trojan or ProxyProtocol.Vmess or ProxyProtocol.Shadowsocks;
 }

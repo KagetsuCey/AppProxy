@@ -9,7 +9,10 @@ public enum ProxyProtocol
     Socks5,
     Http,
     Https,
-    Vless
+    Vless,
+    Trojan,
+    Vmess,
+    Shadowsocks
 }
 
 public partial class ProxyProfile : ObservableObject
@@ -37,6 +40,10 @@ public partial class ProxyProfile : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
+    [NotifyPropertyChangedFor(nameof(SecurityBadgeText))]
+    [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
+    [NotifyPropertyChangedFor(nameof(ProtocolSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasProtocolSummary))]
     [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
     [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
     [NotifyPropertyChangedFor(nameof(SupportsUdpProxy))]
@@ -69,10 +76,52 @@ public partial class ProxyProfile : ObservableObject
     [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
     [NotifyPropertyChangedFor(nameof(SecurityBadgeText))]
     [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
+    [NotifyPropertyChangedFor(nameof(ProtocolSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasProtocolSummary))]
     [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
     [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
     [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
     private VlessSettings? _vless;
+
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [NotifyPropertyChangedFor(nameof(HasAuth))]
+    [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
+    [NotifyPropertyChangedFor(nameof(SecurityBadgeText))]
+    [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
+    [NotifyPropertyChangedFor(nameof(ProtocolSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasProtocolSummary))]
+    [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
+    private TrojanSettings? _trojan;
+
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [NotifyPropertyChangedFor(nameof(HasAuth))]
+    [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
+    [NotifyPropertyChangedFor(nameof(SecurityBadgeText))]
+    [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
+    [NotifyPropertyChangedFor(nameof(ProtocolSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasProtocolSummary))]
+    [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
+    private VmessSettings? _vmess;
+
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [NotifyPropertyChangedFor(nameof(HasAuth))]
+    [NotifyPropertyChangedFor(nameof(ProtocolDisplay))]
+    [NotifyPropertyChangedFor(nameof(SecurityBadgeText))]
+    [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
+    [NotifyPropertyChangedFor(nameof(ProtocolSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasProtocolSummary))]
+    [NotifyPropertyChangedFor(nameof(VlessSummaryText))]
+    [NotifyPropertyChangedFor(nameof(HasVlessSummary))]
+    [NotifyPropertyChangedFor(nameof(SupportsUdpProxy))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
+    private ShadowsocksSettings? _shadowsocks;
 
     [ObservableProperty]
     [property: JsonIgnore]
@@ -184,72 +233,170 @@ public partial class ProxyProfile : ObservableObject
         ProxyProtocol.Http => "HTTP",
         ProxyProtocol.Https => "HTTPS",
         ProxyProtocol.Vless => "VLESS",
+        ProxyProtocol.Trojan => "TROJAN",
+        ProxyProtocol.Vmess => "VMESS",
+        ProxyProtocol.Shadowsocks => "SS",
         _ => "UNKNOWN"
     };
 
     [JsonIgnore]
-    public bool RequiresXrayCore => Protocol == ProxyProtocol.Vless;
+    public bool RequiresXrayCore =>
+        Protocol is ProxyProtocol.Vless or ProxyProtocol.Trojan or ProxyProtocol.Vmess or ProxyProtocol.Shadowsocks;
 
     [JsonIgnore]
-    public bool SupportsUdpProxy => Protocol is ProxyProtocol.Socks5 or ProxyProtocol.Vless;
+    public bool SupportsUdpProxy =>
+        Protocol is ProxyProtocol.Socks5 or ProxyProtocol.Vless or ProxyProtocol.Trojan or ProxyProtocol.Vmess or ProxyProtocol.Shadowsocks;
 
     [JsonIgnore]
     public bool HasUdpTestInfo =>
         IsTestingUdp || !string.Equals(UdpTestState, "Untested", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
-    public string SecurityBadgeText => Protocol == ProxyProtocol.Vless
-        ? Vless?.NormalizedSecurity switch
+    public string SecurityBadgeText => Protocol switch
+    {
+        ProxyProtocol.Vless => Vless?.NormalizedSecurity switch
         {
             "reality" => "REALITY",
             "tls" => "TLS",
             _ => string.Empty
-        }
-        : string.Empty;
+        },
+        ProxyProtocol.Trojan => Trojan?.NormalizedSecurity switch
+        {
+            "reality" => "REALITY",
+            "tls" => "TLS",
+            _ => string.Empty
+        },
+        ProxyProtocol.Vmess => Vmess?.NormalizedSecurity == "tls" ? "TLS" : string.Empty,
+        ProxyProtocol.Shadowsocks => Shadowsocks is null || Shadowsocks.IsPlainMethod
+            ? string.Empty
+            : Shadowsocks.IsSs2022 ? "SS-2022" : "AEAD",
+        _ => string.Empty
+    };
 
     [JsonIgnore]
     public bool HasSecurityBadge => !string.IsNullOrEmpty(SecurityBadgeText);
 
     [JsonIgnore]
-    public string VlessSummaryText
+    public string ProtocolSummaryText
     {
         get
         {
-            if (Protocol != ProxyProtocol.Vless || Vless is null) return string.Empty;
-
-            var parts = new List<string>(3)
+            switch (Protocol)
             {
-                Vless.NormalizedNetwork.ToUpperInvariant()
-            };
-
-            string sniOrHost = !string.IsNullOrWhiteSpace(Vless.Sni)
-                ? Vless.Sni.Trim()
-                : Vless.HostHeader.Trim();
-            if (!string.IsNullOrEmpty(sniOrHost))
-            {
-                parts.Add(sniOrHost);
+                case ProxyProtocol.Vless when Vless is not null:
+                    return BuildTransportSummary(Vless.NormalizedNetwork, Vless.Sni, Vless.HostHeader, Vless.Path, Vless.ServiceName);
+                case ProxyProtocol.Trojan when Trojan is not null:
+                    return BuildTransportSummary(Trojan.NormalizedNetwork, Trojan.Sni, Trojan.HostHeader, Trojan.Path, Trojan.ServiceName);
+                case ProxyProtocol.Vmess when Vmess is not null:
+                {
+                    string summary = BuildTransportSummary(Vmess.NormalizedNetwork, Vmess.Sni, Vmess.HostHeader, Vmess.Path, Vmess.ServiceName);
+                    string cipher = Vmess.NormalizedCipher;
+                    bool hasDetail = !string.IsNullOrWhiteSpace(Vmess.Sni) ||
+                                     !string.IsNullOrWhiteSpace(Vmess.HostHeader) ||
+                                     !string.IsNullOrWhiteSpace(Vmess.Path) ||
+                                     !string.IsNullOrWhiteSpace(Vmess.ServiceName);
+                    if (!hasDetail && !string.Equals(cipher, "auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return $"{summary} · {cipher}";
+                    }
+                    return summary;
+                }
+                case ProxyProtocol.Shadowsocks when Shadowsocks is not null:
+                    return Shadowsocks.Uot
+                        ? $"{Shadowsocks.NormalizedMethod} · UoT"
+                        : Shadowsocks.NormalizedMethod;
+                default:
+                    return string.Empty;
             }
-
-            string pathOrService = !string.IsNullOrWhiteSpace(Vless.Path)
-                ? Vless.Path.Trim()
-                : Vless.ServiceName.Trim();
-            if (!string.IsNullOrEmpty(pathOrService))
-            {
-                parts.Add(pathOrService);
-            }
-
-            return string.Join(" · ", parts);
         }
     }
 
     [JsonIgnore]
-    public bool HasVlessSummary => !string.IsNullOrEmpty(VlessSummaryText);
+    public bool HasProtocolSummary => !string.IsNullOrEmpty(ProtocolSummaryText);
+
+    [JsonIgnore]
+    public string VlessSummaryText => ProtocolSummaryText;
+
+    [JsonIgnore]
+    public bool HasVlessSummary => HasProtocolSummary;
+
+    private static string BuildTransportSummary(string normalizedNetwork, string sni, string hostHeader, string path, string serviceName)
+    {
+        var parts = new List<string>(3)
+        {
+            normalizedNetwork.ToUpperInvariant()
+        };
+
+        string sniOrHost = !string.IsNullOrWhiteSpace(sni)
+            ? sni.Trim()
+            : hostHeader.Trim();
+        if (!string.IsNullOrEmpty(sniOrHost))
+        {
+            parts.Add(sniOrHost);
+        }
+
+        string pathOrService = !string.IsNullOrWhiteSpace(path)
+            ? path.Trim()
+            : serviceName.Trim();
+        if (!string.IsNullOrEmpty(pathOrService))
+        {
+            parts.Add(pathOrService);
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    public string? GetSniForRegionInference() => Protocol switch
+    {
+        ProxyProtocol.Vless => Vless?.Sni,
+        ProxyProtocol.Trojan => Trojan?.Sni,
+        ProxyProtocol.Vmess => Vmess?.Sni,
+        _ => null
+    };
+
+    public bool ValidateXraySettings(out string error)
+    {
+        switch (Protocol)
+        {
+            case ProxyProtocol.Vless:
+                if (Vless is null)
+                {
+                    error = "VLESS 节点缺少 vless 参数对象";
+                    return false;
+                }
+                return Vless.Validate(out error);
+            case ProxyProtocol.Trojan:
+                if (Trojan is null)
+                {
+                    error = "Trojan 节点缺少 trojan 参数对象";
+                    return false;
+                }
+                return Trojan.Validate(out error);
+            case ProxyProtocol.Vmess:
+                if (Vmess is null)
+                {
+                    error = "VMess 节点缺少 vmess 参数对象";
+                    return false;
+                }
+                return Vmess.Validate(out error);
+            case ProxyProtocol.Shadowsocks:
+                if (Shadowsocks is null)
+                {
+                    error = "Shadowsocks 节点缺少 shadowsocks 参数对象";
+                    return false;
+                }
+                return Shadowsocks.Validate(out error);
+            default:
+                error = string.Empty;
+                return true;
+        }
+    }
 
     [JsonIgnore]
     public string EndpointDisplay => $"{Host}:{Port}";
 
     [JsonIgnore]
-    public bool HasAuth => Protocol != ProxyProtocol.Vless && !string.IsNullOrWhiteSpace(Username);
+    public bool HasAuth => !RequiresXrayCore && !string.IsNullOrWhiteSpace(Username);
 
     [JsonIgnore]
     public string LatencyDisplay => IsTesting
@@ -433,6 +580,9 @@ public partial class ProxyProfile : ObservableObject
         Username = Username,
         Password = Password,
         Vless = Vless?.Clone(),
+        Trojan = Trojan?.Clone(),
+        Vmess = Vmess?.Clone(),
+        Shadowsocks = Shadowsocks?.Clone(),
         ExitIp = string.Empty,
         ExitCountryCode = string.Empty,
         ExitLocation = string.Empty,
@@ -462,6 +612,9 @@ public partial class ProxyProfile : ObservableObject
         Username = Username,
         Password = Password,
         Vless = Vless?.Clone(),
+        Trojan = Trojan?.Clone(),
+        Vmess = Vmess?.Clone(),
+        Shadowsocks = Shadowsocks?.Clone(),
         ExitIp = ExitIp,
         ExitCountryCode = ExitCountryCode,
         ExitLocation = ExitLocation,

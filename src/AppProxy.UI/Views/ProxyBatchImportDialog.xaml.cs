@@ -41,7 +41,7 @@ public partial class ProxyBatchImportDialog : FluentWindow
 
         if (_xrayAvailable)
         {
-            FormatHintTextBlock.Text = "vless://uuid@host:port?security=reality...#备注 · socks5://user:pass@host:port#备注 · http(s)://host:port · host:port:user:pass · AppProxy JSON";
+            FormatHintTextBlock.Text = "vless:// · trojan:// · vmess:// · ss:// · socks5://user:pass@host:port#备注 · http(s)://host:port · host:port:user:pass · AppProxy JSON";
         }
     }
 

@@ -98,7 +98,9 @@ public static class ProxyUdpTester
                     {
                         proxy.UdpTestState = "Error";
                         proxy.UdpBadgeText = "缺少 Xray";
-                        proxy.UdpTooltipText = "未配置 Xray-core 内核，无法检测 VLESS XUDP";
+                        proxy.UdpTooltipText = proxy.Protocol == ProxyProtocol.Vless
+                            ? "未配置 Xray-core 内核，无法检测 VLESS XUDP"
+                            : $"未配置 Xray-core 内核，无法检测 {proxy.ProtocolDisplay} UDP";
                         return new ProxyUdpTestResult(false, false, false, null, null, null, null, proxy.UdpTooltipText);
                     }
 
@@ -135,7 +137,30 @@ public static class ProxyUdpTester
             ct.ThrowIfCancellationRequested();
             bool isVless = proxy.Protocol == ProxyProtocol.Vless;
             bool isVlessXudp = isVless && multiTargetOk;
-            string badgeMode = isVlessXudp ? "XUDP" : isVless ? "VLESS UDP" : "UDP";
+            string badgeMode = isVlessXudp
+                ? "XUDP"
+                : isVless
+                    ? "VLESS UDP"
+                    : proxy.Protocol switch
+                    {
+                        ProxyProtocol.Trojan => "Trojan UDP",
+                        ProxyProtocol.Vmess => "VMess UDP",
+                        ProxyProtocol.Shadowsocks => proxy.Shadowsocks?.Uot == true ? "SS UoT" : "SS UDP",
+                        _ => "UDP"
+                    };
+            string modeDetail = isVlessXudp
+                ? "模式: VLESS XUDP"
+                : isVless
+                    ? "模式: VLESS UDP (STUN 未响应)"
+                    : proxy.Protocol switch
+                    {
+                        ProxyProtocol.Trojan => "模式: Trojan 加密 UDP",
+                        ProxyProtocol.Vmess => "模式: VMess 加密 UDP",
+                        ProxyProtocol.Shadowsocks => proxy.Shadowsocks?.Uot == true
+                            ? "模式: Shadowsocks UoT (UDP over TCP)"
+                            : "模式: Shadowsocks 原生 UDP",
+                        _ => "模式: SOCKS5 UDP ASSOCIATE"
+                    };
             proxy.UdpBadgeText = isFullCone switch
             {
                 true => $"{badgeMode} · Full-Cone · {latencyMs} ms",
@@ -144,7 +169,7 @@ public static class ProxyUdpTester
             };
             proxy.UdpTooltipText = string.Join(
                 Environment.NewLine,
-                isVlessXudp ? "模式: VLESS XUDP" : isVless ? "模式: VLESS UDP (STUN 未响应)" : "模式: SOCKS5 UDP ASSOCIATE",
+                modeDetail,
                 $"UDP DNS: 可用 ({latencyMs} ms)",
                 isFullCone switch
                 {
@@ -175,7 +200,12 @@ public static class ProxyUdpTester
             proxy.UdpTestState = "Error";
             proxy.IsUdpAvailable = false;
             proxy.UdpBadgeText = "UDP 不可用";
-            proxy.UdpTooltipText = $"UDP/XUDP 检测失败: {ex.Message}";
+            string extraHint = proxy.Protocol == ProxyProtocol.Shadowsocks &&
+                               bypassGlobalTun &&
+                               proxy.Shadowsocks?.Uot != true
+                ? $"{Environment.NewLine}提示: 全局 TUN 绕过当前仅代理 TCP 出站，可在节点编辑中启用 UoT (UDP over TCP) 或关闭全局 TUN 隔离。"
+                : string.Empty;
+            proxy.UdpTooltipText = $"UDP/XUDP 检测失败: {ex.Message}{extraHint}";
             return new ProxyUdpTestResult(false, false, false, null, null, null, null, ex.Message);
         }
         finally

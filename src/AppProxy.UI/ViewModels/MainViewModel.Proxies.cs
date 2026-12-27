@@ -199,7 +199,9 @@ public partial class MainViewModel
                proxy.EndpointDisplay.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.ProtocolDisplay.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.SecurityBadgeText.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
-               (proxy.Vless?.Sni.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+               (proxy.GetSniForRegionInference()?.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+               (proxy.Shadowsocks?.Method.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+               (proxy.Protocol == ProxyProtocol.Shadowsocks && "shadowsocks".Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase)) ||
                proxy.ExitIp.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.ExitLocation.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
                proxy.ExitCountryCode.Contains(ProxySearchText, StringComparison.OrdinalIgnoreCase) ||
@@ -505,7 +507,7 @@ public partial class MainViewModel
     private void UpdateProxyPageSubtitle()
     {
         ProxyPageSubtitle = IsXrayCoreAvailable
-            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出"
+            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS / Trojan / VMess / SS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出"
             : "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出";
     }
 
@@ -603,6 +605,9 @@ public partial class MainViewModel
             AppendProtoCount(ProxyProtocol.Http, "HTTP");
             AppendProtoCount(ProxyProtocol.Https, "HTTPS");
             AppendProtoCount(ProxyProtocol.Vless, "VLESS");
+            AppendProtoCount(ProxyProtocol.Trojan, "TROJAN");
+            AppendProtoCount(ProxyProtocol.Vmess, "VMESS");
+            AppendProtoCount(ProxyProtocol.Shadowsocks, "SS");
             ProxyProtocolBreakdownText = protoCounts.Count > 0 ? string.Join(" · ", protoCounts) : "暂无节点";
         }
     }
@@ -750,9 +755,12 @@ public partial class MainViewModel
                     GroupName = ProxyAutoGrouper.NormalizeGroupName(candidate.GroupName),
                     Host = candidate.Host.Trim(),
                     Port = candidate.Port,
-                    Username = candidate.Username.Trim(),
-                    Password = candidate.Password,
-                    Vless = candidate.Protocol == ProxyProtocol.Vless ? candidate.Vless?.Clone() : null
+                    Username = candidate.RequiresXrayCore ? string.Empty : candidate.Username.Trim(),
+                    Password = candidate.RequiresXrayCore ? string.Empty : candidate.Password,
+                    Vless = candidate.Protocol == ProxyProtocol.Vless ? candidate.Vless?.Clone() : null,
+                    Trojan = candidate.Protocol == ProxyProtocol.Trojan ? candidate.Trojan?.Clone() : null,
+                    Vmess = candidate.Protocol == ProxyProtocol.Vmess ? candidate.Vmess?.Clone() : null,
+                    Shadowsocks = candidate.Protocol == ProxyProtocol.Shadowsocks ? candidate.Shadowsocks?.Clone() : null
                 };
 
                 string desiredName = string.IsNullOrWhiteSpace(candidate.Name)

@@ -277,7 +277,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         {
             FailHandshake(
                 sendHandshake,
-                "该应用绑定了 VLESS 节点，但尚未配置 Xray-core 内核。请先在「系统设置 → Xray-core 托管内核」中指定 xray.exe 路径或一键下载。");
+                $"该应用绑定了 {proxyProfile.ProtocolDisplay} 节点，但尚未配置 Xray-core 内核。请先在「系统设置 → Xray-core 托管内核」中指定 xray.exe 路径或一键下载。");
             return (false, null, false, null);
         }
 
@@ -314,7 +314,7 @@ internal sealed class BridgeDaemonHost : IDisposable
             ProcessName = "xray.exe",
             EventType = "XrayCore",
             Message = $"Managed Xray-core started on 127.0.0.1:{localSocksProfile.Port} for {proxyProfile.Name} ({protocolDisplayOverride})" +
-                (enableUdp ? " [UDP/XUDP]" : string.Empty)
+                (enableUdp ? (proxyProfile.Protocol == ProxyProtocol.Vless ? " [UDP/XUDP]" : " [UDP]") : string.Empty)
         });
 
         return (true, localSocksProfile, false, protocolDisplayOverride);

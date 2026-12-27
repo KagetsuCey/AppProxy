@@ -40,6 +40,12 @@ public static class ProxyBatchParser
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         VlessSettings? Vless = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        TrojanSettings? Trojan = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        VmessSettings? Vmess = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        ShadowsocksSettings? Shadowsocks = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         string? GroupName = null);
 
     public static ProxyBatchParseResult Parse(
@@ -133,6 +139,52 @@ public static class ProxyBatchParser
                 v.Flow.Trim());
         }
 
+        if (proxy.Protocol == ProxyProtocol.Trojan && proxy.Trojan is { } t)
+        {
+            return string.Join(
+                '|',
+                proxy.Protocol,
+                host,
+                proxy.Port,
+                t.Password,
+                t.NormalizedSecurity,
+                t.Sni.Trim().ToLowerInvariant(),
+                t.PublicKey.Trim(),
+                t.ShortId.Trim(),
+                t.NormalizedNetwork,
+                t.Flow.Trim());
+        }
+
+        if (proxy.Protocol == ProxyProtocol.Vmess && proxy.Vmess is { } vm)
+        {
+            return string.Join(
+                '|',
+                proxy.Protocol,
+                host,
+                proxy.Port,
+                vm.Uuid.Trim().ToLowerInvariant(),
+                vm.AlterId,
+                vm.NormalizedCipher,
+                vm.NormalizedSecurity,
+                vm.Sni.Trim().ToLowerInvariant(),
+                vm.NormalizedNetwork,
+                vm.Path.Trim(),
+                vm.ServiceName.Trim());
+        }
+
+        if (proxy.Protocol == ProxyProtocol.Shadowsocks && proxy.Shadowsocks is { } s)
+        {
+            return string.Join(
+                '|',
+                proxy.Protocol,
+                host,
+                proxy.Port,
+                s.NormalizedMethod,
+                s.Password,
+                s.Uot ? "uot" : string.Empty,
+                s.Plugin.Trim());
+        }
+
         string user = (proxy.Username ?? string.Empty).Trim();
         return $"{proxy.Protocol}|{host}|{proxy.Port}|{user}";
     }
@@ -152,6 +204,18 @@ public static class ProxyBatchParser
             if (proxy.Protocol == ProxyProtocol.Vless && proxy.Vless is not null)
             {
                 AppendVlessUri(sb, proxy, formattedHost);
+            }
+            else if (proxy.Protocol == ProxyProtocol.Trojan && proxy.Trojan is not null)
+            {
+                AppendTrojanUri(sb, proxy, formattedHost);
+            }
+            else if (proxy.Protocol == ProxyProtocol.Vmess && proxy.Vmess is not null)
+            {
+                AppendVmessUri(sb, proxy);
+            }
+            else if (proxy.Protocol == ProxyProtocol.Shadowsocks && proxy.Shadowsocks is not null)
+            {
+                AppendShadowsocksUri(sb, proxy, formattedHost);
             }
             else
             {
@@ -244,6 +308,139 @@ public static class ProxyBatchParser
         }
     }
 
+    private static void AppendTrojanUri(StringBuilder sb, ProxyProfile proxy, string formattedHost)
+    {
+        TrojanSettings t = proxy.Trojan!;
+        sb.Append("trojan://");
+        if (!string.IsNullOrEmpty(t.Password))
+        {
+            sb.Append(Uri.EscapeDataString(t.Password)).Append('@');
+        }
+        sb.Append(formattedHost).Append(':').Append(proxy.Port);
+
+        var queryPairs = new List<(string Key, string Value)>
+        {
+            ("security", t.NormalizedSecurity),
+            ("type", t.NormalizedNetwork)
+        };
+
+        void AddIfNonEmpty(string key, string? val)
+        {
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                queryPairs.Add((key, val.Trim()));
+            }
+        }
+
+        AddIfNonEmpty("sni", t.Sni);
+        AddIfNonEmpty("fp", t.Fingerprint);
+        AddIfNonEmpty("pbk", t.PublicKey);
+        AddIfNonEmpty("sid", t.ShortId);
+        AddIfNonEmpty("spx", t.SpiderX);
+        AddIfNonEmpty("flow", t.Flow);
+        AddIfNonEmpty("headerType", t.HeaderType);
+        AddIfNonEmpty("path", t.Path);
+        AddIfNonEmpty("host", t.HostHeader);
+        AddIfNonEmpty("serviceName", t.ServiceName);
+        AddIfNonEmpty("mode", t.Mode);
+        AddIfNonEmpty("alpn", t.Alpn);
+        if (t.AllowInsecure)
+        {
+            queryPairs.Add(("allowInsecure", "1"));
+        }
+
+        sb.Append('?');
+        for (int i = 0; i < queryPairs.Count; i++)
+        {
+            if (i > 0) sb.Append('&');
+            sb.Append(Uri.EscapeDataString(queryPairs[i].Key))
+              .Append('=')
+              .Append(Uri.EscapeDataString(queryPairs[i].Value));
+        }
+
+        if (!string.IsNullOrWhiteSpace(proxy.Name))
+        {
+            sb.Append('#').Append(Uri.EscapeDataString(proxy.Name.Trim()));
+        }
+    }
+
+    private static void AppendVmessUri(StringBuilder sb, ProxyProfile proxy)
+    {
+        VmessSettings vm = proxy.Vmess!;
+        string network = vm.NormalizedNetwork;
+        var payload = new Dictionary<string, object?>
+        {
+            ["v"] = "2",
+            ["ps"] = proxy.Name?.Trim() ?? string.Empty,
+            ["add"] = (proxy.Host ?? string.Empty).Trim(),
+            ["port"] = proxy.Port.ToString(),
+            ["id"] = vm.Uuid.Trim(),
+            ["aid"] = vm.AlterId.ToString(),
+            ["scy"] = vm.NormalizedCipher,
+            ["net"] = network,
+            ["type"] = string.IsNullOrWhiteSpace(vm.HeaderType) ? "none" : vm.HeaderType.Trim(),
+            ["host"] = vm.HostHeader?.Trim() ?? string.Empty,
+            ["path"] = network == "grpc" && !string.IsNullOrWhiteSpace(vm.ServiceName)
+                ? vm.ServiceName.Trim()
+                : vm.Path?.Trim() ?? string.Empty,
+            ["tls"] = vm.NormalizedSecurity == "tls" ? "tls" : string.Empty,
+            ["sni"] = vm.Sni?.Trim() ?? string.Empty,
+            ["alpn"] = vm.Alpn?.Trim() ?? string.Empty,
+            ["fp"] = vm.Fingerprint?.Trim() ?? string.Empty
+        };
+        if (network == "grpc" && !string.IsNullOrWhiteSpace(vm.Mode))
+        {
+            payload["type"] = vm.Mode.Trim();
+        }
+        else if ((network is "xhttp" or "splithttp") && !string.IsNullOrWhiteSpace(vm.Mode))
+        {
+            payload["mode"] = vm.Mode.Trim();
+        }
+        if (vm.AllowInsecure)
+        {
+            payload["allowInsecure"] = 1;
+        }
+
+        string json = JsonSerializer.Serialize(payload);
+        string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+        sb.Append("vmess://").Append(encoded);
+    }
+
+    private static void AppendShadowsocksUri(StringBuilder sb, ProxyProfile proxy, string formattedHost)
+    {
+        ShadowsocksSettings s = proxy.Shadowsocks!;
+        string rawUserInfo = $"{s.NormalizedMethod}:{s.Password}";
+        string encodedUserInfo = EncodeBase64UrlNoPad(rawUserInfo);
+        sb.Append("ss://").Append(encodedUserInfo).Append('@').Append(formattedHost).Append(':').Append(proxy.Port);
+
+        var queryPairs = new List<(string Key, string Value)>();
+        if (s.Uot)
+        {
+            queryPairs.Add(("uot", "1"));
+        }
+        if (!string.IsNullOrWhiteSpace(s.Plugin))
+        {
+            queryPairs.Add(("plugin", s.Plugin.Trim()));
+        }
+
+        if (queryPairs.Count > 0)
+        {
+            sb.Append('?');
+            for (int i = 0; i < queryPairs.Count; i++)
+            {
+                if (i > 0) sb.Append('&');
+                sb.Append(Uri.EscapeDataString(queryPairs[i].Key))
+                  .Append('=')
+                  .Append(Uri.EscapeDataString(queryPairs[i].Value));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(proxy.Name))
+        {
+            sb.Append('#').Append(Uri.EscapeDataString(proxy.Name.Trim()));
+        }
+    }
+
     public static string ExportToJson(IEnumerable<ProxyProfile> proxies)
     {
         ArgumentNullException.ThrowIfNull(proxies);
@@ -256,6 +453,9 @@ public static class ProxyBatchParser
                 p.Username ?? string.Empty,
                 p.Password ?? string.Empty,
                 p.Protocol == ProxyProtocol.Vless ? p.Vless?.Clone() : null,
+                p.Protocol == ProxyProtocol.Trojan ? p.Trojan?.Clone() : null,
+                p.Protocol == ProxyProtocol.Vmess ? p.Vmess?.Clone() : null,
+                p.Protocol == ProxyProtocol.Shadowsocks ? p.Shadowsocks?.Clone() : null,
                 string.IsNullOrWhiteSpace(p.GroupName) ? null : p.GroupName.Trim()))
             .ToList();
         return JsonSerializer.Serialize(items, IndentedJsonOptions);
@@ -305,17 +505,16 @@ public static class ProxyBatchParser
                     continue;
                 }
 
-                if (item.Protocol == ProxyProtocol.Vless)
+                if (item.RequiresXrayCore)
                 {
                     if (!allowXrayProtocols)
                     {
-                        errors.Add(new ProxyBatchParseError(i + 1, $"{host}:{item.Port}", "检测到 VLESS 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe"));
+                        errors.Add(new ProxyBatchParseError(i + 1, $"{host}:{item.Port}", $"检测到 {item.ProtocolDisplay} 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe"));
                         continue;
                     }
-                    string vlessErr = string.Empty;
-                    if (item.Vless is null || !item.Vless.Validate(out vlessErr))
+                    if (!item.ValidateXraySettings(out string xrayErr))
                     {
-                        errors.Add(new ProxyBatchParseError(i + 1, $"{host}:{item.Port}", item.Vless is null ? "VLESS 节点缺少 vless 参数对象" : vlessErr));
+                        errors.Add(new ProxyBatchParseError(i + 1, $"{host}:{item.Port}", xrayErr));
                         continue;
                     }
                 }
@@ -327,9 +526,12 @@ public static class ProxyBatchParser
                     GroupName = ProxyAutoGrouper.NormalizeGroupName(item.GroupName),
                     Host = host,
                     Port = item.Port,
-                    Username = item.Protocol == ProxyProtocol.Vless ? string.Empty : (item.Username?.Trim() ?? string.Empty),
-                    Password = item.Protocol == ProxyProtocol.Vless ? string.Empty : (item.Password ?? string.Empty),
-                    Vless = item.Protocol == ProxyProtocol.Vless ? item.Vless!.Clone() : null
+                    Username = item.RequiresXrayCore ? string.Empty : (item.Username?.Trim() ?? string.Empty),
+                    Password = item.RequiresXrayCore ? string.Empty : (item.Password ?? string.Empty),
+                    Vless = item.Protocol == ProxyProtocol.Vless ? item.Vless!.Clone() : null,
+                    Trojan = item.Protocol == ProxyProtocol.Trojan ? item.Trojan!.Clone() : null,
+                    Vmess = item.Protocol == ProxyProtocol.Vmess ? item.Vmess!.Clone() : null,
+                    Shadowsocks = item.Protocol == ProxyProtocol.Shadowsocks ? item.Shadowsocks!.Clone() : null
                 };
                 fresh.Name = string.IsNullOrWhiteSpace(item.Name)
                     ? $"{fresh.ProtocolDisplay} {fresh.Host}:{fresh.Port}"
@@ -360,6 +562,16 @@ public static class ProxyBatchParser
     {
         proxy = null;
         error = string.Empty;
+
+        if (line.StartsWith("vmess://", StringComparison.OrdinalIgnoreCase))
+        {
+            return TryParseVmessLine(line, allowXrayProtocols, out proxy, out error);
+        }
+
+        if (line.StartsWith("ss://", StringComparison.OrdinalIgnoreCase))
+        {
+            return TryParseShadowsocksLine(line, allowXrayProtocols, out proxy, out error);
+        }
 
         int schemeIdx = line.IndexOf("://", StringComparison.Ordinal);
         if (schemeIdx > 0 && schemeIdx <= 10)
@@ -407,9 +619,17 @@ public static class ProxyBatchParser
                 }
                 protocol = ProxyProtocol.Vless;
                 break;
+            case "trojan":
+                if (!allowXrayProtocols)
+                {
+                    error = "检测到 Trojan 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+                    return false;
+                }
+                protocol = ProxyProtocol.Trojan;
+                break;
             default:
                 error = allowXrayProtocols
-                    ? $"不支持的代理协议 '{uri.Scheme}'（当前支持 socks5/http/https/vless）"
+                    ? $"不支持的代理协议 '{uri.Scheme}'（当前支持 socks5/http/https/vless/trojan/vmess/ss）"
                     : $"不支持的代理协议 '{uri.Scheme}'（仅支持 socks5/http/https）";
                 return false;
         }
@@ -432,6 +652,62 @@ public static class ProxyBatchParser
         if (!string.IsNullOrEmpty(uri.Fragment) && uri.Fragment.Length > 1)
         {
             remark = Uri.UnescapeDataString(uri.Fragment[1..]).Trim();
+        }
+
+        if (protocol == ProxyProtocol.Trojan)
+        {
+            string trojanPassword = Uri.UnescapeDataString(uri.UserInfo ?? string.Empty);
+            Dictionary<string, string> query = ParseQueryString(uri.Query);
+
+            string GetQuery(string key, string fallback = "") =>
+                query.TryGetValue(key, out string? val) ? val : fallback;
+
+            string allowInsecRaw = GetQuery("allowInsecure");
+            if (string.IsNullOrEmpty(allowInsecRaw)) allowInsecRaw = GetQuery("insecure");
+            bool allowInsecure = allowInsecRaw == "1" || string.Equals(allowInsecRaw, "true", StringComparison.OrdinalIgnoreCase);
+
+            string sni = GetQuery("sni");
+            if (string.IsNullOrWhiteSpace(sni)) sni = GetQuery("peer");
+
+            var trojan = new TrojanSettings
+            {
+                Password = trojanPassword,
+                Flow = GetQuery("flow"),
+                Network = string.IsNullOrWhiteSpace(GetQuery("type")) ? "tcp" : GetQuery("type"),
+                HeaderType = string.IsNullOrWhiteSpace(GetQuery("headerType")) ? "none" : GetQuery("headerType"),
+                Security = string.IsNullOrWhiteSpace(GetQuery("security")) ? "tls" : GetQuery("security"),
+                Sni = sni,
+                Fingerprint = GetQuery("fp"),
+                PublicKey = GetQuery("pbk"),
+                ShortId = GetQuery("sid"),
+                SpiderX = GetQuery("spx"),
+                Alpn = GetQuery("alpn"),
+                AllowInsecure = allowInsecure,
+                Path = GetQuery("path"),
+                HostHeader = GetQuery("host"),
+                ServiceName = GetQuery("serviceName"),
+                Mode = GetQuery("mode")
+            };
+
+            if (!trojan.Validate(out error))
+            {
+                return false;
+            }
+
+            var trojanProfile = new ProxyProfile
+            {
+                Id = Guid.NewGuid(),
+                Protocol = ProxyProtocol.Trojan,
+                Host = host,
+                Port = port,
+                Trojan = trojan
+            };
+            trojanProfile.Name = string.IsNullOrEmpty(remark)
+                ? $"{trojanProfile.ProtocolDisplay} {trojanProfile.Host}:{trojanProfile.Port}"
+                : remark;
+
+            proxy = trojanProfile;
+            return true;
         }
 
         if (protocol == ProxyProtocol.Vless)
@@ -823,6 +1099,358 @@ public static class ProxyBatchParser
         }
         return -1;
     }
+
+    private static bool TryParseVmessLine(string line, bool allowXrayProtocols, out ProxyProfile? proxy, out string error)
+    {
+        proxy = null;
+        error = string.Empty;
+
+        if (!allowXrayProtocols)
+        {
+            error = "检测到 VMess 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+            return false;
+        }
+
+        string rest = line["vmess://".Length..].Trim();
+        if (string.IsNullOrEmpty(rest))
+        {
+            error = "VMess 链接内容为空";
+            return false;
+        }
+
+        // Standard V2RayN Base64 JSON format
+        if (TryDecodeBase64Utf8(rest, out string decodedJson) && decodedJson.TrimStart().StartsWith('{'))
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(decodedJson);
+                JsonElement root = doc.RootElement;
+
+                string GetStr(params string[] keys)
+                {
+                    foreach (string key in keys)
+                    {
+                        if (root.TryGetProperty(key, out JsonElement el))
+                        {
+                            return el.ValueKind switch
+                            {
+                                JsonValueKind.String => el.GetString()?.Trim() ?? string.Empty,
+                                JsonValueKind.Number => el.GetRawText(),
+                                JsonValueKind.True => "true",
+                                JsonValueKind.False => "false",
+                                _ => string.Empty
+                            };
+                        }
+                    }
+                    return string.Empty;
+                }
+
+                string host = NormalizeHost(GetStr("add", "address"));
+                if (string.IsNullOrWhiteSpace(host))
+                {
+                    error = "VMess 链接缺少服务器地址 (add)";
+                    return false;
+                }
+
+                string portRaw = GetStr("port");
+                if (!int.TryParse(portRaw, out int port) || port is < 1 or > 65535)
+                {
+                    error = $"VMess 链接端口号无效 '{portRaw}'";
+                    return false;
+                }
+
+                int aid = 0;
+                string aidRaw = GetStr("aid", "alterId");
+                if (!string.IsNullOrEmpty(aidRaw) && !int.TryParse(aidRaw, out aid))
+                {
+                    aid = 0;
+                }
+
+                string network = GetStr("net", "network");
+                if (string.IsNullOrWhiteSpace(network)) network = "tcp";
+                network = network.ToLowerInvariant();
+
+                string headerType = GetStr("type");
+                if (string.IsNullOrWhiteSpace(headerType)) headerType = "none";
+
+                string tlsRaw = GetStr("tls", "security").ToLowerInvariant();
+                string security = tlsRaw is "tls" ? "tls" : "none";
+
+                string pathVal = GetStr("path");
+                string serviceName = GetStr("serviceName");
+                string mode = GetStr("mode");
+                if (network == "grpc")
+                {
+                    if (string.IsNullOrWhiteSpace(serviceName))
+                    {
+                        serviceName = pathVal;
+                        pathVal = string.Empty;
+                    }
+                    if (string.IsNullOrWhiteSpace(mode) &&
+                        !string.Equals(headerType, "none", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mode = headerType;
+                    }
+                }
+
+                string allowInsecRaw = GetStr("allowInsecure", "insecure", "skip-cert-verify");
+                bool allowInsecure = allowInsecRaw == "1" || string.Equals(allowInsecRaw, "true", StringComparison.OrdinalIgnoreCase);
+
+                var vmess = new VmessSettings
+                {
+                    Uuid = GetStr("id", "uuid"),
+                    AlterId = Math.Max(0, aid),
+                    Cipher = string.IsNullOrWhiteSpace(GetStr("scy", "cipher")) ? "auto" : GetStr("scy", "cipher"),
+                    Network = network,
+                    HeaderType = headerType,
+                    Security = security,
+                    Sni = GetStr("sni"),
+                    Fingerprint = GetStr("fp", "fingerprint"),
+                    Alpn = GetStr("alpn"),
+                    AllowInsecure = allowInsecure,
+                    Path = pathVal,
+                    HostHeader = GetStr("host"),
+                    ServiceName = serviceName,
+                    Mode = mode
+                };
+
+                if (!vmess.Validate(out error))
+                {
+                    return false;
+                }
+
+                string remark = GetStr("ps", "name", "remark");
+                var profile = new ProxyProfile
+                {
+                    Id = Guid.NewGuid(),
+                    Protocol = ProxyProtocol.Vmess,
+                    Host = host,
+                    Port = port,
+                    Vmess = vmess
+                };
+                profile.Name = string.IsNullOrEmpty(remark)
+                    ? $"{profile.ProtocolDisplay} {profile.Host}:{profile.Port}"
+                    : remark;
+                proxy = profile;
+                return true;
+            }
+            catch (JsonException)
+            {
+                error = "VMess Base64 JSON 解析失败";
+                return false;
+            }
+        }
+
+        // URI-style fallback: vmess://uuid@host:port?security=tls&type=ws...#remark
+        if (rest.Contains('@') && Uri.TryCreate(line, UriKind.Absolute, out Uri? uri))
+        {
+            string host = NormalizeHost(uri.Host);
+            int port = uri.Port;
+            if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
+            {
+                error = "VMess URI 缺少有效地址或端口";
+                return false;
+            }
+
+            Dictionary<string, string> query = ParseQueryString(uri.Query);
+            string GetQuery(string key, string fallback = "") =>
+                query.TryGetValue(key, out string? val) ? val : fallback;
+
+            int aid = int.TryParse(GetQuery("aid", "0"), out int parsedAid) ? Math.Max(0, parsedAid) : 0;
+            string allowInsecRaw = GetQuery("allowInsecure");
+            if (string.IsNullOrEmpty(allowInsecRaw)) allowInsecRaw = GetQuery("insecure");
+            bool allowInsecure = allowInsecRaw == "1" || string.Equals(allowInsecRaw, "true", StringComparison.OrdinalIgnoreCase);
+
+            var vmess = new VmessSettings
+            {
+                Uuid = Uri.UnescapeDataString(uri.UserInfo ?? string.Empty).Trim(),
+                AlterId = aid,
+                Cipher = string.IsNullOrWhiteSpace(GetQuery("encryption")) ? (string.IsNullOrWhiteSpace(GetQuery("scy")) ? "auto" : GetQuery("scy")) : GetQuery("encryption"),
+                Network = string.IsNullOrWhiteSpace(GetQuery("type")) ? "tcp" : GetQuery("type"),
+                HeaderType = string.IsNullOrWhiteSpace(GetQuery("headerType")) ? "none" : GetQuery("headerType"),
+                Security = string.IsNullOrWhiteSpace(GetQuery("security")) ? "none" : GetQuery("security"),
+                Sni = GetQuery("sni"),
+                Fingerprint = GetQuery("fp"),
+                Alpn = GetQuery("alpn"),
+                AllowInsecure = allowInsecure,
+                Path = GetQuery("path"),
+                HostHeader = GetQuery("host"),
+                ServiceName = GetQuery("serviceName"),
+                Mode = GetQuery("mode")
+            };
+
+            if (!vmess.Validate(out error))
+            {
+                return false;
+            }
+
+            string remark = !string.IsNullOrEmpty(uri.Fragment) && uri.Fragment.Length > 1
+                ? Uri.UnescapeDataString(uri.Fragment[1..]).Trim()
+                : string.Empty;
+
+            var profile = new ProxyProfile
+            {
+                Id = Guid.NewGuid(),
+                Protocol = ProxyProtocol.Vmess,
+                Host = host,
+                Port = port,
+                Vmess = vmess
+            };
+            profile.Name = string.IsNullOrEmpty(remark)
+                ? $"{profile.ProtocolDisplay} {profile.Host}:{profile.Port}"
+                : remark;
+            proxy = profile;
+            return true;
+        }
+
+        error = "无效的 VMess 链接格式（期望 vmess://<Base64 JSON>）";
+        return false;
+    }
+
+    private static bool TryParseShadowsocksLine(string line, bool allowXrayProtocols, out ProxyProfile? proxy, out string error)
+    {
+        proxy = null;
+        error = string.Empty;
+
+        if (!allowXrayProtocols)
+        {
+            error = "检测到 Shadowsocks 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+            return false;
+        }
+
+        string rest = line["ss://".Length..].Trim();
+        string remark = string.Empty;
+        int hashIdx = rest.IndexOf('#');
+        if (hashIdx >= 0)
+        {
+            remark = Uri.UnescapeDataString(rest[(hashIdx + 1)..]).Trim();
+            rest = rest[..hashIdx];
+        }
+
+        string queryStr = string.Empty;
+        int queryIdx = rest.IndexOf('?');
+        if (queryIdx >= 0)
+        {
+            queryStr = rest[queryIdx..];
+            rest = rest[..queryIdx];
+        }
+
+        // SIP002: ss://userinfo@host:port[/?query][#remark]
+        int atIdx = rest.LastIndexOf('@');
+        string userInfoPart;
+        string endpointPart;
+
+        if (atIdx >= 0)
+        {
+            userInfoPart = rest[..atIdx];
+            endpointPart = rest[(atIdx + 1)..].TrimEnd('/');
+            if (TryDecodeBase64Utf8(Uri.UnescapeDataString(userInfoPart), out string decodedUserInfo) &&
+                decodedUserInfo.Contains(':'))
+            {
+                userInfoPart = decodedUserInfo;
+            }
+            else
+            {
+                userInfoPart = Uri.UnescapeDataString(userInfoPart);
+            }
+        }
+        else
+        {
+            // Legacy Base64: ss://base64(method:password@host:port)[#remark]
+            string trimmedLegacy = rest.TrimEnd('/');
+            if (!TryDecodeBase64Utf8(trimmedLegacy, out string decodedLegacy))
+            {
+                error = "无效的 Shadowsocks (ss://) 链接格式";
+                return false;
+            }
+
+            int legacyAt = decodedLegacy.LastIndexOf('@');
+            if (legacyAt < 0)
+            {
+                error = "无效的 Shadowsocks (ss://) 链接：缺少 '@'";
+                return false;
+            }
+
+            userInfoPart = decodedLegacy[..legacyAt];
+            endpointPart = decodedLegacy[(legacyAt + 1)..].Trim();
+        }
+
+        int firstColon = userInfoPart.IndexOf(':');
+        if (firstColon <= 0)
+        {
+            error = "Shadowsocks 链接缺少加密方式或密码 (method:password)";
+            return false;
+        }
+
+        string method = userInfoPart[..firstColon].Trim().ToLowerInvariant();
+        string password = userInfoPart[(firstColon + 1)..];
+
+        if (!TryParseHostAndPort(endpointPart, out string host, out int port, out error))
+        {
+            return false;
+        }
+
+        Dictionary<string, string> query = ParseQueryString(queryStr);
+        string uotRaw = query.TryGetValue("uot", out string? uVal) ? uVal : string.Empty;
+        bool uot = uotRaw == "1" || string.Equals(uotRaw, "true", StringComparison.OrdinalIgnoreCase);
+        string plugin = query.TryGetValue("plugin", out string? pVal) ? pVal.Trim() : string.Empty;
+
+        var ss = new ShadowsocksSettings
+        {
+            Method = method,
+            Password = password,
+            Uot = uot,
+            UotVersion = 2,
+            Plugin = plugin
+        };
+
+        if (!ss.Validate(out error))
+        {
+            return false;
+        }
+
+        var profile = new ProxyProfile
+        {
+            Id = Guid.NewGuid(),
+            Protocol = ProxyProtocol.Shadowsocks,
+            Host = host,
+            Port = port,
+            Shadowsocks = ss
+        };
+        profile.Name = string.IsNullOrEmpty(remark)
+            ? $"{profile.ProtocolDisplay} {profile.Host}:{profile.Port}"
+            : remark;
+        proxy = profile;
+        return true;
+    }
+
+    private static bool TryDecodeBase64Utf8(string raw, out string decoded)
+    {
+        decoded = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        try
+        {
+            string normalized = raw.Trim().Replace('-', '+').Replace('_', '/');
+            int mod = normalized.Length % 4;
+            if (mod == 1) return false;
+            if (mod > 0) normalized = normalized.PadRight(normalized.Length + (4 - mod), '=');
+
+            byte[] bytes = Convert.FromBase64String(normalized);
+            decoded = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string EncodeBase64UrlNoPad(string text) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(text))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
 
     private static bool TryDecodeBase64UserPass(string raw, out string user, out string pass)
     {

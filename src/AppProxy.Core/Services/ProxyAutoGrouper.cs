@@ -168,7 +168,7 @@ public static class ProxyAutoGrouper
     }
 
     private static string GetProtocolLabel(ProxyProfile proxy) =>
-        proxy.HasSecurityBadge ? $"VLESS ({proxy.SecurityBadgeText})" : proxy.ProtocolDisplay;
+        proxy.HasSecurityBadge ? $"{proxy.ProtocolDisplay} ({proxy.SecurityBadgeText})" : proxy.ProtocolDisplay;
 
     private static string? InferRegion(ProxyProfile proxy)
     {
@@ -186,7 +186,7 @@ public static class ProxyAutoGrouper
         }
 
         return MatchRegion(exitCountry) ?? MatchRegion(proxy.Name) ??
-               MatchRegion(proxy.Host) ?? MatchRegion(proxy.Vless?.Sni);
+               MatchRegion(proxy.Host) ?? MatchRegion(proxy.GetSniForRegionInference());
     }
 
     private static string? MatchRegion(string? text)

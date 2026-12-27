@@ -60,6 +60,30 @@ public static class ProxySecurityPolicyAdvisor
             Title: "VLESS 加密隧道",
             Detail: "全程加密传输，已开启远程 DNS (Fake-IP)、子进程继承、系统代理隔离与 Xray XUDP 全协议 UDP 代理（含 QUIC/DNS）。",
             ShortSummary: "Fake-IP + VLESS XUDP 加密"),
+        { Protocol: ProxyProtocol.Trojan } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
+            Title: "Trojan 加密隧道",
+            Detail: "全程加密传输，已开启远程 DNS (Fake-IP)、子进程继承、系统代理隔离与 Trojan 原生加密 UDP 转发（含 QUIC/DNS）。",
+            ShortSummary: "Fake-IP + Trojan 加密 UDP"),
+        { Protocol: ProxyProtocol.Vmess } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
+            Title: "VMess 加密隧道",
+            Detail: "全程加密传输，已开启远程 DNS (Fake-IP)、子进程继承、系统代理隔离与 VMess 加密 UDP 转发（含 QUIC/DNS）。",
+            ShortSummary: "Fake-IP + VMess 加密 UDP"),
+        { Protocol: ProxyProtocol.Shadowsocks, Shadowsocks.Uot: true } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Safe,
+            Title: "Shadowsocks (UoT 加密隧道)",
+            Detail: "已启用 UDP over TCP (UoT)，TCP 与 UDP 均经加密 TCP 隧道转发并兼容全局 TUN 绕过。",
+            ShortSummary: "Fake-IP + SS UoT 加密 UDP"),
+        { Protocol: ProxyProtocol.Shadowsocks } => new(
+            RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
+            EnableUdpProxy: false, BlockPublicUdp: true, Severity: ProxySecuritySeverity.Info,
+            Title: "Shadowsocks（未启用 UoT）",
+            Detail: "默认仅通过 TCP 链路绕过全局 TUN；已自动开启远程 DNS 与「严格阻断公网 UDP」。如需转发 UDP，请在节点中启用 UoT。",
+            ShortSummary: "Fake-IP + 阻断公网 UDP（可开 UoT）"),
         { Protocol: ProxyProtocol.Socks5, Host: var host } when IsLoopbackHost(host) => new(
             RemoteDns: true, BypassLan: true, InjectChildren: true, IgnoreSystemProxy: true,
             EnableUdpProxy: true, BlockPublicUdp: false, Severity: ProxySecuritySeverity.Info,

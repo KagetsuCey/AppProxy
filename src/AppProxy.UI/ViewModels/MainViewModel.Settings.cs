@@ -264,7 +264,7 @@ public partial class MainViewModel
                 XrayCoreVersionShort = "未配置";
                 XrayCoreBadgeText = "未配置";
                 XrayCoreHeadline = "未配置 Xray-core 内核（当前仅开放原生 SOCKS5 / HTTP / HTTPS）";
-                XrayCoreDetailText = $"默认内核路径: {defaultPath}（点击上方「一键下载」或浏览指定 xray.exe 后可解锁 VLESS / REALITY）";
+                XrayCoreDetailText = $"默认内核路径: {defaultPath}（点击上方「一键下载」或浏览指定 xray.exe 后可解锁 VLESS / REALITY / Trojan / VMess / Shadowsocks）";
                 XrayCoreStatusText = $"未检测到 Xray-core（默认路径 {defaultPath} 不存在），当前仅开放原生 SOCKS5 / HTTP / HTTPS";
             }
             else

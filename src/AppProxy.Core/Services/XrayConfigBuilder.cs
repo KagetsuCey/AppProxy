@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
@@ -11,14 +12,15 @@ public sealed record XrayInboundMapping(
     ProxyProfile Proxy);
 
 /// <summary>
-/// Builds minimal, in-memory Xray-core JSON configurations for VLESS / REALITY / TLS outbounds
+/// Builds minimal, in-memory Xray-core JSON configurations for VLESS / Trojan / VMess / Shadowsocks outbounds
 /// with optional dialerProxy chaining into AppProxy's physical-NIC direct SOCKS5 listener.
 /// </summary>
 public static class XrayConfigBuilder
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        WriteIndented = false
+        WriteIndented = false,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver()
     };
 
     public static string BuildSingleProxyConfigJson(
@@ -32,7 +34,15 @@ public static class XrayConfigBuilder
         bool enableUdp = false)
     {
         ArgumentNullException.ThrowIfNull(proxy);
-        var mapping = new XrayInboundMapping(localSocksPort, "socks-in-0", "vless-out-0", proxy);
+        string outboundTag = proxy.Protocol switch
+        {
+            ProxyProtocol.Vless => "vless-out-0",
+            ProxyProtocol.Trojan => "trojan-out-0",
+            ProxyProtocol.Vmess => "vmess-out-0",
+            ProxyProtocol.Shadowsocks => "ss-out-0",
+            _ => "xray-out-0"
+        };
+        var mapping = new XrayInboundMapping(localSocksPort, "socks-in-0", outboundTag, proxy);
         return BuildMultiProxyConfigJson(
             [mapping],
             socksUser,
@@ -67,7 +77,7 @@ public static class XrayConfigBuilder
         foreach (XrayInboundMapping m in mappings)
         {
             inbounds.Add(BuildSocksInbound(m.LocalPort, m.InboundTag, socksUser, socksPass, enableUdp));
-            outbounds.Add(BuildVlessOutbound(m.OutboundTag, m.Proxy, usePhysicalDialer ? physicalDialerTag : null, enableUdp));
+            outbounds.Add(BuildOutbound(m.OutboundTag, m.Proxy, usePhysicalDialer ? physicalDialerTag : null, enableUdp));
             rules.Add(new JsonObject
             {
                 ["type"] = "field",
@@ -147,6 +157,16 @@ public static class XrayConfigBuilder
         };
     }
 
+    private static JsonObject BuildOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag, bool enableUdp) =>
+        proxy.Protocol switch
+        {
+            ProxyProtocol.Vless => BuildVlessOutbound(tag, proxy, dialerProxyTag, enableUdp),
+            ProxyProtocol.Trojan => BuildTrojanOutbound(tag, proxy, dialerProxyTag),
+            ProxyProtocol.Vmess => BuildVmessOutbound(tag, proxy, dialerProxyTag),
+            ProxyProtocol.Shadowsocks => BuildShadowsocksOutbound(tag, proxy, dialerProxyTag),
+            _ => throw new InvalidOperationException($"Proxy '{proxy.Name}' ({proxy.Protocol}) does not use Xray-core.")
+        };
+
     private static JsonObject BuildVlessOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag, bool enableUdp)
     {
         if (proxy.Protocol != ProxyProtocol.Vless || proxy.Vless is null)
@@ -170,70 +190,23 @@ public static class XrayConfigBuilder
             userObj["flow"] = v.Flow.Trim();
         }
 
-        string network = v.NormalizedNetwork;
-        string security = v.NormalizedSecurity;
-
-        var streamSettings = new JsonObject
-        {
-            ["network"] = network,
-            ["security"] = security
-        };
-
-        if (security == "reality")
-        {
-            var realityObj = new JsonObject
-            {
-                ["show"] = false,
-                ["fingerprint"] = string.IsNullOrWhiteSpace(v.Fingerprint) ? "chrome" : v.Fingerprint.Trim(),
-                ["serverName"] = v.Sni.Trim(),
-                ["publicKey"] = v.PublicKey.Trim(),
-                ["shortId"] = v.ShortId.Trim(),
-                ["spiderX"] = string.IsNullOrEmpty(v.SpiderX) ? string.Empty : v.SpiderX.Trim()
-            };
-            streamSettings["realitySettings"] = realityObj;
-        }
-        else if (security == "tls")
-        {
-            var tlsObj = new JsonObject
-            {
-                ["allowInsecure"] = v.AllowInsecure
-            };
-            if (!string.IsNullOrWhiteSpace(v.Sni))
-            {
-                tlsObj["serverName"] = v.Sni.Trim();
-            }
-            else if (!string.IsNullOrWhiteSpace(proxy.Host))
-            {
-                tlsObj["serverName"] = proxy.Host.Trim();
-            }
-            if (!string.IsNullOrWhiteSpace(v.Fingerprint))
-            {
-                tlsObj["fingerprint"] = v.Fingerprint.Trim();
-            }
-            if (!string.IsNullOrWhiteSpace(v.Alpn))
-            {
-                var alpnArray = new JsonArray();
-                foreach (string item in v.Alpn.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    alpnArray.Add(item);
-                }
-                if (alpnArray.Count > 0)
-                {
-                    tlsObj["alpn"] = alpnArray;
-                }
-            }
-            streamSettings["tlsSettings"] = tlsObj;
-        }
-
-        ApplyTransportSettings(streamSettings, network, v);
-
-        if (!string.IsNullOrWhiteSpace(dialerProxyTag))
-        {
-            streamSettings["sockopt"] = new JsonObject
-            {
-                ["dialerProxy"] = dialerProxyTag
-            };
-        }
+        JsonObject streamSettings = BuildStreamSettings(
+            proxy.Host,
+            v.NormalizedNetwork,
+            v.NormalizedSecurity,
+            v.Sni,
+            v.Fingerprint,
+            v.PublicKey,
+            v.ShortId,
+            v.SpiderX,
+            v.Alpn,
+            v.AllowInsecure,
+            v.Path,
+            v.HostHeader,
+            v.ServiceName,
+            v.Mode,
+            v.HeaderType,
+            dialerProxyTag);
 
         var outbound = new JsonObject
         {
@@ -268,20 +241,271 @@ public static class XrayConfigBuilder
         return outbound;
     }
 
-    private static void ApplyTransportSettings(JsonObject streamSettings, string network, VlessSettings v)
+    private static JsonObject BuildTrojanOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    {
+        if (proxy.Protocol != ProxyProtocol.Trojan || proxy.Trojan is null)
+        {
+            throw new InvalidOperationException($"Proxy '{proxy.Name}' is not a valid Trojan profile.");
+        }
+
+        TrojanSettings t = proxy.Trojan;
+        if (!t.Validate(out string validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
+        var serverObj = new JsonObject
+        {
+            ["address"] = proxy.Host.Trim(),
+            ["port"] = proxy.Port,
+            ["password"] = t.Password
+        };
+        if (!string.IsNullOrWhiteSpace(t.Flow))
+        {
+            serverObj["flow"] = t.Flow.Trim();
+        }
+
+        JsonObject streamSettings = BuildStreamSettings(
+            proxy.Host,
+            t.NormalizedNetwork,
+            t.NormalizedSecurity,
+            t.Sni,
+            t.Fingerprint,
+            t.PublicKey,
+            t.ShortId,
+            t.SpiderX,
+            t.Alpn,
+            t.AllowInsecure,
+            t.Path,
+            t.HostHeader,
+            t.ServiceName,
+            t.Mode,
+            t.HeaderType,
+            dialerProxyTag);
+
+        return new JsonObject
+        {
+            ["tag"] = tag,
+            ["protocol"] = "trojan",
+            ["settings"] = new JsonObject
+            {
+                ["servers"] = new JsonArray { serverObj }
+            },
+            ["streamSettings"] = streamSettings
+        };
+    }
+
+    private static JsonObject BuildVmessOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    {
+        if (proxy.Protocol != ProxyProtocol.Vmess || proxy.Vmess is null)
+        {
+            throw new InvalidOperationException($"Proxy '{proxy.Name}' is not a valid VMess profile.");
+        }
+
+        VmessSettings v = proxy.Vmess;
+        if (!v.Validate(out string validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
+        var userObj = new JsonObject
+        {
+            ["id"] = v.Uuid.Trim(),
+            ["alterId"] = v.AlterId,
+            ["security"] = v.NormalizedCipher
+        };
+
+        JsonObject streamSettings = BuildStreamSettings(
+            proxy.Host,
+            v.NormalizedNetwork,
+            v.NormalizedSecurity,
+            v.Sni,
+            v.Fingerprint,
+            publicKey: string.Empty,
+            shortId: string.Empty,
+            spiderX: string.Empty,
+            v.Alpn,
+            v.AllowInsecure,
+            v.Path,
+            v.HostHeader,
+            v.ServiceName,
+            v.Mode,
+            v.HeaderType,
+            dialerProxyTag);
+
+        return new JsonObject
+        {
+            ["tag"] = tag,
+            ["protocol"] = "vmess",
+            ["settings"] = new JsonObject
+            {
+                ["vnext"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["address"] = proxy.Host.Trim(),
+                        ["port"] = proxy.Port,
+                        ["users"] = new JsonArray { userObj }
+                    }
+                }
+            },
+            ["streamSettings"] = streamSettings
+        };
+    }
+
+    private static JsonObject BuildShadowsocksOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    {
+        if (proxy.Protocol != ProxyProtocol.Shadowsocks || proxy.Shadowsocks is null)
+        {
+            throw new InvalidOperationException($"Proxy '{proxy.Name}' is not a valid Shadowsocks profile.");
+        }
+
+        ShadowsocksSettings s = proxy.Shadowsocks;
+        if (!s.Validate(out string validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
+        var serverObj = new JsonObject
+        {
+            ["address"] = proxy.Host.Trim(),
+            ["port"] = proxy.Port,
+            ["method"] = s.NormalizedMethod,
+            ["password"] = s.Password
+        };
+        if (s.Uot)
+        {
+            serverObj["uot"] = true;
+            serverObj["UoTVersion"] = s.UotVersion > 0 ? s.UotVersion : 2;
+        }
+
+        var outbound = new JsonObject
+        {
+            ["tag"] = tag,
+            ["protocol"] = "shadowsocks",
+            ["settings"] = new JsonObject
+            {
+                ["servers"] = new JsonArray { serverObj }
+            }
+        };
+
+        if (!string.IsNullOrWhiteSpace(dialerProxyTag))
+        {
+            outbound["streamSettings"] = new JsonObject
+            {
+                ["sockopt"] = new JsonObject
+                {
+                    ["dialerProxy"] = dialerProxyTag
+                }
+            };
+        }
+
+        return outbound;
+    }
+
+    private static JsonObject BuildStreamSettings(
+        string proxyHost,
+        string network,
+        string security,
+        string sni,
+        string fingerprint,
+        string publicKey,
+        string shortId,
+        string spiderX,
+        string alpn,
+        bool allowInsecure,
+        string path,
+        string hostHeader,
+        string serviceName,
+        string mode,
+        string headerType,
+        string? dialerProxyTag)
+    {
+        var streamSettings = new JsonObject
+        {
+            ["network"] = network,
+            ["security"] = security
+        };
+
+        if (security == "reality")
+        {
+            streamSettings["realitySettings"] = new JsonObject
+            {
+                ["show"] = false,
+                ["fingerprint"] = string.IsNullOrWhiteSpace(fingerprint) ? "chrome" : fingerprint.Trim(),
+                ["serverName"] = sni.Trim(),
+                ["publicKey"] = publicKey.Trim(),
+                ["shortId"] = shortId.Trim(),
+                ["spiderX"] = string.IsNullOrEmpty(spiderX) ? string.Empty : spiderX.Trim()
+            };
+        }
+        else if (security == "tls")
+        {
+            var tlsObj = new JsonObject
+            {
+                ["allowInsecure"] = allowInsecure
+            };
+            if (!string.IsNullOrWhiteSpace(sni))
+            {
+                tlsObj["serverName"] = sni.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(proxyHost))
+            {
+                tlsObj["serverName"] = proxyHost.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(fingerprint))
+            {
+                tlsObj["fingerprint"] = fingerprint.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(alpn))
+            {
+                var alpnArray = new JsonArray();
+                foreach (string item in alpn.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    alpnArray.Add(item);
+                }
+                if (alpnArray.Count > 0)
+                {
+                    tlsObj["alpn"] = alpnArray;
+                }
+            }
+            streamSettings["tlsSettings"] = tlsObj;
+        }
+
+        ApplyTransportSettings(streamSettings, network, path, hostHeader, serviceName, mode, headerType);
+
+        if (!string.IsNullOrWhiteSpace(dialerProxyTag))
+        {
+            streamSettings["sockopt"] = new JsonObject
+            {
+                ["dialerProxy"] = dialerProxyTag
+            };
+        }
+
+        return streamSettings;
+    }
+
+    private static void ApplyTransportSettings(
+        JsonObject streamSettings,
+        string network,
+        string path,
+        string hostHeader,
+        string serviceName,
+        string mode,
+        string headerType)
     {
         switch (network)
         {
             case "ws":
             {
                 var wsObj = new JsonObject();
-                if (!string.IsNullOrWhiteSpace(v.Path))
+                if (!string.IsNullOrWhiteSpace(path))
                 {
-                    wsObj["path"] = v.Path.Trim();
+                    wsObj["path"] = path.Trim();
                 }
-                if (!string.IsNullOrWhiteSpace(v.HostHeader))
+                if (!string.IsNullOrWhiteSpace(hostHeader))
                 {
-                    wsObj["host"] = v.HostHeader.Trim();
+                    wsObj["host"] = hostHeader.Trim();
                 }
                 streamSettings["wsSettings"] = wsObj;
                 break;
@@ -289,11 +513,11 @@ public static class XrayConfigBuilder
             case "grpc":
             {
                 var grpcObj = new JsonObject();
-                if (!string.IsNullOrWhiteSpace(v.ServiceName))
+                if (!string.IsNullOrWhiteSpace(serviceName))
                 {
-                    grpcObj["serviceName"] = v.ServiceName.Trim();
+                    grpcObj["serviceName"] = serviceName.Trim();
                 }
-                if (string.Equals(v.Mode?.Trim(), "multi", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(mode?.Trim(), "multi", StringComparison.OrdinalIgnoreCase))
                 {
                     grpcObj["multiMode"] = true;
                 }
@@ -303,13 +527,13 @@ public static class XrayConfigBuilder
             case "httpupgrade":
             {
                 var huObj = new JsonObject();
-                if (!string.IsNullOrWhiteSpace(v.Path))
+                if (!string.IsNullOrWhiteSpace(path))
                 {
-                    huObj["path"] = v.Path.Trim();
+                    huObj["path"] = path.Trim();
                 }
-                if (!string.IsNullOrWhiteSpace(v.HostHeader))
+                if (!string.IsNullOrWhiteSpace(hostHeader))
                 {
-                    huObj["host"] = v.HostHeader.Trim();
+                    huObj["host"] = hostHeader.Trim();
                 }
                 streamSettings["httpupgradeSettings"] = huObj;
                 break;
@@ -318,36 +542,59 @@ public static class XrayConfigBuilder
             case "splithttp":
             {
                 var xhttpObj = new JsonObject();
-                if (!string.IsNullOrWhiteSpace(v.Path))
+                if (!string.IsNullOrWhiteSpace(path))
                 {
-                    xhttpObj["path"] = v.Path.Trim();
+                    xhttpObj["path"] = path.Trim();
                 }
-                if (!string.IsNullOrWhiteSpace(v.HostHeader))
+                if (!string.IsNullOrWhiteSpace(hostHeader))
                 {
-                    xhttpObj["host"] = v.HostHeader.Trim();
+                    xhttpObj["host"] = hostHeader.Trim();
                 }
-                if (!string.IsNullOrWhiteSpace(v.Mode))
+                if (!string.IsNullOrWhiteSpace(mode))
                 {
-                    xhttpObj["mode"] = v.Mode.Trim();
+                    xhttpObj["mode"] = mode.Trim();
                 }
                 streamSettings["xhttpSettings"] = xhttpObj;
+                break;
+            }
+            case "h2":
+            case "http":
+            {
+                var httpObj = new JsonObject();
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    httpObj["path"] = path.Trim();
+                }
+                if (!string.IsNullOrWhiteSpace(hostHeader))
+                {
+                    var hostArray = new JsonArray();
+                    foreach (string item in hostHeader.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        hostArray.Add(item);
+                    }
+                    if (hostArray.Count > 0)
+                    {
+                        httpObj["host"] = hostArray;
+                    }
+                }
+                streamSettings["httpSettings"] = httpObj;
                 break;
             }
             case "tcp":
             case "raw":
             {
-                if (string.Equals(v.HeaderType?.Trim(), "http", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(headerType?.Trim(), "http", StringComparison.OrdinalIgnoreCase))
                 {
                     var headerReq = new JsonObject();
-                    if (!string.IsNullOrWhiteSpace(v.Path))
+                    if (!string.IsNullOrWhiteSpace(path))
                     {
-                        headerReq["path"] = new JsonArray(v.Path.Trim());
+                        headerReq["path"] = new JsonArray(path.Trim());
                     }
-                    if (!string.IsNullOrWhiteSpace(v.HostHeader))
+                    if (!string.IsNullOrWhiteSpace(hostHeader))
                     {
                         headerReq["headers"] = new JsonObject
                         {
-                            ["Host"] = new JsonArray(v.HostHeader.Trim())
+                            ["Host"] = new JsonArray(hostHeader.Trim())
                         };
                     }
                     streamSettings["tcpSettings"] = new JsonObject

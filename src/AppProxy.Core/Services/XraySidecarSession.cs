@@ -144,7 +144,8 @@ public sealed class XraySidecarSession : IDisposable
         {
             ProxyProfile orig = proxies[i];
             int port = allocatedPorts[i];
-            mappings.Add(new XrayInboundMapping(port, $"socks-in-{i}", $"vless-out-{i}", orig));
+            string outboundTag = orig.Protocol == ProxyProtocol.Vless ? $"vless-out-{i}" : $"xray-out-{i}";
+            mappings.Add(new XrayInboundMapping(port, $"socks-in-{i}", outboundTag, orig));
             localProfiles[orig.Id] = new ProxyProfile
             {
                 Id = orig.Id,

@@ -238,7 +238,7 @@
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="Xray-core 托管内核 (可选 · 支持 VLESS / REALITY)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="Xray-core 托管内核 (可选 · 支持 VLESS / Trojan / VMess / SS)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     <Border Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
                                         <Border.Style>
                                             <Style TargetType="Border">
@@ -273,7 +273,7 @@
                                         </TextBlock>
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="未配置时仅开放原生 SOCKS5 / HTTP / HTTPS；配置或一键下载 xray.exe 后可解锁 VLESS + REALITY / TLS 节点并继承全局 TUN 绕过"
+                                <TextBlock Text="未配置时仅开放原生 SOCKS5 / HTTP / HTTPS；配置或一键下载 xray.exe 后可解锁 VLESS (REALITY / TLS)、Trojan、VMess 与 Shadowsocks (SS-2022) 节点并继承全局 TUN 绕过"
                                            FontSize="12"
                                            Margin="0,2,0,0"
                                            TextWrapping="Wrap"
@@ -320,7 +320,7 @@
                                       DisplayMemberPath="DisplayName"
                                       SelectedValuePath="Id"
                                       SelectedValue="{Binding XrayDownloadProxyId, Mode=TwoWay}"
-                                      ToolTip="可选直连或已有代理节点下载 Xray-core；安装后还可使用 VLESS 节点更新。">
+                                      ToolTip="可选直连或已有代理节点下载 Xray-core；安装后还可使用 VLESS / Trojan / VMess / SS 节点更新。">
                                 <ComboBox.Style>
                                     <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
                                         <Style.Triggers>

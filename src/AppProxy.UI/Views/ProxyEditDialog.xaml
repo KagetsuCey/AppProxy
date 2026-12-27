@@ -11,7 +11,7 @@
                  WindowStartupLocation="CenterOwner"
                  ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica"
-                 Icon="pack://application:,,,/Assets/AppProxy.ico">
+                 Icon="pack://application:,,,/AppProxy.UI;component/Assets/AppProxy.ico">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -59,7 +59,7 @@
                         BorderThickness="1"
                         BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
                         Background="{DynamicResource SemanticWarningBgBrush}">
-                    <TextBlock Text="当前未配置 Xray-core 内核，此 VLESS 节点暂时无法测速、查出口或用于启动应用。请前往「系统设置 → Xray-core 托管内核」指定 xray.exe 或一键下载。"
+                    <TextBlock Text="当前未配置 Xray-core 内核，此节点暂时无法测速、查出口或用于启动应用。请前往「系统设置 → Xray-core 托管内核」指定 xray.exe 或一键下载。"
                                FontSize="11.5"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource SemanticWarningBrush}" />
@@ -110,7 +110,7 @@
                                         Grid.Column="0"
                                         FontFamily="Consolas"
                                         FontSize="11.5"
-                                        PlaceholderText="直接粘贴 socks5://、http(s)://、vless:// 或 host:port:user:pass 自动填充..."
+                                        PlaceholderText="直接粘贴 socks5://、http(s)://、vless://、trojan://、vmess://、ss:// 或 host:port:user:pass..."
                                         KeyDown="OnQuickLinkKeyDown" />
                             <ui:Button Grid.Column="2"
                                        Content="解析填充"
@@ -154,6 +154,9 @@
                             <ComboBoxItem Content="HTTP (CONNECT)" Tag="Http" />
                             <ComboBoxItem Content="HTTPS (TLS CONNECT)" Tag="Https" />
                             <ComboBoxItem x:Name="VlessProtocolItem" Content="VLESS (Xray-core)" Tag="Vless" />
+                            <ComboBoxItem x:Name="TrojanProtocolItem" Content="Trojan (Xray-core)" Tag="Trojan" />
+                            <ComboBoxItem x:Name="VmessProtocolItem" Content="VMess (Xray-core)" Tag="Vmess" />
+                            <ComboBoxItem x:Name="ShadowsocksProtocolItem" Content="Shadowsocks (Xray-core)" Tag="Shadowsocks" />
                         </ComboBox>
                     </StackPanel>
                 </Border>
@@ -194,16 +197,60 @@
                             <ui:PasswordBox x:Name="PasswordInput" PlaceholderText="可选" />
                         </StackPanel>
 
-                        <!-- VLESS / REALITY Panel -->
+                        <!-- Xray Stream Panel (VLESS / Trojan / VMess) -->
                         <StackPanel x:Name="VlessSettingsPanel" Visibility="Collapsed">
-                            <TextBlock Text="VLESS / 传输安全参数"
+                            <TextBlock x:Name="XrayPanelHeaderText"
+                                       Text="VLESS / 传输安全参数"
                                        FontSize="12"
                                        FontWeight="SemiBold"
                                        Margin="0,0,0,10"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 
-                            <TextBlock Text="UUID (id)" FontWeight="SemiBold" Margin="0,0,0,4" />
-                            <ui:TextBox x:Name="VlessUuidBox" PlaceholderText="例如: 6611d690-5e50-403e-9a90-e1877a69e350" Margin="0,0,0,10" />
+                            <!-- VLESS Identity -->
+                            <StackPanel x:Name="VlessIdentityPanel">
+                                <TextBlock Text="UUID (id)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <ui:TextBox x:Name="VlessUuidBox" PlaceholderText="例如: 6611d690-5e50-403e-9a90-e1877a69e350" Margin="0,0,0,10" />
+                            </StackPanel>
+
+                            <!-- Trojan Identity -->
+                            <StackPanel x:Name="TrojanIdentityPanel" Visibility="Collapsed">
+                                <TextBlock Text="密码 (password)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <ui:PasswordBox x:Name="TrojanPasswordInput" PlaceholderText="Trojan 认证密码" Margin="0,0,0,10" />
+
+                                <TextBlock Text="流控 (flow，可选)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <ComboBox x:Name="TrojanFlowCombo" IsEditable="True" Margin="0,0,0,10">
+                                    <ComboBoxItem Content="" />
+                                    <ComboBoxItem Content="xtls-rprx-vision" />
+                                </ComboBox>
+                            </StackPanel>
+
+                            <!-- VMess Identity -->
+                            <StackPanel x:Name="VmessIdentityPanel" Visibility="Collapsed">
+                                <TextBlock Text="UUID (id)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <ui:TextBox x:Name="VmessUuidBox" PlaceholderText="例如: 6611d690-5e50-403e-9a90-e1877a69e350" Margin="0,0,0,10" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="AlterId (aid)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ui:TextBox x:Name="VmessAlterIdBox" PlaceholderText="0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="加密方式 (security)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="VmessCipherCombo" IsEditable="True">
+                                            <ComboBoxItem Content="auto" />
+                                            <ComboBoxItem Content="aes-128-gcm" />
+                                            <ComboBoxItem Content="chacha20-poly1305" />
+                                            <ComboBoxItem Content="none" />
+                                            <ComboBoxItem Content="zero" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
 
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
@@ -219,19 +266,20 @@
                                         <ComboBoxItem Content="grpc" Tag="grpc" />
                                         <ComboBoxItem Content="httpupgrade" Tag="httpupgrade" />
                                         <ComboBoxItem Content="xhttp" Tag="xhttp" />
+                                        <ComboBoxItem Content="h2" Tag="h2" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
                                     <TextBlock Text="传输安全 (security)" FontWeight="SemiBold" Margin="0,0,0,4" />
                                     <ComboBox x:Name="VlessSecurityCombo" SelectionChanged="OnVlessOptionChanged">
-                                        <ComboBoxItem Content="reality" Tag="reality" />
+                                        <ComboBoxItem x:Name="SecurityRealityItem" Content="reality" Tag="reality" />
                                         <ComboBoxItem Content="tls" Tag="tls" />
                                         <ComboBoxItem Content="none" Tag="none" />
                                     </ComboBox>
                                 </StackPanel>
                             </Grid>
 
-                            <Grid Margin="0,0,0,10">
+                            <Grid x:Name="VlessFlowEncryptionRow" Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="12" />
@@ -355,6 +403,33 @@
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
+                        </StackPanel>
+
+                        <!-- Shadowsocks / SS-2022 Panel -->
+                        <StackPanel x:Name="ShadowsocksSettingsPanel" Visibility="Collapsed">
+                            <TextBlock Text="Shadowsocks / SS-2022 参数"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,10"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                            <TextBlock Text="加密方式 (method)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ComboBox x:Name="SsMethodCombo" IsEditable="True" Margin="0,0,0,10">
+                                <ComboBoxItem Content="2022-blake3-aes-128-gcm" />
+                                <ComboBoxItem Content="2022-blake3-aes-256-gcm" />
+                                <ComboBoxItem Content="2022-blake3-chacha20-poly1305" />
+                                <ComboBoxItem Content="aes-256-gcm" />
+                                <ComboBoxItem Content="aes-128-gcm" />
+                                <ComboBoxItem Content="chacha20-ietf-poly1305" />
+                                <ComboBoxItem Content="xchacha20-ietf-poly1305" />
+                            </ComboBox>
+
+                            <TextBlock Text="密码 (password)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ui:PasswordBox x:Name="SsPasswordInput" PlaceholderText="AEAD 密码或 SS-2022 Base64 密钥" Margin="0,0,0,10" />
+
+                            <CheckBox x:Name="SsUotCheck"
+                                      Content="启用 UDP over TCP (UoT)"
+                                      ToolTip="将 UDP 流量封装在 TCP 隧道中传输，兼容全局 TUN 绕过且不要求服务端开放额外 UDP 穿透" />
                         </StackPanel>
                     </StackPanel>
                 </Border>
