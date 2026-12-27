@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AppProxy.Core.Services;
 
 namespace AppProxy.Core.Models;
 
@@ -54,13 +55,13 @@ public sealed class VmessSettings
     {
         if (string.IsNullOrWhiteSpace(Uuid))
         {
-            error = "VMess 节点缺少 UUID (id)";
+            error = AppLocalization.T("VMess 节点缺少 UUID (id)", "VMess node is missing UUID (id)");
             return false;
         }
 
         if (AlterId < 0)
         {
-            error = "VMess AlterId (aid) 不能为负数";
+            error = AppLocalization.T("VMess AlterId (aid) 不能为负数", "VMess AlterId (aid) cannot be negative");
             return false;
         }
 

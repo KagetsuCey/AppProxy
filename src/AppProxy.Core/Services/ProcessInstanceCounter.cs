@@ -404,10 +404,16 @@ public static class ProcessInstanceCounter
                 ? appDisplayName.Trim()
                 : Path.GetFileName(exePath);
             string reason = !string.IsNullOrWhiteSpace(profileDirScope)
-                ? $"无法启动「{displayName}」：该账户数据目录当前已有 {runningCount} 个实例正在运行，" +
-                  $"启动后实例数 ({projectedCount}) 将超过上限 ({effectiveMax})，已取消启动。"
-                : $"无法启动「{displayName}」：当前已有 {runningCount} 个实例正在运行（无论是否通过代理启动均计入），" +
-                  $"启动后实例数 ({projectedCount}) 将超过配置的最大实例数 ({effectiveMax})，已取消启动。";
+                ? AppLocalization.T(
+                    $"无法启动「{displayName}」：该账户数据目录当前已有 {runningCount} 个实例正在运行，" +
+                    $"启动后实例数 ({projectedCount}) 将超过上限 ({effectiveMax})，已取消启动。",
+                    $"Cannot launch \"{displayName}\": this account profile already has {runningCount} running instance(s); " +
+                    $"launching would reach {projectedCount}, exceeding the limit of {effectiveMax}.")
+                : AppLocalization.T(
+                    $"无法启动「{displayName}」：当前已有 {runningCount} 个实例正在运行（无论是否通过代理启动均计入），" +
+                    $"启动后实例数 ({projectedCount}) 将超过配置的最大实例数 ({effectiveMax})，已取消启动。",
+                    $"Cannot launch \"{displayName}\": {runningCount} instance(s) are already running; " +
+                    $"launching would reach {projectedCount}, exceeding the max limit of {effectiveMax}.");
             return new InstanceLimitCheckResult(false, runningCount, effectiveMax, reason);
         }
 

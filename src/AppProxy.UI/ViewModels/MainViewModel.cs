@@ -15,6 +15,8 @@ namespace AppProxy.UI.ViewModels;
 
 public sealed record OutboundInterfaceChoice(string Id, string DisplayName);
 
+public sealed record LanguageChoice(string Code, string DisplayName);
+
 public sealed partial class ProxyChoiceItem : ObservableObject
 {
     public Guid Id { get; }
@@ -54,6 +56,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ConnectionRecord> Connections { get; } = new();
     public ObservableCollection<ProcessEventRecord> ProcessEvents { get; } = new();
     public ObservableCollection<OutboundInterfaceChoice> OutboundInterfaceChoices { get; } = new();
+    public ObservableCollection<LanguageChoice> LanguageChoices { get; } = new();
 
     public ICollectionView FilteredApps { get; }
     public ICollectionView FilteredProxies { get; }
@@ -74,7 +77,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _isDarkTheme = true;
 
     [ObservableProperty]
+    private string _appLanguage = AppLocalization.LanguageAuto;
+
+    [ObservableProperty]
     private string _testProbeHost = "www.gstatic.com";
+
+    partial void OnTestProbeHostChanged(string value) => OnPropertyChanged(nameof(TestProbeHostDisplayText));
 
     [ObservableProperty]
     private int _testProbePort = 80;
@@ -100,6 +108,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _launcher.BridgeDisconnected += EnqueueBridgeDisconnect;
 
         IsDarkTheme = _config.IsDarkTheme;
+        AppLanguage = AppLocalization.NormalizeLanguageSetting(_config.Language);
+        UiLocalizationManager.ApplyLanguage(AppLanguage);
+        RefreshLanguageChoices();
         TestProbeHost = string.IsNullOrWhiteSpace(_config.TestProbeHost) ? "www.gstatic.com" : _config.TestProbeHost;
         TestProbePort = _config.TestProbePort is > 0 and <= 65535 ? _config.TestProbePort : 80;
         BypassGlobalTun = _config.BypassGlobalTun;
@@ -162,16 +173,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         };
         _uiFlushTimer.Tick += OnFlushTimerTick;
         _uiFlushTimer.Start();
+        RefreshLocalizedStrings(refreshXrayAsync: false);
         _isInitializing = false;
         _ = RefreshXrayCoreStatusAsync();
 
         if (migration.MigratedAppsCount > 0)
         {
-            string summary =
-                $"已将 {migration.MigratedAppsCount} 个已有浏览器配置迁移至独立账户 {BrowserAccountMigrationService.DefaultMigratedAccountName}";
+            string summary = AppLocalization.T(
+                $"已将 {migration.MigratedAppsCount} 个已有浏览器配置迁移至独立账户 {BrowserAccountMigrationService.DefaultMigratedAccountName}",
+                $"Migrated {migration.MigratedAppsCount} existing browser profile(s) to isolated account {BrowserAccountMigrationService.DefaultMigratedAccountName}");
             if (migration.Warnings.Count > 0)
             {
-                summary += $"（{migration.Warnings.Count} 个文件/目录因占用暂未移动，关闭对应浏览器后重开可自动完成）";
+                summary += AppLocalization.T(
+                    $"（{migration.Warnings.Count} 个文件/目录因占用暂未移动，关闭对应浏览器后重开可自动完成）",
+                    $" ({migration.Warnings.Count} item(s) were in use and will finish migrating after closing the browser)");
             }
             StatusMessage = summary;
         }
@@ -202,6 +217,107 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             SaveConfiguration();
         }
+    }
+
+    partial void OnAppLanguageChanged(string value)
+    {
+        string normalized = AppLocalization.NormalizeLanguageSetting(value);
+        if (!string.Equals(value, normalized, StringComparison.Ordinal))
+        {
+            AppLanguage = normalized;
+            return;
+        }
+
+        UiLocalizationManager.ApplyLanguage(normalized);
+        if (!_isInitializing)
+        {
+            RefreshLocalizedStrings();
+            SaveConfiguration();
+        }
+    }
+
+    private void RefreshLanguageChoices()
+    {
+        string current = AppLanguage;
+        bool wasInit = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            LanguageChoices.Clear();
+            LanguageChoices.Add(new LanguageChoice(
+                AppLocalization.LanguageAuto,
+                AppLocalization.T("跟随系统 (Auto)", "Follow System (Auto)")));
+            LanguageChoices.Add(new LanguageChoice(AppLocalization.LanguageZhCn, "简体中文"));
+            LanguageChoices.Add(new LanguageChoice(AppLocalization.LanguageEnUs, "English"));
+            AppLanguage = current;
+        }
+        finally
+        {
+            _isInitializing = wasInit;
+        }
+    }
+
+    public void RefreshLocalizedStrings(bool refreshXrayAsync = true)
+    {
+        RefreshLanguageChoices();
+        RefreshOutboundInterfacesCore();
+        RefreshProxyChoices();
+        RefreshProxyGroupFilterChoices();
+        UpdateProxyPageSubtitle();
+        foreach (AppProfile app in Apps)
+        {
+            SyncAppBoundProxyName(app);
+            app.NotifyLocalizationChanged();
+        }
+        foreach (ProxyProfile proxy in Proxies)
+        {
+            ReTranslateStaticProxyTokens(proxy);
+            proxy.NotifyLocalizationChanged();
+        }
+        RefreshAppStats();
+        RefreshProxyStatsAndSelection();
+        RefreshBridgeSummary();
+        RefreshMonitorLocalizedTexts();
+        FilteredApps?.Refresh();
+        FilteredProxies?.Refresh();
+        if (refreshXrayAsync)
+        {
+            _ = RefreshXrayCoreStatusAsync();
+        }
+        OnPropertyChanged(nameof(TestProbeHostDisplayText));
+    }
+
+    private static void ReTranslateStaticProxyTokens(ProxyProfile proxy)
+    {
+        proxy.UdpBadgeText = proxy.UdpBadgeText switch
+        {
+            "仅 TCP" or "TCP Only" => AppLocalization.T("仅 TCP", "TCP Only"),
+            "缺少 Xray" or "No Xray" => AppLocalization.T("缺少 Xray", "No Xray"),
+            "UDP 不可用" or "UDP Failed" => AppLocalization.T("UDP 不可用", "UDP Failed"),
+            "UDP 已取消" or "UDP Canceled" => AppLocalization.T("UDP 已取消", "UDP Canceled"),
+            _ => proxy.UdpBadgeText
+        };
+        proxy.UdpTooltipText = proxy.UdpTooltipText switch
+        {
+            "HTTP / HTTPS 协议仅代理 TCP，不支持 UDP 转发" or "HTTP / HTTPS only proxy TCP and do not support UDP forwarding"
+                => AppLocalization.T("HTTP / HTTPS 协议仅代理 TCP，不支持 UDP 转发", "HTTP / HTTPS only proxy TCP and do not support UDP forwarding"),
+            "UDP/XUDP 检测已取消" or "UDP/XUDP test canceled"
+                => AppLocalization.T("UDP/XUDP 检测已取消", "UDP/XUDP test canceled"),
+            _ => proxy.UdpTooltipText
+        };
+        proxy.ExitDetectError = proxy.ExitDetectError switch
+        {
+            "未配置 Xray-core" or "Xray-core not configured" => AppLocalization.T("未配置 Xray-core", "Xray-core not configured"),
+            "请求超时" or "Request timed out" => AppLocalization.T("请求超时", "Request timed out"),
+            "出口检测失败" or "Exit check failed" => AppLocalization.T("出口检测失败", "Exit check failed"),
+            _ => proxy.ExitDetectError
+        };
+        proxy.LastTestStatus = proxy.LastTestStatus switch
+        {
+            "Error: 未配置 Xray-core 内核" or "Error: Xray-core not configured"
+                => AppLocalization.T("Error: 未配置 Xray-core 内核", "Error: Xray-core not configured"),
+            _ => proxy.LastTestStatus
+        };
     }
 
     [RelayCommand]
@@ -242,6 +358,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.AppsSortMode = AppSortMode;
         _config.IsAppsOverviewCollapsed = IsAppsOverviewCollapsed;
         _config.IsDarkTheme = IsDarkTheme;
+        _config.Language = AppLanguage;
         _config.TestProbeHost = TestProbeHost;
         _config.TestProbePort = TestProbePort;
         _config.BypassGlobalTun = BypassGlobalTun;

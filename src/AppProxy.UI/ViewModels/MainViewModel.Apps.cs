@@ -50,7 +50,7 @@ public partial class MainViewModel
     private bool _areAllBrowserAccountsExpanded;
 
     [ObservableProperty]
-    private string _appCountDisplayText = "共 0 个";
+    private string _appCountDisplayText = AppLocalization.T("共 0 个", "0 total");
 
     [ObservableProperty]
     private int _filteredAppCount;
@@ -77,13 +77,22 @@ public partial class MainViewModel
     private int _totalBrowserAccountsCount;
 
     [ObservableProperty]
-    private string _appArchBreakdownText = "暂无应用";
+    private string _appArchBreakdownText = AppLocalization.T("暂无应用", "No apps");
 
     [ObservableProperty]
-    private string _appBindingSummaryText = "0 已绑定 · 0 直连";
+    private string _appsCountDisplayText = AppLocalization.T("0 个应用", "0 apps");
 
     [ObservableProperty]
-    private string _appPolicySummaryText = "0 Fake-IP · 0 独立目录";
+    private string _filteredAppsCountDisplayText = AppLocalization.T("当前筛选显示 0 个", "Showing 0");
+
+    [ObservableProperty]
+    private string _boundProxyAppsDisplayText = AppLocalization.T("0 个已绑定", "0 proxied");
+
+    [ObservableProperty]
+    private string _appBindingSummaryText = AppLocalization.T("0 已绑定 · 0 直连", "0 proxied · 0 direct");
+
+    [ObservableProperty]
+    private string _appPolicySummaryText = AppLocalization.T("0 Fake-IP · 0 独立目录", "0 Fake-IP · 0 isolated");
 
     partial void OnAppSearchTextChanged(string value) => ApplyAppFilterAndSort();
     partial void OnAppBindingFilterChanged(string value) => ApplyAppFilterAndSort();
@@ -212,7 +221,11 @@ public partial class MainViewModel
         PinnedAppsCount = all.Count(app => app.IsPinned);
         HasAnyBrowserWithAccounts = all.Any(app => app.HasBrowserAccounts);
         AreAllBrowserAccountsExpanded = HasAnyBrowserWithAccounts && all.All(app => !app.HasBrowserAccounts || app.IsBrowserAccountsExpanded);
-        AppCountDisplayText = activeFilter ? $"{visibleCount} / {total}" : $"共 {total} 个";
+        AppCountDisplayText = activeFilter
+            ? $"{visibleCount} / {total}"
+            : AppLocalization.T($"共 {total} 个", $"{total} total");
+        AppsCountDisplayText = AppLocalization.T($"{total} 个应用", $"{total} apps");
+        FilteredAppsCountDisplayText = AppLocalization.T($"当前筛选显示 {visibleCount} 个", $"Showing {visibleCount} filtered");
 
         int bound = all.Count(HasBoundProxy);
         int direct = total - bound;
@@ -223,25 +236,28 @@ public partial class MainViewModel
         int x86Count = all.Count(a => string.Equals(a.DetectedArch, "x86", StringComparison.OrdinalIgnoreCase));
 
         BoundProxyAppsCount = bound;
+        BoundProxyAppsDisplayText = AppLocalization.T($"{bound} 个已绑定", $"{bound} bound");
         DirectAppsCount = direct;
         IsolatedAppsCount = isolated;
         FakeIpAppsCount = fakeIp;
         TotalBrowserAccountsCount = browserAccounts;
-        AppBindingSummaryText = $"{bound} 已绑定 · {direct} 直连";
+        AppBindingSummaryText = AppLocalization.T($"{bound} 已绑定 · {direct} 直连", $"{bound} bound · {direct} direct");
         AppPolicySummaryText = browserAccounts > 0
-            ? $"{fakeIp} Fake-IP · {isolated} 独立目录 · {browserAccounts} 浏览器账户"
-            : $"{fakeIp} Fake-IP · {isolated} 独立目录";
+            ? AppLocalization.T($"{fakeIp} Fake-IP · {isolated} 独立目录 · {browserAccounts} 浏览器账户", $"{fakeIp} Fake-IP · {isolated} isolated · {browserAccounts} browser accts")
+            : AppLocalization.T($"{fakeIp} Fake-IP · {isolated} 独立目录", $"{fakeIp} Fake-IP · {isolated} isolated");
 
         if (total == 0)
         {
-            AppArchBreakdownText = "暂无应用";
+            AppArchBreakdownText = AppLocalization.T("暂无应用", "No apps");
         }
         else
         {
             var archParts = new List<string>(2);
             if (x64Count > 0) archParts.Add($"x64 {x64Count}");
             if (x86Count > 0) archParts.Add($"x86 {x86Count}");
-            AppArchBreakdownText = archParts.Count > 0 ? string.Join(" · ", archParts) : $"{total} 个应用";
+            AppArchBreakdownText = archParts.Count > 0
+                ? string.Join(" · ", archParts)
+                : AppLocalization.T($"{total} 个应用", $"{total} apps");
         }
     }
 
@@ -267,7 +283,9 @@ public partial class MainViewModel
         app.IsPinned = !app.IsPinned;
         ApplyAppFilterAndSort();
         SaveConfiguration();
-        StatusMessage = app.IsPinned ? $"已置顶应用 {app.Name}" : $"已取消置顶应用 {app.Name}";
+        StatusMessage = app.IsPinned
+            ? AppLocalization.T($"已置顶应用 {app.Name}", $"Pinned {app.Name}")
+            : AppLocalization.T($"已取消置顶应用 {app.Name}", $"Unpinned {app.Name}");
     }
 
     [RelayCommand]
@@ -313,8 +331,8 @@ public partial class MainViewModel
         if (app.RequiresBrowserAccount)
         {
             app.BoundProxyName = app.BrowserAccounts.Count > 0
-                ? $"{app.BrowserAccounts.Count} 个账户"
-                : "未添加账户";
+                ? AppLocalization.T($"{app.BrowserAccounts.Count} 个账户", app.BrowserAccounts.Count == 1 ? "1 account" : $"{app.BrowserAccounts.Count} accounts")
+                : AppLocalization.T("未添加账户", "No accounts");
         }
         else if (app.ProxyProfileId is null)
         {
@@ -355,7 +373,9 @@ public partial class MainViewModel
         ProxySecurityPolicyPreset preset = ProxySecurityPolicyAdvisor.ApplyTo(app, selectedProxy);
         SyncAppBoundProxyName(app);
         SaveConfiguration();
-        StatusMessage = $"已将「{app.Name}」切换至 {app.BoundProxyName}，并自动应用安全策略：{preset.ShortSummary}";
+        StatusMessage = AppLocalization.T(
+            $"已将「{app.Name}」切换至 {app.BoundProxyName}，并自动应用安全策略：{preset.ShortSummary}",
+            $"Switched \"{app.Name}\" to {app.BoundProxyName} and applied policy: {preset.ShortSummary}");
     }
 
     public void AddOrUpdateApp(AppProfile edited)
@@ -414,11 +434,13 @@ public partial class MainViewModel
         TargetCompatibilityResult compat = TargetCompatibilityInspector.Inspect(resolved.TargetExePath);
         if (compat.Severity != TargetCompatibilitySeverity.Ok)
         {
-            StatusMessage = $"已添加 {app.Name}（兼容性提示: {compat.Summary}）";
+            StatusMessage = AppLocalization.T($"已添加 {app.Name}（兼容性提示: {compat.Summary}）", $"Added {app.Name} (Compatibility: {compat.Summary})");
         }
         else if (isBrowser)
         {
-            StatusMessage = $"已添加浏览器 {app.Name}，请点击「添加账户」创建独立账户并绑定代理节点后启动。";
+            StatusMessage = AppLocalization.T(
+                $"已添加浏览器 {app.Name}，请点击「添加账户」创建独立账户并绑定代理节点后启动。",
+                $"Added browser {app.Name}. Click \"Add Account\" to create an isolated account and bind a proxy node.");
         }
     }
 
@@ -437,9 +459,11 @@ public partial class MainViewModel
         if (app is null) return;
         if (app.RequiresBrowserAccount)
         {
-            string msgRequire = $"浏览器应用「{app.Name}」不支持直接启动，请在应用卡片中添加或选择独立账户后启动。";
+            string msgRequire = AppLocalization.T(
+                $"浏览器应用「{app.Name}」不支持直接启动，请在应用卡片中添加或选择独立账户后启动。",
+                $"Browser app \"{app.Name}\" cannot be launched directly. Add or select an isolated account on its card.");
             StatusMessage = msgRequire;
-            System.Windows.MessageBox.Show(msgRequire, "AppProxy 启动提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show(msgRequire, AppLocalization.T("AppProxy 启动提示", "AppProxy Launch Notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -457,7 +481,7 @@ public partial class MainViewModel
         StatusMessage = msg;
         if (!ok)
         {
-            System.Windows.MessageBox.Show(msg, "AppProxy 启动提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show(msg, AppLocalization.T("AppProxy 启动提示", "AppProxy Launch Notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -467,7 +491,9 @@ public partial class MainViewModel
         if (app is null) return;
         if (app.RequiresBrowserAccount)
         {
-            string msgShortcut = $"浏览器应用「{app.Name}」请为具体账户创建桌面快捷方式。";
+            string msgShortcut = AppLocalization.T(
+                $"浏览器应用「{app.Name}」请为具体账户创建桌面快捷方式。",
+                $"Create desktop shortcuts per account for browser app \"{app.Name}\".");
             StatusMessage = msgShortcut;
             System.Windows.MessageBox.Show(msgShortcut, "AppProxy", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
@@ -476,11 +502,11 @@ public partial class MainViewModel
         {
             SaveConfiguration();
             string shortcutPath = ShortcutResolver.CreateAppDesktopShortcut(app);
-            StatusMessage = $"已在桌面创建快捷方式: {Path.GetFileName(shortcutPath)}";
+            StatusMessage = AppLocalization.T($"已在桌面创建快捷方式: {Path.GetFileName(shortcutPath)}", $"Created desktop shortcut: {Path.GetFileName(shortcutPath)}");
         }
         catch (Exception ex)
         {
-            string err = $"创建桌面快捷方式失败: {ex.Message}";
+            string err = AppLocalization.T($"创建桌面快捷方式失败: {ex.Message}", $"Failed to create desktop shortcut: {ex.Message}");
             StatusMessage = err;
             System.Windows.MessageBox.Show(err, "AppProxy", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -513,7 +539,7 @@ public partial class MainViewModel
         SyncAppBoundProxyName(app);
         ApplyAppFilterAndSort();
         SaveConfiguration();
-        StatusMessage = $"已保存 {app.Name} 浏览器账户: {edited.Name}";
+        StatusMessage = AppLocalization.T($"已保存 {app.Name} 浏览器账户: {edited.Name}", $"Saved browser account for {app.Name}: {edited.Name}");
     }
 
     public void DeleteBrowserAccount(AppProfile app, BrowserAccountProfile account, bool deleteProfileData)
@@ -532,16 +558,18 @@ public partial class MainViewModel
             try
             {
                 Directory.Delete(profileDir, recursive: true);
-                StatusMessage = $"已移除账户 {account.Name} 并清理数据目录";
+                StatusMessage = AppLocalization.T($"已移除账户 {account.Name} 并清理数据目录", $"Removed account {account.Name} and deleted its profile folder");
             }
             catch (Exception ex)
             {
-                StatusMessage = $"已移除账户 {account.Name}，但数据目录删除失败（可能仍有浏览器进程占用）: {ex.Message}";
+                StatusMessage = AppLocalization.T(
+                    $"已移除账户 {account.Name}，但数据目录删除失败（可能仍有浏览器进程占用）: {ex.Message}",
+                    $"Removed account {account.Name}, but failed to delete its folder (may be in use): {ex.Message}");
             }
         }
         else
         {
-            StatusMessage = $"已移除账户: {account.Name}";
+            StatusMessage = AppLocalization.T($"已移除账户: {account.Name}", $"Removed account: {account.Name}");
         }
     }
 
@@ -557,7 +585,7 @@ public partial class MainViewModel
             ? Proxies.FirstOrDefault(p => p.Id == account.ProxyProfileId)
             : null;
 
-        StatusMessage = $"正在通过独立桥接启动 {app.Name} ({account.Name})...";
+        StatusMessage = AppLocalization.T($"正在通过独立桥接启动 {app.Name} ({account.Name})...", $"Launching {app.Name} ({account.Name}) via bridge...");
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
@@ -572,7 +600,7 @@ public partial class MainViewModel
         StatusMessage = msg;
         if (!ok)
         {
-            System.Windows.MessageBox.Show(msg, "AppProxy 启动提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show(msg, AppLocalization.T("AppProxy 启动提示", "AppProxy Launch Notice"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -586,11 +614,11 @@ public partial class MainViewModel
             app.EnsureProfileRootFolderName();
             SaveConfiguration();
             string shortcutPath = ShortcutResolver.CreateBrowserAccountDesktopShortcut(app, account);
-            StatusMessage = $"已在桌面创建账户快捷方式: {Path.GetFileName(shortcutPath)}";
+            StatusMessage = AppLocalization.T($"已在桌面创建账户快捷方式: {Path.GetFileName(shortcutPath)}", $"Created account shortcut: {Path.GetFileName(shortcutPath)}");
         }
         catch (Exception ex)
         {
-            string err = $"创建账户快捷方式失败: {ex.Message}";
+            string err = AppLocalization.T($"创建账户快捷方式失败: {ex.Message}", $"Failed to create account shortcut: {ex.Message}");
             StatusMessage = err;
             System.Windows.MessageBox.Show(err, "AppProxy", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -613,11 +641,11 @@ public partial class MainViewModel
                 Arguments = $"\"{dir}\"",
                 UseShellExecute = true
             });
-            StatusMessage = $"已打开账户数据目录: {dir}";
+            StatusMessage = AppLocalization.T($"已打开账户数据目录: {dir}", $"Opened account folder: {dir}");
         }
         catch (Exception ex)
         {
-            StatusMessage = $"打开账户数据目录失败: {ex.Message}";
+            StatusMessage = AppLocalization.T($"打开账户数据目录失败: {ex.Message}", $"Failed to open account folder: {ex.Message}");
         }
     }
 
@@ -632,11 +660,13 @@ public partial class MainViewModel
             ProxySecurityPolicyAdvisor.Recommend(selectedProxy).BlockPublicUdp &&
             !app.BlockPublicUdp)
         {
-            StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}（安全提示：该节点建议在「{app.Name}」设置中开启「严格阻断公网 UDP」）";
+            StatusMessage = AppLocalization.T(
+                $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}（安全提示：该节点建议在「{app.Name}」设置中开启「严格阻断公网 UDP」）",
+                $"Switched {account.Name} to {account.BoundProxyName} (tip: enable \"Strictly Block Public UDP\" in \"{app.Name}\")");
         }
         else
         {
-            StatusMessage = $"已切换 {account.Name} 的代理节点: {account.BoundProxyName}";
+            StatusMessage = AppLocalization.T($"已切换 {account.Name} 的代理节点: {account.BoundProxyName}", $"Switched {account.Name} to {account.BoundProxyName}");
         }
     }
 }

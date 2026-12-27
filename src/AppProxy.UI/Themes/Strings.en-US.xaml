@@ -1,0 +1,404 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- Common -->
+    <sys:String x:Key="Str_Common_Cancel">Cancel</sys:String>
+    <sys:String x:Key="Str_Common_Close">Close</sys:String>
+    <sys:String x:Key="Str_Common_Save">Save</sys:String>
+    <sys:String x:Key="Str_Common_Reset">Reset</sys:String>
+    <sys:String x:Key="Str_Common_Browse">Browse...</sys:String>
+    <sys:String x:Key="Str_Common_Clear">Clear</sys:String>
+    <sys:String x:Key="Str_Common_Paste">Paste</sys:String>
+    <sys:String x:Key="Str_Common_Copy">Copy</sys:String>
+    <sys:String x:Key="Str_Common_Delete">Delete</sys:String>
+    <sys:String x:Key="Str_Common_Edit">Edit</sys:String>
+    <sys:String x:Key="Str_Common_Refresh">Update</sys:String>
+    <sys:String x:Key="Str_Common_DefaultOrder">Default Order</sys:String>
+    <sys:String x:Key="Str_Common_SortByName">By Name</sys:String>
+
+    <!-- MainWindow / Navigation -->
+    <sys:String x:Key="Str_App_WindowTitle">AppProxy - Application Proxy Launcher</sys:String>
+    <sys:String x:Key="Str_App_EngineSubtitle">Per-Process Transparent Proxy Engine</sys:String>
+    <sys:String x:Key="Str_Nav_Apps">Apps</sys:String>
+    <sys:String x:Key="Str_Nav_Proxies">Proxies</sys:String>
+    <sys:String x:Key="Str_Nav_Monitor">Monitor</sys:String>
+    <sys:String x:Key="Str_Nav_Settings">Settings</sys:String>
+    <sys:String x:Key="Str_Nav_EngineIdle">Engine Idle</sys:String>
+    <sys:String x:Key="Str_Nav_EngineRunning">Bridge Active</sys:String>
+    <sys:String x:Key="Str_Nav_ActiveBridges">Active Bridges</sys:String>
+    <sys:String x:Key="Str_Nav_ActiveConnections">Active Conns</sys:String>
+    <sys:String x:Key="Str_Nav_SwitchTheme">Toggle Theme</sys:String>
+    <sys:String x:Key="Str_Nav_SwitchThemeTip">Switch between dark and light theme</sys:String>
+
+    <!-- Apps Page -->
+    <sys:String x:Key="Str_Apps_Title">Applications</sys:String>
+    <sys:String x:Key="Str_Apps_Subtitle">Manage target apps and isolated multi-account browsers. Drop .exe or .lnk files to add.</sys:String>
+    <sys:String x:Key="Str_Apps_Add">Add App</sys:String>
+    <sys:String x:Key="Str_Apps_KpiConfigured">Configured Apps</sys:String>
+    <sys:String x:Key="Str_Apps_KpiBinding">Proxy Binding</sys:String>
+    <sys:String x:Key="Str_Apps_KpiBindingTip">Click to open Proxies page</sys:String>
+    <sys:String x:Key="Str_Apps_KpiPolicy">DNS &amp; Isolation</sys:String>
+    <sys:String x:Key="Str_Apps_KpiPolicyNote">System proxy &amp; TUN isolation</sys:String>
+    <sys:String x:Key="Str_Apps_SearchPlaceholder">Search apps, paths, accounts, or proxies...</sys:String>
+    <sys:String x:Key="Str_Apps_FilterBindingTip">Filter by app type or proxy binding</sys:String>
+    <sys:String x:Key="Str_Apps_FilterAll">All Apps</sys:String>
+    <sys:String x:Key="Str_Apps_FilterPinned">Pinned</sys:String>
+    <sys:String x:Key="Str_Apps_FilterBrowser">Browsers</sys:String>
+    <sys:String x:Key="Str_Apps_FilterProxied">Proxied</sys:String>
+    <sys:String x:Key="Str_Apps_FilterDirect">Direct</sys:String>
+    <sys:String x:Key="Str_Apps_FilterArchTip">Filter by architecture</sys:String>
+    <sys:String x:Key="Str_Apps_FilterAllArch">All Arch</sys:String>
+    <sys:String x:Key="Str_Apps_SortTip">Sort applications</sys:String>
+    <sys:String x:Key="Str_Apps_SortBrowserFirst">Browsers First</sys:String>
+    <sys:String x:Key="Str_Apps_Launch">Launch</sys:String>
+    <sys:String x:Key="Str_Apps_ExtraArgs">Extra Args</sys:String>
+    <sys:String x:Key="Str_Apps_AccountNotRunning">Stopped</sys:String>
+    <sys:String x:Key="Str_Apps_AccountRunning">Running isolated proxy session</sys:String>
+    <sys:String x:Key="Str_Apps_AccountProxyTip">Select dedicated proxy node for this account</sys:String>
+    <sys:String x:Key="Str_Apps_AccountActionsTip">More account actions (or right-click row)</sys:String>
+    <sys:String x:Key="Str_Apps_AppActionsTip">More app actions (or right-click card)</sys:String>
+    <sys:String x:Key="Str_Apps_CompactAppActionsTip">More actions (or right-click row)</sys:String>
+
+    <!-- Proxies Page -->
+    <sys:String x:Key="Str_Proxies_Title">Proxy Nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_Subscriptions">Subscriptions</sys:String>
+    <sys:String x:Key="Str_Proxies_BatchImport">Batch Import</sys:String>
+    <sys:String x:Key="Str_Proxies_Add">Add Node</sys:String>
+    <sys:String x:Key="Str_Proxies_AddFull">Add Proxy Node</sys:String>
+    <sys:String x:Key="Str_Proxies_ImportSub">Import Subscription</sys:String>
+    <sys:String x:Key="Str_Proxies_XrayUnconfigured">Xray Missing (Native Only)</sys:String>
+    <sys:String x:Key="Str_Proxies_XrayError">Xray Error (Click to Check)</sys:String>
+    <sys:String x:Key="Str_Proxies_XrayTip">Open Settings → Xray-core to configure or update</sys:String>
+    <sys:String x:Key="Str_Proxies_KpiTotal">Total Nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_KpiLatency">Connectivity</sys:String>
+    <sys:String x:Key="Str_Proxies_KpiExit">Exit Detection</sys:String>
+    <sys:String x:Key="Str_Proxies_FilterGroupTip">Filter by group</sys:String>
+    <sys:String x:Key="Str_Proxies_FilterProtoTip">Filter by protocol</sys:String>
+    <sys:String x:Key="Str_Proxies_FilterAllProto">All Types</sys:String>
+    <sys:String x:Key="Str_Proxies_SortTip">Sort proxy nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_SortLatency">Latency First</sys:String>
+    <sys:String x:Key="Str_Proxies_AuthBadge">Auth</sys:String>
+    <sys:String x:Key="Str_Proxies_MissingXrayBadge">No Xray</sys:String>
+    <sys:String x:Key="Str_Proxies_MissingXrayTip">Xray-core is not configured. Set xray.exe in Settings.</sys:String>
+    <sys:String x:Key="Str_Proxies_SelectTip">Select node for batch export, test, or management</sys:String>
+    <sys:String x:Key="Str_Proxies_ActionsTip">Node actions (or right-click card)</sys:String>
+    <sys:String x:Key="Str_Proxies_CompactActionsTip">Node actions (or right-click row)</sys:String>
+    <sys:String x:Key="Str_Proxies_EmptyTitle">No Proxy Nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_EmptyDesc">Click "Add Node" to paste socks5://, http(s)://, vless://, trojan://, vmess://, ss://, or host:port:user:pass links, or use "Subscriptions" / "Batch Import" to add multiple nodes.</sys:String>
+
+    <!-- Monitor Page -->
+    <sys:String x:Key="Str_Monitor_Title">Live Monitor</sys:String>
+    <sys:String x:Key="Str_Monitor_Subtitle">Inspect real-time connections, traffic counters, and process injection / Fake-IP events</sys:String>
+    <sys:String x:Key="Str_Monitor_KpiBridges">Active Bridges</sys:String>
+    <sys:String x:Key="Str_Monitor_KpiConns">Active Connections</sys:String>
+    <sys:String x:Key="Str_Monitor_KpiUpload">Total Upload</sys:String>
+    <sys:String x:Key="Str_Monitor_KpiDownload">Total Download</sys:String>
+    <sys:String x:Key="Str_Monitor_SearchPlaceholder">Filter process, target, proxy, status, or event...</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusTip">Filter by connection status</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusAll">All Status</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusActive">Active</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusConnecting">Connecting</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusClosed">Closed</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusError">Error</sys:String>
+    <sys:String x:Key="Str_Monitor_EventTip">Filter by event category</sys:String>
+    <sys:String x:Key="Str_Monitor_EventAll">All Events</sys:String>
+    <sys:String x:Key="Str_Monitor_EventInjection">Launch &amp; Inject</sys:String>
+    <sys:String x:Key="Str_Monitor_EventNetwork">Network</sys:String>
+    <sys:String x:Key="Str_Monitor_EventDns">DNS / Fake-IP</sys:String>
+    <sys:String x:Key="Str_Monitor_EventIssue">Warnings &amp; Errors</sys:String>
+    <sys:String x:Key="Str_Monitor_ClearConns">Clear Conns</sys:String>
+    <sys:String x:Key="Str_Monitor_ClearEvents">Clear Events</sys:String>
+    <sys:String x:Key="Str_Monitor_TabConns">Connections</sys:String>
+    <sys:String x:Key="Str_Monitor_TabEvents">Injection &amp; Event Log</sys:String>
+    <sys:String x:Key="Str_Monitor_ColTime">Time</sys:String>
+    <sys:String x:Key="Str_Monitor_ColProcess">Process</sys:String>
+    <sys:String x:Key="Str_Monitor_ColPid">PID</sys:String>
+    <sys:String x:Key="Str_Monitor_ColTarget">Target</sys:String>
+    <sys:String x:Key="Str_Monitor_ColFakeIp">Fake-IP</sys:String>
+    <sys:String x:Key="Str_Monitor_ColProxy">Proxy</sys:String>
+    <sys:String x:Key="Str_Monitor_ColProtocol">Protocol</sys:String>
+    <sys:String x:Key="Str_Monitor_ColStatus">Status</sys:String>
+    <sys:String x:Key="Str_Monitor_ColLatency">Latency</sys:String>
+    <sys:String x:Key="Str_Monitor_ColUp">Up</sys:String>
+    <sys:String x:Key="Str_Monitor_ColDown">Down</sys:String>
+    <sys:String x:Key="Str_Monitor_ColError">Error</sys:String>
+    <sys:String x:Key="Str_Monitor_ColBridge">Bridge</sys:String>
+    <sys:String x:Key="Str_Monitor_ColArch">Arch</sys:String>
+    <sys:String x:Key="Str_Monitor_ColEvent">Event</sys:String>
+    <sys:String x:Key="Str_Monitor_ColDetails">Details</sys:String>
+
+    <!-- Settings Page -->
+    <sys:String x:Key="Str_Settings_Title">Settings</sys:String>
+    <sys:String x:Key="Str_Settings_Subtitle">Customize theme and language, probe target, TUN bypass isolation, managed Xray-core, and portable data folder</sys:String>
+    <sys:String x:Key="Str_Settings_DarkThemeTitle">Dark Theme</sys:String>
+    <sys:String x:Key="Str_Settings_DarkThemeDesc">Switch between Windows 11 Fluent dark and light appearance</sys:String>
+    <sys:String x:Key="Str_Settings_LanguageTitle">Language (界面语言)</sys:String>
+    <sys:String x:Key="Str_Settings_LanguageDesc">Switch live between English and Simplified Chinese, or follow the Windows display language</sys:String>
+    <sys:String x:Key="Str_Settings_ProbeTitle">Latency Probe Target</sys:String>
+    <sys:String x:Key="Str_Settings_ProbeDesc">Host and port used to measure TCP + tunnel handshake latency for proxy nodes</sys:String>
+    <sys:String x:Key="Str_Settings_SaveBtn">Save Settings</sys:String>
+    <sys:String x:Key="Str_Settings_TunTitle">Global TUN Bypass (Anti Double-Proxy)</sys:String>
+    <sys:String x:Key="Str_Settings_TunDetected">Active TUN Detected</sys:String>
+    <sys:String x:Key="Str_Settings_TunDesc">Automatically bypass Wintun / Clash / sing-tun virtual adapters and fail over across physical NIC changes</sys:String>
+    <sys:String x:Key="Str_Settings_RefreshNic">Refresh NICs</sys:String>
+    <sys:String x:Key="Str_Settings_XrayTitle">Xray-core Managed Kernel (VLESS / Trojan / VMess / SS)</sys:String>
+    <sys:String x:Key="Str_Settings_XrayDesc">Native SOCKS5 / HTTP / HTTPS work without Xray; configure or download xray.exe to unlock VLESS, Trojan, VMess, and Shadowsocks (SS-2022) with TUN bypass</sys:String>
+    <sys:String x:Key="Str_Settings_XrayPathPlaceholder">Leave empty to auto-detect data\cores\xray.exe, or browse</sys:String>
+    <sys:String x:Key="Str_Settings_DownloadProxy">Download Proxy</sys:String>
+    <sys:String x:Key="Str_Settings_DownloadProxyTip">Download Xray-core directly or through an existing proxy node.</sys:String>
+    <sys:String x:Key="Str_Settings_DownloadXray">Download Xray-core</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateXray">Update Xray-core</sys:String>
+    <sys:String x:Key="Str_Settings_CancelDownload">Cancel Download</sys:String>
+    <sys:String x:Key="Str_Settings_CheckStatus">Check Status</sys:String>
+    <sys:String x:Key="Str_Settings_OpenCoreDir">Open Core Folder</sys:String>
+    <sys:String x:Key="Str_Settings_DataTitle">Portable Data &amp; Config Location</sys:String>
+    <sys:String x:Key="Str_Settings_DataDesc">Config (config.json), browser profiles (profiles\), logs (logs\), and Xray core (cores\) are stored under relative data\</sys:String>
+    <sys:String x:Key="Str_Settings_OpenDataDir">Open Data Folder</sys:String>
+    <sys:String x:Key="Str_Settings_CopyPath">Copy Path</sys:String>
+
+    <!-- Subscriptions Dialog -->
+    <sys:String x:Key="Str_Sub_Title">Proxy Subscriptions</sys:String>
+    <sys:String x:Key="Str_Sub_AddHeader">Add Subscription URL</sys:String>
+    <sys:String x:Key="Str_Sub_UrlLabel">Subscription URL</sys:String>
+    <sys:String x:Key="Str_Sub_NameLabel">Name (optional)</sys:String>
+    <sys:String x:Key="Str_Sub_NamePlaceholder">Auto-detect if blank</sys:String>
+    <sys:String x:Key="Str_Sub_GroupLabel">Target Group (optional)</sys:String>
+    <sys:String x:Key="Str_Sub_ProxyLabel">Fetch Proxy</sys:String>
+    <sys:String x:Key="Str_Sub_AutoGroup">Auto-group nodes when group is blank</sys:String>
+    <sys:String x:Key="Str_Sub_CancelEdit">Cancel Edit</sys:String>
+    <sys:String x:Key="Str_Sub_AddAndFetch">Add &amp; Fetch</sys:String>
+    <sys:String x:Key="Str_Sub_SaveAndUpdate">Save &amp; Update</sys:String>
+    <sys:String x:Key="Str_Sub_SavedHeader">Saved Subscriptions</sys:String>
+    <sys:String x:Key="Str_Sub_Empty">No subscriptions yet. Enter a URL above and click "Add &amp; Fetch".</sys:String>
+    <sys:String x:Key="Str_Sub_RefreshAll">Update All</sys:String>
+    <sys:String x:Key="Str_Sub_EditTip">Edit subscription</sys:String>
+    <sys:String x:Key="Str_Sub_DeleteTip">Delete subscription</sys:String>
+
+    <!-- Dialog Common -->
+    <sys:String x:Key="Str_Common_Ok">OK</sys:String>
+    <sys:String x:Key="Str_Common_Optional">Optional</sys:String>
+
+    <!-- AppEditDialog -->
+    <sys:String x:Key="Str_DlgApp_WindowTitle">Configure Application</sys:String>
+    <sys:String x:Key="Str_DlgApp_TitleBar">Application Proxy Configuration</sys:String>
+    <sys:String x:Key="Str_DlgApp_BannerTitle">Target App &amp; Injection Policy</sys:String>
+    <sys:String x:Key="Str_DlgApp_BannerSubtitle">Select an .exe or .lnk shortcut to auto-parse arguments and architecture</sys:String>
+    <sys:String x:Key="Str_DlgApp_BasicHeader">Identity &amp; Executable</sys:String>
+    <sys:String x:Key="Str_DlgApp_Name">Application Name</sys:String>
+    <sys:String x:Key="Str_DlgApp_NamePlaceholder">e.g. Chrome / Git / Python</sys:String>
+    <sys:String x:Key="Str_DlgApp_ExePath">Executable Path (.exe / .lnk)</sys:String>
+    <sys:String x:Key="Str_DlgApp_ExePathPlaceholder">Select target .exe or shortcut...</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnvHeader">Launch Environment (Optional)</sys:String>
+    <sys:String x:Key="Str_DlgApp_Args">Launch Arguments</sys:String>
+    <sys:String x:Key="Str_DlgApp_ArgsPlaceholder">e.g. --remote-debugging-port=9222</sys:String>
+    <sys:String x:Key="Str_DlgApp_WorkDir">Working Directory (leave blank for EXE folder)</sys:String>
+    <sys:String x:Key="Str_DlgApp_WorkDirPlaceholder">Defaults to executable directory</sys:String>
+    <sys:String x:Key="Str_DlgApp_PolicyHeader">Proxy &amp; Network Policy</sys:String>
+    <sys:String x:Key="Str_DlgApp_ProxyNode">Bound Proxy Node</sys:String>
+    <sys:String x:Key="Str_DlgApp_ApplyRecommended">Apply Recommended</sys:String>
+    <sys:String x:Key="Str_DlgApp_BrowserHintTitle">Multi-Account Isolated Proxy Mode</sys:String>
+    <sys:String x:Key="Str_DlgApp_BrowserHintDetail">Browsers no longer launch directly or share a single node. After saving, click "Add Account" on the app card to assign an isolated profile directory and dedicated proxy node per account.</sys:String>
+    <sys:String x:Key="Str_DlgApp_RemoteDnsTitle">Remote DNS Resolution (Fake-IP)</sys:String>
+    <sys:String x:Key="Str_DlgApp_RemoteDnsDesc">Intercept getaddrinfo/GetAddrInfoExW and return virtual IPs to prevent local DNS leaks</sys:String>
+    <sys:String x:Key="Str_DlgApp_BypassLanTitle">Bypass LAN &amp; Loopback</sys:String>
+    <sys:String x:Key="Str_DlgApp_BypassLanDesc">Connect directly to 127.0.0.0/8, 192.168.0.0/16, 10.0.0.0/8, and private subnets</sys:String>
+    <sys:String x:Key="Str_DlgApp_InjectChildrenTitle">Auto-Inject Child Processes (x86 / x64)</sys:String>
+    <sys:String x:Key="Str_DlgApp_InjectChildrenDesc">Hook CreateProcessW/A to proxy all spawned child processes automatically</sys:String>
+    <sys:String x:Key="Str_DlgApp_IsolateProfileTitle">Isolated Browser Profile (--user-data-dir / -profile)</sys:String>
+    <sys:String x:Key="Str_DlgApp_IsolateProfileDesc">Use a separate profile dir for Edge/Chrome/Firefox to avoid reusing an existing instance; add accounts on the app card for multi-node isolation</sys:String>
+    <sys:String x:Key="Str_DlgApp_IgnoreSystemProxyTitle">Ignore System Proxy (v2rayN / Clash, etc.)</sys:String>
+    <sys:String x:Key="Str_DlgApp_IgnoreSystemProxyDesc">Suppress Windows system proxy and HTTP_PROXY env vars with TUN bypass so traffic strictly uses the bound node</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnableUdpTitle">Enable UDP Proxy (SOCKS5 / VLESS)</sys:String>
+    <sys:String x:Key="Str_DlgApp_EnableUdpDesc">SOCKS5 (UDP ASSOCIATE) and VLESS/Xray (XUDP) support UDP (incl. QUIC and DNS); HTTP/HTTPS only proxy TCP. When blocked below, public UDP is dropped.</sys:String>
+    <sys:String x:Key="Str_DlgApp_BlockPublicUdpTitle">Strictly Block Public UDP (Anti WebRTC / UDP Leak)</sys:String>
+    <sys:String x:Key="Str_DlgApp_BlockPublicUdpDesc">Proxy TCP only; drops all outbound public UDP except loopback and LAN to prevent real IP leaks (disable for games/VoIP)</sys:String>
+    <sys:String x:Key="Str_DlgApp_MaxInstancesTitle">Max Concurrent Instances (min 1)</sys:String>
+    <sys:String x:Key="Str_DlgApp_MaxInstancesDesc">Counts all running instances; blocks launching when the limit would be exceeded</sys:String>
+    <sys:String x:Key="Str_DlgApp_Save">Save</sys:String>
+
+    <!-- BrowserAccountEditDialog -->
+    <sys:String x:Key="Str_DlgAcc_WindowTitle">Browser Isolated Account</sys:String>
+    <sys:String x:Key="Str_DlgAcc_TitleBar">Browser Account Configuration</sys:String>
+    <sys:String x:Key="Str_DlgAcc_BannerTitle">Isolated Browser Account</sys:String>
+    <sys:String x:Key="Str_DlgAcc_BannerSubtitle">Each account has its own cache/cookies directory, dedicated proxy node, and concurrent sessions</sys:String>
+    <sys:String x:Key="Str_DlgAcc_IdentityHeader">Account Identity &amp; Proxy Node</sys:String>
+    <sys:String x:Key="Str_DlgAcc_Name">Account Name</sys:String>
+    <sys:String x:Key="Str_DlgAcc_NamePlaceholder">e.g. Work / US / JP</sys:String>
+    <sys:String x:Key="Str_DlgAcc_ProxyNode">Bound Proxy Node</sys:String>
+    <sys:String x:Key="Str_DlgAcc_DirHeader">Isolated Profile Folder &amp; Extra Args</sys:String>
+    <sys:String x:Key="Str_DlgAcc_ProfileFolder">Profile Folder Name (under accounts\)</sys:String>
+    <sys:String x:Key="Str_DlgAcc_ProfileFolderPlaceholder">Auto-generated from account name</sys:String>
+    <sys:String x:Key="Str_DlgAcc_ExtraArgs">Extra Launch Arguments (optional, appended after app args)</sys:String>
+    <sys:String x:Key="Str_DlgAcc_ExtraArgsPlaceholder">e.g. --lang=en-US https://example.com</sys:String>
+    <sys:String x:Key="Str_DlgAcc_Notes">Notes (Optional)</sys:String>
+    <sys:String x:Key="Str_DlgAcc_NotesPlaceholder">e.g. Email, purpose, or account tag</sys:String>
+    <sys:String x:Key="Str_DlgAcc_Save">Save Account</sys:String>
+
+    <!-- ProxyEditDialog -->
+    <sys:String x:Key="Str_DlgProxy_WindowTitle">Configure Proxy Node</sys:String>
+    <sys:String x:Key="Str_DlgProxy_TitleBar">Proxy Server Configuration</sys:String>
+    <sys:String x:Key="Str_DlgProxy_BannerTitle">Upstream Proxy Node Settings</sys:String>
+    <sys:String x:Key="Str_DlgProxy_BannerSubtitle">Supports SOCKS5, HTTP CONNECT, and HTTPS TLS tunnel forwarding</sys:String>
+    <sys:String x:Key="Str_DlgProxy_XrayMissingWarning">Xray-core is not configured. This node cannot be tested, checked for exit IP, or used to launch apps. Go to Settings → Managed Xray-core to select xray.exe or download it.</sys:String>
+    <sys:String x:Key="Str_DlgProxy_QuickPasteTitle">Quick Fill from Single Link</sys:String>
+    <sys:String x:Key="Str_DlgProxy_ReadClipboard">Paste Clipboard</sys:String>
+    <sys:String x:Key="Str_DlgProxy_QuickPasteHint">Supports socks5:// · http(s):// · host:port:user:pass · user:pass@host:port · Single-node JSON</sys:String>
+    <sys:String x:Key="Str_DlgProxy_QuickPastePlaceholder">Paste socks5://, http(s)://, vless://, trojan://, vmess://, ss://, or host:port:user:pass...</sys:String>
+    <sys:String x:Key="Str_DlgProxy_ParseFill">Parse &amp; Fill</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Name">Node Name</sys:String>
+    <sys:String x:Key="Str_DlgProxy_NamePlaceholder">e.g. HK SOCKS5</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Group">Group (Optional, leave blank for Ungrouped)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Protocol">Proxy Protocol</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Host">Server Address (Host / IP)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Port">Port</sys:String>
+    <sys:String x:Key="Str_DlgProxy_AuthHeader">Authentication (Leave blank if none)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Username">Username</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Password">Password</sys:String>
+    <sys:String x:Key="Str_DlgProxy_XrayPanelVless">VLESS / Transport &amp; Security</sys:String>
+    <sys:String x:Key="Str_DlgProxy_UuidPlaceholder">e.g. 6611d690-5e50-403e-9a90-e1877a69e350</sys:String>
+    <sys:String x:Key="Str_DlgProxy_TrojanPassword">Password</sys:String>
+    <sys:String x:Key="Str_DlgProxy_TrojanPasswordPlaceholder">Trojan authentication password</sys:String>
+    <sys:String x:Key="Str_DlgProxy_FlowOptional">Flow (Optional)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_VmessCipher">Cipher (security)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_NetworkType">Transport (type)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Security">Security</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Encryption">Encryption</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SniPlaceholder">e.g. www.example.com</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Fingerprint">uTLS Fingerprint (fp)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_PublicKeyPlaceholder">REALITY x25519 public key</sys:String>
+    <sys:String x:Key="Str_DlgProxy_ShortIdPlaceholder">Optional hex ID</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SpiderXPlaceholder">e.g. /</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Alpn">ALPN (comma-separated, optional)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_AlpnPlaceholder">e.g. h2,http/1.1</sys:String>
+    <sys:String x:Key="Str_DlgProxy_AllowInsecure">Allow Insecure TLS</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Path">Path</sys:String>
+    <sys:String x:Key="Str_DlgProxy_PathPlaceholder">e.g. /ws</sys:String>
+    <sys:String x:Key="Str_DlgProxy_HostHeader">Host Header (host)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Mode">Mode / Header Type</sys:String>
+    <sys:String x:Key="Str_DlgProxy_ModePlaceholder">e.g. auto / multi</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SsHeader">Shadowsocks / SS-2022 Settings</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SsMethod">Method</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SsPasswordPlaceholder">AEAD password or SS-2022 Base64 key</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SsUot">Enable UDP over TCP (UoT)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_SsUotTooltip">Tunnel UDP traffic over TCP; works with global TUN bypass without requiring server-side UDP forwarding</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Save">Save Node</sys:String>
+
+    <!-- ProxyBatchImportDialog -->
+    <sys:String x:Key="Str_DlgImport_Title">Batch Import Proxy Nodes</sys:String>
+    <sys:String x:Key="Str_DlgImport_BannerTitle">Supports line-by-line URIs or full JSON import</sys:String>
+    <sys:String x:Key="Str_DlgImport_FormatHintBasic">socks5://user:pass@host:port#tag · http(s)://host:port · host:port:user:pass · user:pass@host:port · host:port · AppProxy JSON</sys:String>
+    <sys:String x:Key="Str_DlgImport_PasteClipboard">Paste Clipboard</sys:String>
+    <sys:String x:Key="Str_DlgImport_OpenFile">Open File</sys:String>
+    <sys:String x:Key="Str_DlgImport_Clear">Clear</sys:String>
+    <sys:String x:Key="Str_DlgImport_Placeholder">Paste proxy URIs, host:port:user:pass lines, or JSON config here...</sys:String>
+    <sys:String x:Key="Str_DlgImport_DefaultProtocol">Default Protocol:</sys:String>
+    <sys:String x:Key="Str_DlgImport_SkipDuplicates">Skip existing duplicates</sys:String>
+    <sys:String x:Key="Str_DlgImport_TargetGroup">Target Group (Optional)</sys:String>
+    <sys:String x:Key="Str_DlgImport_AutoGroup">Auto-group after import</sys:String>
+    <sys:String x:Key="Str_DlgImport_AutoGroupTooltip">Automatically group imported ungrouped nodes when no target group is specified</sys:String>
+    <sys:String x:Key="Str_DlgImport_EmptySummary">Paste or open a proxy node list above</sys:String>
+    <sys:String x:Key="Str_DlgImport_ColProtocol">Protocol</sys:String>
+    <sys:String x:Key="Str_DlgImport_ColName">Node Name</sys:String>
+    <sys:String x:Key="Str_DlgImport_ColEndpoint">Endpoint</sys:String>
+    <sys:String x:Key="Str_DlgImport_ColStatus">Status</sys:String>
+    <sys:String x:Key="Str_DlgImport_ImportZero">Import (0)</sys:String>
+
+    <!-- ProxyBatchExportDialog -->
+    <sys:String x:Key="Str_DlgExport_Title">Export Proxy Nodes</sys:String>
+    <sys:String x:Key="Str_DlgExport_BannerTitle">Select proxy nodes to export with live preview</sys:String>
+    <sys:String x:Key="Str_DlgExport_BannerSubtitle">Supports standard proxy URIs (socks5:// / http:// / https:// / vless:// / trojan:// / vmess:// / ss://) and AppProxy JSON for quick fill or batch import.</sys:String>
+    <sys:String x:Key="Str_DlgExport_FormatLabel">Export Format:</sys:String>
+    <sys:String x:Key="Str_DlgExport_FormatUri">URI List (one per line)</sys:String>
+    <sys:String x:Key="Str_DlgExport_FormatJson">JSON Config</sys:String>
+    <sys:String x:Key="Str_DlgExport_SelectNodesHeader">Select Nodes</sys:String>
+    <sys:String x:Key="Str_DlgExport_SelectFilteredOnly">Filtered Only</sys:String>
+    <sys:String x:Key="Str_DlgExport_SelectFilteredTooltip">Select only nodes matching the current Proxies page filter</sys:String>
+    <sys:String x:Key="Str_DlgExport_SelectAll">All</sys:String>
+    <sys:String x:Key="Str_DlgExport_Invert">Invert</sys:String>
+    <sys:String x:Key="Str_DlgExport_Clear">Clear</sys:String>
+    <sys:String x:Key="Str_DlgExport_FilterPlaceholder">Search node name, host, or region...</sys:String>
+    <sys:String x:Key="Str_DlgExport_PreviewHeader">Export Preview</sys:String>
+    <sys:String x:Key="Str_DlgExport_PreviewUriBadge">URI List</sys:String>
+    <sys:String x:Key="Str_DlgExport_EmptyHint">Select at least one proxy node on the left to generate preview</sys:String>
+    <sys:String x:Key="Str_DlgExport_SaveFile">Save to File</sys:String>
+    <sys:String x:Key="Str_DlgExport_CopyClipboard">Copy to Clipboard</sys:String>
+    <sys:String x:Key="Str_DlgExport_Close">Close</sys:String>
+
+    <!-- Apps Page (Extended) -->
+    <sys:String x:Key="Str_Apps_AccountActionsName">More account actions</sys:String>
+    <sys:String x:Key="Str_Apps_PinnedTip">Pinned</sys:String>
+    <sys:String x:Key="Str_Apps_IsolatedProfileBadge">Isolated Profile</sys:String>
+    <sys:String x:Key="Str_Apps_AccountCountTip">Number of configured isolated browser accounts</sys:String>
+    <sys:String x:Key="Str_Apps_BrowserNeedsAccountTip">Add at least one isolated account before launching this browser</sys:String>
+    <sys:String x:Key="Str_Apps_AccountPendingBadge">No Account</sys:String>
+    <sys:String x:Key="Str_Apps_FollowSysProxyTip">"Ignore System Proxy" is off; Windows system proxy may interfere</sys:String>
+    <sys:String x:Key="Str_Apps_FollowSysProxyBadge">System Proxy</sys:String>
+    <sys:String x:Key="Str_Apps_LaunchArgsBadge">Args</sys:String>
+    <sys:String x:Key="Str_Apps_MaxInstancesTip">Maximum concurrent instances allowed (counts all launches)</sys:String>
+    <sys:String x:Key="Str_Apps_QuickProxyTip">Quickly switch the app's bound proxy node</sys:String>
+    <sys:String x:Key="Str_Apps_LaunchProxy">Launch</sys:String>
+    <sys:String x:Key="Str_Apps_AddAccount">Add Account</sys:String>
+    <sys:String x:Key="Str_Apps_AddAccountTip">Add an isolated browser account with its own proxy node</sys:String>
+    <sys:String x:Key="Str_Apps_MoreActionsCardTip">More actions (or right-click card)</sys:String>
+    <sys:String x:Key="Str_Apps_MoreActionsRowTip">More actions (or right-click row)</sys:String>
+    <sys:String x:Key="Str_Apps_MoreActionsName">More actions</sys:String>
+    <sys:String x:Key="Str_Apps_ActionsBtn">Actions</sys:String>
+    <sys:String x:Key="Str_Apps_BrowserMultiPrefix" xml:space="preserve">Browser Accounts · </sys:String>
+    <sys:String x:Key="Str_Apps_Expand">Expand</sys:String>
+    <sys:String x:Key="Str_Apps_Collapse">Collapse</sys:String>
+    <sys:String x:Key="Str_Apps_EmptyAccountBanner">Browsers must be launched via an isolated account. Click "Add Account" to create a separate profile directory and bind a proxy node.</sys:String>
+    <sys:String x:Key="Str_Apps_CompactToggleAccountsTip">Click to expand or collapse isolated browser accounts</sys:String>
+    <sys:String x:Key="Str_Apps_CompactEmptyAccountBanner">Browsers require an isolated account. Add one first.</sys:String>
+    <sys:String x:Key="Str_Apps_ExpandAccounts">Expand Accounts</sys:String>
+    <sys:String x:Key="Str_Apps_CollapseAccounts">Collapse Accounts</sys:String>
+    <sys:String x:Key="Str_Apps_CollapseOverviewTip">Collapse overview cards</sys:String>
+    <sys:String x:Key="Str_Apps_ExpandOverviewTip">Expand overview cards</sys:String>
+    <sys:String x:Key="Str_Common_ViewCard">Cards</sys:String>
+    <sys:String x:Key="Str_Common_ViewCompact">Compact</sys:String>
+    <sys:String x:Key="Str_Common_ResetFilters">Reset Filters</sys:String>
+    <sys:String x:Key="Str_Apps_EmptyTitle">No Applications Configured</sys:String>
+    <sys:String x:Key="Str_Apps_EmptyDesc">Drag an .exe or .lnk shortcut into this window, or click below to add an app and bind a proxy node.</sys:String>
+    <sys:String x:Key="Str_Apps_EmptyPickBtn">Select App or Shortcut</sys:String>
+    <sys:String x:Key="Str_Apps_FilterEmptyTitle">No Matching Applications</sys:String>
+    <sys:String x:Key="Str_Apps_FilterEmptyDesc">Try adjusting your search query, binding filter, or architecture filter.</sys:String>
+    <sys:String x:Key="Str_Apps_DropTitle">Release to Import App or Shortcut</sys:String>
+    <sys:String x:Key="Str_Apps_DropDesc">Detects PE architecture, extracts icon, and binds a default proxy</sys:String>
+
+    <!-- Proxies Page (Extended) -->
+    <sys:String x:Key="Str_Proxies_ActionsName">Node actions</sys:String>
+    <sys:String x:Key="Str_Proxies_SelectNodeTip">Select node</sys:String>
+    <sys:String x:Key="Str_Proxies_SearchPlaceholder">Search name, group, host, IP, region, or UDP...</sys:String>
+    <sys:String x:Key="Str_Proxies_SelectAll">All</sys:String>
+    <sys:String x:Key="Str_Proxies_SelectAllTip">Select or deselect all visible nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_GroupView">Grouped</sys:String>
+    <sys:String x:Key="Str_Proxies_AutoGroup">Auto Group</sys:String>
+    <sys:String x:Key="Str_Proxies_TestAll">Test All</sys:String>
+    <sys:String x:Key="Str_Proxies_DetectAllExit">Check Exits</sys:String>
+    <sys:String x:Key="Str_Proxies_TestAllUdp">Test UDP</sys:String>
+    <sys:String x:Key="Str_Proxies_TestAllUdpTip">Test UDP / VLESS XUDP forwarding capability (DNS, STUN NAT mapping, QUIC 443)</sys:String>
+    <sys:String x:Key="Str_Proxies_ExportTip">Open export wizard (select nodes, URI list, or JSON)</sys:String>
+    <sys:String x:Key="Str_Proxies_SelectedPrefix" xml:space="preserve">Selected </sys:String>
+    <sys:String x:Key="Str_Proxies_SelectedSuffix" xml:space="preserve"> node(s)</sys:String>
+    <sys:String x:Key="Str_Proxies_ClearSelection">Clear</sys:String>
+    <sys:String x:Key="Str_Proxies_MoveToGroup">Move to Group</sys:String>
+    <sys:String x:Key="Str_Proxies_ExportSelected">Export</sys:String>
+    <sys:String x:Key="Str_Proxies_TestSelected">Test</sys:String>
+    <sys:String x:Key="Str_Proxies_DetectSelectedExit">Check Exit</sys:String>
+    <sys:String x:Key="Str_Proxies_TestSelectedUdp">Test UDP</sys:String>
+    <sys:String x:Key="Str_Proxies_TestSelectedUdpTip">Test UDP / VLESS XUDP forwarding for selected nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_DeleteSelected">Delete</sys:String>
+    <sys:String x:Key="Str_Proxies_FilterEmptyTitle">No Matching Proxy Nodes</sys:String>
+    <sys:String x:Key="Str_Proxies_FilterEmptyDesc">Try adjusting your search query or protocol filter.</sys:String>
+    <sys:String x:Key="Str_Proxies_GroupSelectAll">Select Group</sys:String>
+    <sys:String x:Key="Str_Proxies_GroupTest">Test Group</sys:String>
+    <sys:String x:Key="Str_Proxies_GroupRename">Rename</sys:String>
+    <sys:String x:Key="Str_Proxies_GroupUngroup">Ungroup</sys:String>
+
+    <!-- Monitor Page (Extended) -->
+    <sys:String x:Key="Str_Monitor_EmptyConnsTitle">No Network Connections Yet</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyConnsDesc">Launch a proxied app from Apps to view real-time TCP connections and traffic counters here.</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyEventsTitle">No Injection or DNS Events Yet</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyEventsDesc">Process injection, child spawning, Fake-IP allocations, and NIC switch events appear here.</sys:String>
+
+</ResourceDictionary>

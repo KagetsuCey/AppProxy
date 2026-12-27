@@ -48,14 +48,14 @@ public static class ProxySubscriptionService
     {
         if (string.IsNullOrWhiteSpace(url))
         {
-            throw new ArgumentException("请输入订阅链接。", nameof(url));
+            throw new ArgumentException(AppLocalization.T("请输入订阅链接。", "Please enter a subscription URL."), nameof(url));
         }
 
         string trimmedUrl = url.Trim();
         if (!Uri.TryCreate(trimmedUrl, UriKind.Absolute, out Uri? uri) ||
             uri.Scheme is not ("http" or "https"))
         {
-            throw new ArgumentException("订阅链接必须以 http:// 或 https:// 开头。", nameof(url));
+            throw new ArgumentException(AppLocalization.T("订阅链接必须以 http:// 或 https:// 开头。", "Subscription URL must start with http:// or https://."), nameof(url));
         }
 
         bool isLoopback = uri.IsLoopback ||
@@ -73,8 +73,9 @@ public static class ProxySubscriptionService
                 string? xrayExe = XrayCoreManager.ResolveXrayPath(xrayCorePath);
                 if (xrayExe is null)
                 {
-                    throw new InvalidOperationException(
-                        $"所选拉取代理为 {fetchProxy.ProtocolDisplay} 协议，但尚未配置 Xray-core 内核。");
+                    throw new InvalidOperationException(AppLocalization.T(
+                        $"所选拉取代理为 {fetchProxy.ProtocolDisplay} 协议，但尚未配置 Xray-core 内核。",
+                        $"Selected fetch proxy uses {fetchProxy.ProtocolDisplay}, but Xray-core is not configured."));
                 }
 
                 sidecar = await XraySidecarSession.StartSingleAsync(
@@ -99,7 +100,9 @@ public static class ProxySubscriptionService
             long? contentLength = response.Content.Headers.ContentLength;
             if (contentLength.HasValue && contentLength.Value > MaxSubscriptionBytes)
             {
-                throw new InvalidDataException($"订阅响应过大 ({contentLength.Value} bytes)，超出安全上限。");
+                throw new InvalidDataException(AppLocalization.T(
+                    $"订阅响应过大 ({contentLength.Value} bytes)，超出安全上限。",
+                    $"Subscription response too large ({contentLength.Value} bytes), exceeding safety limit."));
             }
 
             await using Stream netStream = await response.Content.ReadAsStreamAsync(ct);
@@ -111,7 +114,9 @@ public static class ProxySubscriptionService
                 if (read <= 0) break;
                 if (ms.Length + read > MaxSubscriptionBytes)
                 {
-                    throw new InvalidDataException("订阅响应体积超出安全上限，已中止。");
+                    throw new InvalidDataException(AppLocalization.T(
+                        "订阅响应体积超出安全上限，已中止。",
+                        "Subscription response exceeded safety size limit and was aborted."));
                 }
                 ms.Write(buffer, 0, read);
             }
@@ -231,7 +236,7 @@ public static class ProxySubscriptionService
         {
             return uri.Host;
         }
-        return "订阅源";
+        return AppLocalization.T("订阅源", "Subscription");
     }
 
     private static bool TryGetHeaderValue(HttpResponseMessage response, string headerName, out string? value)

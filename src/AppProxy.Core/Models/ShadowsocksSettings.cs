@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AppProxy.Core.Services;
 
 namespace AppProxy.Core.Models;
 
@@ -32,13 +33,13 @@ public sealed class ShadowsocksSettings
     {
         if (string.IsNullOrWhiteSpace(Method))
         {
-            error = "Shadowsocks 节点缺少加密方式 (method)";
+            error = AppLocalization.T("Shadowsocks 节点缺少加密方式 (method)", "Shadowsocks node is missing cipher method");
             return false;
         }
 
         if (!IsPlainMethod && string.IsNullOrWhiteSpace(Password))
         {
-            error = "Shadowsocks 节点缺少密码 (password)";
+            error = AppLocalization.T("Shadowsocks 节点缺少密码 (password)", "Shadowsocks node is missing password");
             return false;
         }
 

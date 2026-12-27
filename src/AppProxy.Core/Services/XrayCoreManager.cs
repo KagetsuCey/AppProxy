@@ -132,7 +132,8 @@ public static class XrayCoreManager
         string targetExePath = AppPaths.GetDefaultXrayExePath(baseDir);
         string tempExePath = tempPathPrefix + ".exe";
         bool isLoopbackApi = IsLoopbackUrl(releaseApiUrl);
-        string viaProxy = downloadProxy is null ? string.Empty : $"通过代理「{downloadProxy.Name}」";
+        string viaProxyZh = downloadProxy is null ? string.Empty : $"通过代理「{downloadProxy.Name}」";
+        string viaProxyEn = downloadProxy is null ? string.Empty : $" via \"{downloadProxy.Name}\"";
         XraySidecarSession? sidecar = null;
         HttpClient? http = null;
 
@@ -145,7 +146,9 @@ public static class XrayCoreManager
                 string? existingXray = ResolveXrayPath(existingXrayCorePath, baseDir);
                 if (existingXray is null)
                 {
-                    throw new InvalidOperationException("所选代理节点为 VLESS 协议，需先存在可用的 xray.exe 才能使用该节点更新；首次下载请选择 SOCKS5 / HTTP / HTTPS 节点或直连。");
+                    throw new InvalidOperationException(AppLocalization.T(
+                        "所选代理节点为 VLESS 协议，需先存在可用的 xray.exe 才能使用该节点更新；首次下载请选择 SOCKS5 / HTTP / HTTPS 节点或直连。",
+                        "The selected proxy requires Xray-core; pick a SOCKS5 / HTTP / HTTPS node or Direct for the initial download."));
                 }
 
                 sidecar = await XraySidecarSession.StartSingleAsync(existingXray, downloadProxy,
@@ -163,7 +166,10 @@ public static class XrayCoreManager
             http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AppProxy", "1.0"));
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
-            progress?.Report(new XrayDownloadProgress($"正在{viaProxy}获取 Xray-core 最新版本信息...", 0, null));
+            progress?.Report(new XrayDownloadProgress(
+                AppLocalization.T($"正在{viaProxyZh}获取 Xray-core 最新版本信息...", $"Fetching latest Xray-core release{viaProxyEn}..."),
+                0,
+                null));
             string releaseJson = await http.GetStringAsync(releaseApiUrl, ct);
             (string versionTag, string downloadUrl, string? dgstUrl) = ParseReleaseAsset(releaseJson, assetName);
             ValidateDownloadUrl(downloadUrl, isLoopbackApi);
@@ -172,7 +178,9 @@ public static class XrayCoreManager
                 ValidateDownloadUrl(dgstUrl, isLoopbackApi);
             }
 
-            string downloadStage = $"正在{viaProxy}下载 {assetName} ({versionTag})...";
+            string downloadStage = AppLocalization.T(
+                $"正在{viaProxyZh}下载 {assetName} ({versionTag})...",
+                $"Downloading {assetName} ({versionTag}){viaProxyEn}...");
 
             using (HttpResponseMessage resp = await http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
             {
@@ -180,13 +188,17 @@ public static class XrayCoreManager
                 if (!isLoopbackApi && resp.RequestMessage?.RequestUri is { } finalUri &&
                     !string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidDataException($"下载被重定向到非 HTTPS 地址: {finalUri}");
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"下载被重定向到非 HTTPS 地址: {finalUri}",
+                        $"Download redirected to a non-HTTPS URL: {finalUri}"));
                 }
 
                 long? totalBytes = resp.Content.Headers.ContentLength;
                 if (totalBytes.HasValue && totalBytes.Value > MaxZipDownloadBytes)
                 {
-                    throw new InvalidDataException($"Xray-core 压缩包大小异常 ({totalBytes.Value} bytes)，超出安全上限。");
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"Xray-core 压缩包大小异常 ({totalBytes.Value} bytes)，超出安全上限。",
+                        $"Xray-core archive size ({totalBytes.Value} bytes) exceeds safety limit."));
                 }
 
                 await using Stream netStream = await resp.Content.ReadAsStreamAsync(ct);
@@ -203,7 +215,9 @@ public static class XrayCoreManager
                     received += read;
                     if (received > MaxZipDownloadBytes)
                     {
-                        throw new InvalidDataException("Xray-core 下载体积超出安全上限，已中止。");
+                        throw new InvalidDataException(AppLocalization.T(
+                            "Xray-core 下载体积超出安全上限，已中止。",
+                            "Xray-core download exceeded safety size limit and was aborted."));
                     }
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
                     progress?.Report(new XrayDownloadProgress(downloadStage, received, totalBytes));
@@ -212,7 +226,10 @@ public static class XrayCoreManager
 
             if (!string.IsNullOrWhiteSpace(dgstUrl))
             {
-                progress?.Report(new XrayDownloadProgress("正在校验 Xray-core 压缩包 SHA-256...", 0, null));
+                progress?.Report(new XrayDownloadProgress(
+                    AppLocalization.T("正在校验 Xray-core 压缩包 SHA-256...", "Verifying Xray-core archive SHA-256..."),
+                    0,
+                    null));
                 string dgstText = await http.GetStringAsync(dgstUrl, ct);
                 string? expectedSha256 = ParseSha256FromDgst(dgstText);
                 if (!string.IsNullOrEmpty(expectedSha256))
@@ -220,8 +237,9 @@ public static class XrayCoreManager
                     string actualSha256 = await ComputeFileSha256Async(tempZipPath, ct);
                     if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        throw new InvalidDataException(
-                            $"Xray-core 压缩包 SHA-256 校验失败（期望 {expectedSha256}，实际 {actualSha256}）。");
+                        throw new InvalidDataException(AppLocalization.T(
+                            $"Xray-core 压缩包 SHA-256 校验失败（期望 {expectedSha256}，实际 {actualSha256}）。",
+                            $"Xray-core SHA-256 verification failed (expected {expectedSha256}, actual {actualSha256})."));
                     }
                 }
             }
@@ -232,7 +250,10 @@ public static class XrayCoreManager
             sidecar?.Dispose();
             sidecar = null;
 
-            progress?.Report(new XrayDownloadProgress("正在解压 xray.exe...", 0, null));
+            progress?.Report(new XrayDownloadProgress(
+                AppLocalization.T("正在解压 xray.exe...", "Extracting xray.exe..."),
+                0,
+                null));
 
             using (ZipArchive archive = ZipFile.OpenRead(tempZipPath))
             {
@@ -240,23 +261,32 @@ public static class XrayCoreManager
                     string.Equals(Path.GetFileName(e.FullName), AppPaths.XrayExecutableName, StringComparison.OrdinalIgnoreCase));
                 if (exeEntry is null)
                 {
-                    throw new InvalidOperationException($"压缩包 {assetName} 中未包含 xray.exe。");
+                    throw new InvalidOperationException(AppLocalization.T(
+                        $"压缩包 {assetName} 中未包含 xray.exe。",
+                        $"Archive {assetName} does not contain xray.exe."));
                 }
 
                 if (exeEntry.Length > MaxExtractedExeBytes)
                 {
-                    throw new InvalidDataException($"xray.exe 解压大小异常 ({exeEntry.Length} bytes)，超出安全上限。");
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"xray.exe 解压大小异常 ({exeEntry.Length} bytes)，超出安全上限。",
+                        $"Extracted xray.exe size ({exeEntry.Length} bytes) exceeds safety limit."));
                 }
 
                 await ExtractEntryBoundedAsync(exeEntry, tempExePath, MaxExtractedExeBytes, ct);
             }
 
             // Validate the extracted temp binary BEFORE overwriting any existing working xray.exe.
-            progress?.Report(new XrayDownloadProgress("正在校验 xray.exe 版本...", 0, null));
+            progress?.Report(new XrayDownloadProgress(
+                AppLocalization.T("正在校验 xray.exe 版本...", "Verifying xray.exe version..."),
+                0,
+                null));
             string? detected = await (versionDetector ?? DetectVersionAsync)(tempExePath, ct);
             if (string.IsNullOrWhiteSpace(detected))
             {
-                throw new InvalidOperationException("下载的 xray.exe 无法正常执行版本检查，已保留原有内核文件。");
+                throw new InvalidOperationException(AppLocalization.T(
+                    "下载的 xray.exe 无法正常执行版本检查，已保留原有内核文件。",
+                    "Downloaded xray.exe failed version check; kept the existing binary."));
             }
 
             File.Move(tempExePath, targetExePath, overwrite: true);
@@ -280,21 +310,21 @@ public static class XrayCoreManager
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
-            throw new InvalidDataException($"无效的下载 URL: {url}");
+            throw new InvalidDataException(AppLocalization.T($"无效的下载 URL: {url}", $"Invalid download URL: {url}"));
         }
 
         if (allowLoopbackHttp && (uri.IsLoopback || (IPAddress.TryParse(uri.Host, out IPAddress? ip) && IPAddress.IsLoopback(ip))))
         {
             if (uri.Scheme is not ("http" or "https"))
             {
-                throw new InvalidDataException($"不支持的下载协议: {uri.Scheme}");
+                throw new InvalidDataException(AppLocalization.T($"不支持的下载协议: {uri.Scheme}", $"Unsupported download scheme: {uri.Scheme}"));
             }
             return;
         }
 
         if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException($"拒绝非 HTTPS 下载地址: {url}");
+            throw new InvalidDataException(AppLocalization.T($"拒绝非 HTTPS 下载地址: {url}", $"Refusing non-HTTPS download URL: {url}"));
         }
 
         string host = uri.Host;
@@ -303,7 +333,7 @@ public static class XrayCoreManager
             host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
         if (!trustedHost)
         {
-            throw new InvalidDataException($"拒绝来自非信任域名的下载资源: {host}");
+            throw new InvalidDataException(AppLocalization.T($"拒绝来自非信任域名的下载资源: {host}", $"Refusing download from untrusted host: {host}"));
         }
     }
 
@@ -351,7 +381,9 @@ public static class XrayCoreManager
             total += read;
             if (total > maxBytes)
             {
-                throw new InvalidDataException("xray.exe 解压体积超出安全上限，已中止。");
+                throw new InvalidDataException(AppLocalization.T(
+                    "xray.exe 解压体积超出安全上限，已中止。",
+                    "Extracted xray.exe exceeded safety size limit and was aborted."));
             }
             await output.WriteAsync(buffer.AsMemory(0, read), ct);
         }
@@ -393,7 +425,9 @@ public static class XrayCoreManager
             return (versionTag, downloadUrl, dgstUrl);
         }
 
-        throw new InvalidOperationException($"未在 GitHub Release 中找到 {assetName} 下载资源。");
+        throw new InvalidOperationException(AppLocalization.T(
+            $"未在 GitHub Release 中找到 {assetName} 下载资源。",
+            $"Could not find {assetName} in the GitHub Release assets."));
     }
 
     internal static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface)

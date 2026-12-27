@@ -118,7 +118,7 @@ public sealed class XraySidecarSession : IDisposable
     {
         if (string.IsNullOrWhiteSpace(xrayExePath) || !File.Exists(xrayExePath))
         {
-            throw new FileNotFoundException("未找到 Xray-core 可执行文件 (xray.exe)。", xrayExePath);
+            throw new FileNotFoundException(AppLocalization.T("未找到 Xray-core 可执行文件 (xray.exe)。", "Xray-core executable (xray.exe) not found."), xrayExePath);
         }
 
         ArgumentNullException.ThrowIfNull(proxies);
@@ -196,7 +196,7 @@ public sealed class XraySidecarSession : IDisposable
             process = new Process { StartInfo = psi };
             if (!process.Start())
             {
-                throw new InvalidOperationException("无法启动 xray.exe 进程。");
+                throw new InvalidOperationException(AppLocalization.T("无法启动 xray.exe 进程。", "Failed to start xray.exe process."));
             }
 
             if (jobHandle != IntPtr.Zero)
@@ -267,8 +267,8 @@ public sealed class XraySidecarSession : IDisposable
             {
                 string tail = string.Join(" | ", _stderrLines.ToArray());
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(tail)
-                    ? $"Xray-core 进程提前退出 (ExitCode={_process.ExitCode})。"
-                    : $"Xray-core 启动失败: {tail}");
+                    ? AppLocalization.T($"Xray-core 进程提前退出 (ExitCode={_process.ExitCode})。", $"Xray-core exited prematurely (ExitCode={_process.ExitCode}).")
+                    : AppLocalization.T($"Xray-core 启动失败: {tail}", $"Xray-core failed to start: {tail}"));
             }
 
             try
@@ -295,11 +295,13 @@ public sealed class XraySidecarSession : IDisposable
         {
             string tail = string.Join(" | ", _stderrLines.ToArray());
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(tail)
-                ? $"Xray-core 进程提前退出 (ExitCode={_process.ExitCode})。"
-                : $"Xray-core 启动失败: {tail}");
+                ? AppLocalization.T($"Xray-core 进程提前退出 (ExitCode={_process.ExitCode})。", $"Xray-core exited prematurely (ExitCode={_process.ExitCode}).")
+                : AppLocalization.T($"Xray-core 启动失败: {tail}", $"Xray-core failed to start: {tail}"));
         }
 
-        throw new TimeoutException($"等待 Xray-core 本地入站端口 127.0.0.1:{firstPort} 就绪超时。");
+        throw new TimeoutException(AppLocalization.T(
+            $"等待 Xray-core 本地入站端口 127.0.0.1:{firstPort} 就绪超时。",
+            $"Timed out waiting for Xray-core inbound port 127.0.0.1:{firstPort}."));
     }
 
     private static int AllocateLoopbackPort(HashSet<int> usedPorts)
@@ -314,7 +316,7 @@ public sealed class XraySidecarSession : IDisposable
                 return port;
             }
         }
-        throw new InvalidOperationException("无法分配可用的本地回环端口。");
+        throw new InvalidOperationException(AppLocalization.T("无法分配可用的本地回环端口。", "Failed to allocate a local loopback port."));
     }
 
     private static IntPtr CreateKillOnCloseJob()

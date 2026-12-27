@@ -37,7 +37,7 @@ public partial class MainViewModel
     private bool _hasActiveMonitorFilter;
 
     [ObservableProperty]
-    private string _bridgeStatusText = "独立后台桥接就绪 (按需随应用启动)";
+    private string _bridgeStatusText = AppLocalization.T("独立后台桥接就绪 (按需随应用启动)", "Bridge ready (starts on demand per app)");
 
     [ObservableProperty]
     private int _activeBridgesCount;
@@ -53,6 +53,11 @@ public partial class MainViewModel
 
     [ObservableProperty]
     private string _totalBytesDownFormatted = "0 B";
+
+    public string ConnectionsTotalDisplayText =>
+        AppLocalization.T($"累计记录 {Connections.Count} 条", $"{Connections.Count} total records");
+
+    private void RefreshMonitorLocalizedTexts() => OnPropertyChanged(nameof(ConnectionsTotalDisplayText));
 
     partial void OnConnectionSearchTextChanged(string value) => ApplyMonitorFilters();
     partial void OnConnectionStatusFilterChanged(string value) => ApplyMonitorFilters();
@@ -85,7 +90,9 @@ public partial class MainViewModel
 
         if (bridges.Count == 0)
         {
-            BridgeStatusText = "独立后台桥接就绪 (按需随应用启动)";
+            BridgeStatusText = AppLocalization.T(
+                "独立后台桥接就绪 (按需随应用启动)",
+                "Standalone bridge ready (starts on demand)");
         }
         else if (bridges.Count == 1)
         {
@@ -93,12 +100,17 @@ public partial class MainViewModel
             string endpoint = b.PortV6 != 0
                 ? $"127.0.0.1:{b.PortV4} | [::1]:{b.PortV6}"
                 : $"127.0.0.1:{b.PortV4}";
-            BridgeStatusText = $"后台桥接 #{b.BridgePid} ({b.AppName}) · {endpoint}";
+            BridgeStatusText = AppLocalization.T(
+                $"后台桥接 #{b.BridgePid} ({b.AppName}) · {endpoint}",
+                $"Bridge #{b.BridgePid} ({b.AppName}) · {endpoint}");
         }
         else
         {
-            BridgeStatusText = $"后台桥接运行中: {bridges.Count} 个独立实例";
+            BridgeStatusText = AppLocalization.T(
+                $"后台桥接运行中: {bridges.Count} 个独立实例",
+                $"Bridges running: {bridges.Count} instances");
         }
+        OnPropertyChanged(nameof(ConnectionsTotalDisplayText));
     }
 
     private void RefreshTrafficTotals()

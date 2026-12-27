@@ -186,7 +186,9 @@ internal sealed class BridgeDaemonHost : IDisposable
         {
             FailHandshake(
                 sendHandshake,
-                $"浏览器应用「{Path.GetFileName(_request.ExePath)}」不支持直接启动，请通过独立浏览器账户启动。");
+                AppLocalization.T(
+                    $"浏览器应用「{Path.GetFileName(_request.ExePath)}」不支持直接启动，请通过独立浏览器账户启动。",
+                    $"Browser app \"{Path.GetFileName(_request.ExePath)}\" cannot be launched directly. Launch via an isolated browser account."));
             return false;
         }
 
@@ -277,7 +279,9 @@ internal sealed class BridgeDaemonHost : IDisposable
         {
             FailHandshake(
                 sendHandshake,
-                $"该应用绑定了 {proxyProfile.ProtocolDisplay} 节点，但尚未配置 Xray-core 内核。请先在「系统设置 → Xray-core 托管内核」中指定 xray.exe 路径或一键下载。");
+                AppLocalization.T(
+                    $"该应用绑定了 {proxyProfile.ProtocolDisplay} 节点，但尚未配置 Xray-core 内核。请先在「系统设置 → Xray-core 托管内核」中指定 xray.exe 路径或一键下载。",
+                    $"This app uses a {proxyProfile.ProtocolDisplay} node, but Xray-core is not configured. Configure or download xray.exe in Settings → Xray-core."));
             return (false, null, false, null);
         }
 
@@ -294,7 +298,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         }
         catch (Exception ex)
         {
-            FailHandshake(sendHandshake, $"启动 Xray-core 托管内核失败: {ex.Message}");
+            FailHandshake(sendHandshake, AppLocalization.T($"启动 Xray-core 托管内核失败: {ex.Message}", $"Failed to start Xray-core: {ex.Message}"));
             return (false, null, false, null);
         }
 

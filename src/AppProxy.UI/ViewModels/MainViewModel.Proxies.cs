@@ -63,7 +63,7 @@ public partial class MainViewModel
     private bool _hasSelectedProxies;
 
     [ObservableProperty]
-    private string _exportProxyButtonText = "导出";
+    private string _exportProxyButtonText = AppLocalization.T("导出", "Export");
 
     [ObservableProperty]
     private bool _areAllVisibleProxiesSelected;
@@ -84,19 +84,32 @@ public partial class MainViewModel
     private int _udpTestedProxyCount;
 
     [ObservableProperty]
-    private string _proxyUdpSummaryText = "点击卡片出口徽章可快速复制 IP";
+    private string _proxyUdpSummaryText = AppLocalization.T("点击卡片出口徽章可快速复制 IP", "Click exit IP badge to copy");
 
     [ObservableProperty]
-    private string _proxyLatencySummaryText = "尚未测速";
+    private string _proxyLatencySummaryText = AppLocalization.T("尚未测速", "Untested");
 
     [ObservableProperty]
-    private string _proxyProtocolBreakdownText = "暂无节点";
+    private string _proxyProtocolBreakdownText = AppLocalization.T("暂无节点", "No nodes");
 
     [ObservableProperty]
     private string _proxyCountDisplayText = string.Empty;
 
     [ObservableProperty]
-    private string _proxyPageSubtitle = "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出";
+    private string _proxyPageSubtitle = AppLocalization.T(
+        "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出",
+        "Manage SOCKS5 / HTTP / HTTPS upstream nodes and groups with latency, UDP, exit IP checks, and batch import/export");
+
+    [ObservableProperty]
+    private string _proxiesCountDisplayText = AppLocalization.T("0 个节点", "0 nodes");
+
+    [ObservableProperty]
+    private string _filteredProxiesCountDisplayText = AppLocalization.T("当前筛选显示 0 个", "Showing 0");
+
+    [ObservableProperty]
+    private string _exitDetectedProxiesDisplayText = AppLocalization.T("0 个已识别", "0 detected");
+
+    public string TestProbeHostDisplayText => AppLocalization.T($"探测目标: {TestProbeHost}", $"Probe: {TestProbeHost}");
 
     [ObservableProperty]
     private string _proxyViewMode = "Card";
@@ -285,14 +298,14 @@ public partial class MainViewModel
             }
         }
 
-        var desired = new List<(string Key, string DisplayName)> { ("All", "全部分组") };
+        var desired = new List<(string Key, string DisplayName)> { ("All", AppLocalization.T("全部分组", "All Groups")) };
         foreach (string group in groupCounts.Keys.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase))
         {
             desired.Add((GetNamedGroupFilterKey(group), $"{group} ({groupCounts[group]})"));
         }
         if (ungroupedCount > 0 && groupCounts.Count > 0)
         {
-            desired.Add(("Ungrouped", $"未分组 ({ungroupedCount})"));
+            desired.Add(("Ungrouped", AppLocalization.T($"未分组 ({ungroupedCount})", $"Ungrouped ({ungroupedCount})")));
         }
 
         var desiredKeys = desired.Select(choice => choice.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -341,7 +354,7 @@ public partial class MainViewModel
         {
             var desired = new List<(Guid Id, string DisplayName)>(Proxies.Count + 1)
             {
-                (Guid.Empty, "直连 (Direct)")
+                (Guid.Empty, AppLocalization.T("直连 (Direct)", "Direct"))
             };
             var desiredIds = new HashSet<Guid> { Guid.Empty };
 
@@ -369,7 +382,7 @@ public partial class MainViewModel
             (_isInitializing && XrayCoreManager.ResolveXrayPath(XrayCorePath) is not null);
         var desired = new List<(Guid Id, string DisplayName)>(Proxies.Count + 1)
         {
-            (Guid.Empty, "直连 / 系统默认")
+            (Guid.Empty, AppLocalization.T("直连 / 系统默认", "Direct / System Default"))
         };
         var desiredIds = new HashSet<Guid> { Guid.Empty };
 
@@ -507,8 +520,12 @@ public partial class MainViewModel
     private void UpdateProxyPageSubtitle()
     {
         ProxyPageSubtitle = IsXrayCoreAvailable
-            ? "管理 SOCKS5 / HTTP / HTTPS / VLESS / Trojan / VMess / SS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出"
-            : "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出";
+            ? AppLocalization.T(
+                "管理 SOCKS5 / HTTP / HTTPS / VLESS / Trojan / VMess / SS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出",
+                "Manage SOCKS5 / HTTP / HTTPS / VLESS / Trojan / VMess / SS nodes, groups, latency/UDP checks, exit IP, and subscriptions")
+            : AppLocalization.T(
+                "管理 SOCKS5 / HTTP / HTTPS 上游节点与分组，支持延迟/UDP 检测、出口识别及批量导入导出",
+                "Manage SOCKS5 / HTTP / HTTPS nodes, groups, latency/UDP checks, exit IP, and subscriptions");
     }
 
     private void RefreshProxyStatsAndSelection()
@@ -525,11 +542,13 @@ public partial class MainViewModel
 
         FilteredProxyCount = visibleCount;
         HasActiveProxyFilter = activeFilter;
+        ProxiesCountDisplayText = AppLocalization.T($"{total} 个节点", $"{total} nodes");
+        FilteredProxiesCountDisplayText = AppLocalization.T($"当前筛选显示 {visibleCount} 个", $"Showing {visibleCount} filtered");
         ProxyCountDisplayText = total == 0
             ? string.Empty
             : activeFilter && visibleCount != total
-                ? $"显示 {visibleCount} / {total} 个"
-                : $"共 {total} 个节点";
+                ? AppLocalization.T($"显示 {visibleCount} / {total} 个", $"{visibleCount} / {total} shown")
+                : AppLocalization.T($"共 {total} 个节点", $"{total} nodes");
         ShowProxyFilterEmptyState = total > 0 && visibleCount == 0;
 
         int selectedCount = all.Count(p => p.IsSelected);
@@ -537,10 +556,10 @@ public partial class MainViewModel
         HasSelectedProxies = selectedCount > 0;
 
         ExportProxyButtonText = selectedCount > 0
-            ? $"导出 ({selectedCount})"
+            ? AppLocalization.T($"导出 ({selectedCount})", $"Export ({selectedCount})")
             : activeFilter && visibleCount != total
-                ? $"导出筛选 ({visibleCount})"
-                : "导出";
+                ? AppLocalization.T($"导出筛选 ({visibleCount})", $"Export ({visibleCount})")
+                : AppLocalization.T("导出", "Export");
 
         bool allVisibleSelected = visibleCount > 0 && visible.All(p => p.IsSelected);
         if (AreAllVisibleProxiesSelected != allVisibleSelected)
@@ -567,31 +586,34 @@ public partial class MainViewModel
         AvailableProxyCount = available;
         TestedProxyCount = tested;
         ExitDetectedProxyCount = exitDetected;
+        ExitDetectedProxiesDisplayText = AppLocalization.T($"{exitDetected} 个已识别", $"{exitDetected} detected");
         UdpAvailableProxyCount = udpAvailable;
         UdpTestedProxyCount = udpTested;
         ProxyUdpSummaryText = udpTested > 0
-            ? $"UDP/XUDP 检测: {udpAvailable} / {udpTested} 可用"
-            : "点击卡片出口徽章可快速复制 IP";
+            ? AppLocalization.T($"UDP/XUDP 检测: {udpAvailable} / {udpTested} 可用", $"UDP/XUDP: {udpAvailable} / {udpTested} ok")
+            : AppLocalization.T("点击卡片出口徽章可快速复制 IP", "Click exit badge to copy IP");
 
         if (total == 0)
         {
-            ProxyLatencySummaryText = "暂无节点";
-            ProxyProtocolBreakdownText = "暂无节点";
+            ProxyLatencySummaryText = AppLocalization.T("暂无节点", "No nodes");
+            ProxyProtocolBreakdownText = AppLocalization.T("暂无节点", "No nodes");
         }
         else
         {
             if (tested == 0)
             {
-                ProxyLatencySummaryText = "尚未测速";
+                ProxyLatencySummaryText = AppLocalization.T("尚未测速", "Untested");
             }
             else if (available == 0)
             {
-                ProxyLatencySummaryText = $"0 / {total} 可用";
+                ProxyLatencySummaryText = AppLocalization.T($"0 / {total} 可用", $"0 / {total} ok");
             }
             else
             {
                 int minMs = all.Where(p => p.LastLatencyMs.HasValue).Min(p => p.LastLatencyMs!.Value);
-                ProxyLatencySummaryText = $"{available} / {total} 可用 · 最快 {minMs} ms";
+                ProxyLatencySummaryText = AppLocalization.T(
+                    $"{available} / {total} 可用 · 最快 {minMs} ms",
+                    $"{available} / {total} ok · best {minMs} ms");
             }
 
             var protoCounts = new List<string>(4);
@@ -608,7 +630,7 @@ public partial class MainViewModel
             AppendProtoCount(ProxyProtocol.Trojan, "TROJAN");
             AppendProtoCount(ProxyProtocol.Vmess, "VMESS");
             AppendProtoCount(ProxyProtocol.Shadowsocks, "SS");
-            ProxyProtocolBreakdownText = protoCounts.Count > 0 ? string.Join(" · ", protoCounts) : "暂无节点";
+            ProxyProtocolBreakdownText = protoCounts.Count > 0 ? string.Join(" · ", protoCounts) : AppLocalization.T("暂无节点", "No nodes");
         }
     }
 
@@ -791,8 +813,8 @@ public partial class MainViewModel
         }
 
         StatusMessage = skipped > 0
-            ? $"已批量导入 {added} 个代理节点（跳过 {skipped} 个重复节点）"
-            : $"已批量导入 {added} 个代理节点";
+            ? AppLocalization.T($"已批量导入 {added} 个代理节点（跳过 {skipped} 个重复节点）", $"Imported {added} proxy node(s) ({skipped} duplicate(s) skipped)")
+            : AppLocalization.T($"已批量导入 {added} 个代理节点", $"Imported {added} proxy node(s)");
         return (added, skipped);
     }
 
@@ -801,18 +823,18 @@ public partial class MainViewModel
     {
         if (Proxies.Count == 0)
         {
-            StatusMessage = "暂无可导出的代理节点";
+            StatusMessage = AppLocalization.T("暂无可导出的代理节点", "No proxy nodes available to export");
             return;
         }
 
         string uriText = ProxyBatchParser.ExportToUriLines(Proxies);
         if (ClipboardHelper.TrySetText(uriText, out string? error))
         {
-            StatusMessage = $"已导出 {Proxies.Count} 个代理节点 URI 到剪贴板";
+            StatusMessage = AppLocalization.T($"已导出 {Proxies.Count} 个代理节点 URI 到剪贴板", $"Exported {Proxies.Count} proxy URI(s) to clipboard");
         }
         else
         {
-            StatusMessage = $"导出代理节点失败: {error}";
+            StatusMessage = AppLocalization.T($"导出代理节点失败: {error}", $"Failed to export proxies: {error}");
         }
     }
 
@@ -823,16 +845,16 @@ public partial class MainViewModel
         string ip = proxy.ExitIp.Trim();
         if (ClipboardHelper.TrySetText(ip, out string? error))
         {
-            StatusMessage = $"已复制出口 IP: {ip}";
+            StatusMessage = AppLocalization.T($"已复制出口 IP: {ip}", $"Copied exit IP: {ip}");
             TriggerExitIpCopiedFeedback(proxy);
         }
         else
         {
-            string msg = $"复制出口 IP 失败: {error}";
+            string msg = AppLocalization.T($"复制出口 IP 失败: {error}", $"Failed to copy exit IP: {error}");
             StatusMessage = msg;
             System.Windows.MessageBox.Show(
-                $"未能写入系统剪贴板（{error}）。\n\n出口 IP：{ip}",
-                "复制出口 IP",
+                AppLocalization.T($"未能写入系统剪贴板（{error}）。\n\n出口 IP：{ip}", $"Could not write to clipboard ({error}).\n\nExit IP: {ip}"),
+                AppLocalization.T("复制出口 IP", "Copy Exit IP"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -890,17 +912,17 @@ public partial class MainViewModel
                 FilteredProxies.Refresh();
             }
             RefreshProxyStatsAndSelection();
-            StatusMessage = $"{proxy.Name} 落地出口: {proxy.ExitBadgeText}";
+            StatusMessage = AppLocalization.T($"{proxy.Name} 落地出口: {proxy.ExitBadgeText}", $"{proxy.Name} exit: {proxy.ExitBadgeText}");
         }
         else
         {
-            StatusMessage = $"{proxy.Name} 出口检测失败: {proxy.ExitDetectError}";
+            StatusMessage = AppLocalization.T($"{proxy.Name} 出口检测失败: {proxy.ExitDetectError}", $"{proxy.Name} exit check failed: {proxy.ExitDetectError}");
         }
     }
 
     [RelayCommand]
     private Task DetectAllProxiesExitIpAsync() =>
-        DetectProxyExitIpBatchAsync(Proxies.ToList(), "全部");
+        DetectProxyExitIpBatchAsync(Proxies.ToList(), AppLocalization.T("全部", "all"));
 
     [RelayCommand]
     private Task DetectSelectedProxiesExitIpAsync()
@@ -908,7 +930,7 @@ public partial class MainViewModel
         var selected = GetSelectedProxies();
         return selected.Count == 0
             ? Task.CompletedTask
-            : DetectProxyExitIpBatchAsync(selected, "选中");
+            : DetectProxyExitIpBatchAsync(selected, AppLocalization.T("选中", "selected"));
     }
 
     private async Task DetectProxyExitIpBatchAsync(IReadOnlyList<ProxyProfile> list, string scopeLabel)
@@ -983,7 +1005,9 @@ public partial class MainViewModel
             }
         }
         RefreshProxyStatsAndSelection();
-        StatusMessage = $"{scopeLabel}出口检测完成: {succeeded}/{list.Count} 个节点成功识别";
+        StatusMessage = AppLocalization.T(
+            $"{scopeLabel}出口检测完成: {succeeded}/{list.Count} 个节点成功识别",
+            $"Exit check complete ({scopeLabel}): {succeeded}/{list.Count} detected");
     }
 
     [RelayCommand]
@@ -1004,14 +1028,14 @@ public partial class MainViewModel
 
         StatusMessage = result switch
         {
-            { Supported: true } => $"{proxy.Name} UDP 检测: {proxy.UdpBadgeText}",
-            { ProtocolUnsupported: true } => $"{proxy.Name}: 仅支持 TCP（不支持 UDP）",
-            _ => $"{proxy.Name} UDP 检测失败: {result.ErrorMessage ?? proxy.UdpBadgeText}"
+            { Supported: true } => AppLocalization.T($"{proxy.Name} UDP 检测: {proxy.UdpBadgeText}", $"{proxy.Name} UDP test: {proxy.UdpBadgeText}"),
+            { ProtocolUnsupported: true } => AppLocalization.T($"{proxy.Name}: 仅支持 TCP（不支持 UDP）", $"{proxy.Name}: TCP only (UDP unsupported)"),
+            _ => AppLocalization.T($"{proxy.Name} UDP 检测失败: {result.ErrorMessage ?? proxy.UdpBadgeText}", $"{proxy.Name} UDP test failed: {result.ErrorMessage ?? proxy.UdpBadgeText}")
         };
     }
 
     [RelayCommand]
-    private Task TestAllProxiesUdpAsync() => TestProxyUdpBatchAsync(Proxies.ToList(), "全部");
+    private Task TestAllProxiesUdpAsync() => TestProxyUdpBatchAsync(Proxies.ToList(), AppLocalization.T("全部", "all"));
 
     [RelayCommand]
     private Task TestSelectedProxiesUdpAsync()
@@ -1019,7 +1043,7 @@ public partial class MainViewModel
         var selected = GetSelectedProxies();
         return selected.Count == 0
             ? Task.CompletedTask
-            : TestProxyUdpBatchAsync(selected, "选中");
+            : TestProxyUdpBatchAsync(selected, AppLocalization.T("选中", "selected"));
     }
 
     private async Task TestProxyUdpBatchAsync(IReadOnlyList<ProxyProfile> list, string scopeLabel)
@@ -1082,7 +1106,9 @@ public partial class MainViewModel
             FilteredProxies.Refresh();
         }
         RefreshProxyStatsAndSelection();
-        StatusMessage = $"{scopeLabel} UDP/XUDP 检测完成: {succeeded}/{list.Count} 个节点支持";
+        StatusMessage = AppLocalization.T(
+            $"{scopeLabel} UDP/XUDP 检测完成: {succeeded}/{list.Count} 个节点支持",
+            $"UDP/XUDP test complete ({scopeLabel}): {succeeded}/{list.Count} supported");
     }
 
     public List<ProxyProfile> GetSelectedProxies() =>
@@ -1162,7 +1188,9 @@ public partial class MainViewModel
         RefreshProxyGroupFilterChoices();
         ApplyProxyFilterAndSort();
         SaveConfiguration();
-        StatusMessage = $"自动分组完成，已更新 {result.UpdatedCount} 个节点，保留 {result.SkippedCustomCount} 个已有分组节点";
+        StatusMessage = AppLocalization.T(
+            $"自动分组完成，已更新 {result.UpdatedCount} 个节点，保留 {result.SkippedCustomCount} 个已有分组节点",
+            $"Auto-grouping complete: updated {result.UpdatedCount}, kept {result.SkippedCustomCount} already grouped");
         return result;
     }
 
@@ -1172,7 +1200,11 @@ public partial class MainViewModel
         int changed = UpdateProxyGroupNames(proxies, normalized);
         if (changed == 0) return 0;
 
-        FinishProxyGroupChange(ProxyGroupFilter, $"已将 {changed} 个节点移至「{GetEffectiveGroupName(normalized)}」");
+        FinishProxyGroupChange(
+            ProxyGroupFilter,
+            AppLocalization.T(
+                $"已将 {changed} 个节点移至「{GetEffectiveGroupName(normalized)}」",
+                $"Moved {changed} node(s) to \"{GetEffectiveGroupName(normalized)}\""));
         return changed;
     }
 
@@ -1191,7 +1223,10 @@ public partial class MainViewModel
         string filterKey = string.Equals(ProxyGroupFilter, GetNamedGroupFilterKey(oldName), StringComparison.OrdinalIgnoreCase)
             ? GetNamedGroupFilterKey(newName)
             : ProxyGroupFilter;
-        FinishProxyGroupChange(filterKey, $"已将分组「{oldName}」重命名为「{newName}」", expansionChanged);
+        FinishProxyGroupChange(
+            filterKey,
+            AppLocalization.T($"已将分组「{oldName}」重命名为「{newName}」", $"Renamed group \"{oldName}\" to \"{newName}\""),
+            expansionChanged);
         return changed;
     }
 
@@ -1204,7 +1239,10 @@ public partial class MainViewModel
         if (changed == 0) return 0;
 
         bool expansionChanged = _collapsedProxyGroups.Remove(normalized);
-        FinishProxyGroupChange(ProxyGroupFilter, $"已取消「{normalized}」中 {changed} 个节点的分组", expansionChanged);
+        FinishProxyGroupChange(
+            ProxyGroupFilter,
+            AppLocalization.T($"已取消「{normalized}」中 {changed} 个节点的分组", $"Ungrouped {changed} node(s) from \"{normalized}\""),
+            expansionChanged);
         return changed;
     }
 
@@ -1215,7 +1253,10 @@ public partial class MainViewModel
         if (changed == 0 && !expansionChanged) return 0;
 
         _collapsedProxyGroups.Clear();
-        FinishProxyGroupChange("All", $"已清除 {changed} 个节点的分组", expansionChanged);
+        FinishProxyGroupChange(
+            "All",
+            AppLocalization.T($"已清除 {changed} 个节点的分组", $"Cleared group from {changed} node(s)"),
+            expansionChanged);
         return changed;
     }
 
@@ -1274,7 +1315,9 @@ public partial class MainViewModel
 
     [RelayCommand]
     private Task TestGroupProxiesAsync(string? groupName) =>
-        TestProxyBatchAsync(GetVisibleProxiesInGroup(groupName), $"「{GetEffectiveGroupName(groupName)}」分组");
+        TestProxyBatchAsync(
+            GetVisibleProxiesInGroup(groupName),
+            AppLocalization.T($"「{GetEffectiveGroupName(groupName)}」分组", $"group \"{GetEffectiveGroupName(groupName)}\""));
 
     [RelayCommand]
     private void ClearProxySelection()
@@ -1310,14 +1353,14 @@ public partial class MainViewModel
         string uri = ProxyBatchParser.ExportSingleUri(proxy);
         if (ClipboardHelper.TrySetText(uri, out string? error))
         {
-            StatusMessage = $"已复制节点链接: {proxy.Name}";
+            StatusMessage = AppLocalization.T($"已复制节点链接: {proxy.Name}", $"Copied node URI: {proxy.Name}");
         }
         else
         {
-            StatusMessage = $"复制节点链接失败: {error}";
+            StatusMessage = AppLocalization.T($"复制节点链接失败: {error}", $"Failed to copy node URI: {error}");
             System.Windows.MessageBox.Show(
-                $"未能写入系统剪贴板（{error}）。",
-                "复制节点链接",
+                AppLocalization.T($"未能写入系统剪贴板（{error}）。", $"Could not write to clipboard ({error})."),
+                AppLocalization.T("复制节点链接", "Copy Node URI"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -1368,7 +1411,7 @@ public partial class MainViewModel
         RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
         SaveConfiguration();
-        StatusMessage = $"已删除 {selected.Count} 个选中代理节点";
+        StatusMessage = AppLocalization.T($"已删除 {selected.Count} 个选中代理节点", $"Deleted {selected.Count} selected proxy node(s)");
         return selected.Count;
     }
 
@@ -1438,7 +1481,7 @@ public partial class MainViewModel
 
     [RelayCommand]
     private Task TestAllProxiesAsync() =>
-        TestProxyBatchAsync(Proxies.ToList(), "全部");
+        TestProxyBatchAsync(Proxies.ToList(), AppLocalization.T("全部", "all"));
 
     [RelayCommand]
     private Task TestSelectedProxiesAsync()
@@ -1446,7 +1489,7 @@ public partial class MainViewModel
         var selected = GetSelectedProxies();
         return selected.Count == 0
             ? Task.CompletedTask
-            : TestProxyBatchAsync(selected, "选中");
+            : TestProxyBatchAsync(selected, AppLocalization.T("选中", "selected"));
     }
 
     private async Task TestProxyBatchAsync(IReadOnlyList<ProxyProfile> list, string scopeLabel)
@@ -1499,7 +1542,9 @@ public partial class MainViewModel
             FilteredProxies.Refresh();
         }
         RefreshProxyStatsAndSelection();
-        StatusMessage = $"已完成{scopeLabel} {list.Count} 个代理节点测速";
+        StatusMessage = AppLocalization.T(
+            $"已完成{scopeLabel} {list.Count} 个代理节点测速",
+            $"Latency test complete ({scopeLabel}): {list.Count} node(s)");
     }
 
     public SubscriptionMergeStats ApplySubscriptionNodes(
@@ -1660,17 +1705,23 @@ public partial class MainViewModel
 
             SubscriptionMergeStats stats = ApplySubscriptionNodes(subscription, result);
 
-            string summary = $"订阅「{subscription.Name}」更新成功：新增 {stats.Added}，更新 {stats.Updated}，移除 {stats.Removed}";
+            string summary = AppLocalization.T(
+                $"订阅「{subscription.Name}」更新成功：新增 {stats.Added}，更新 {stats.Updated}，移除 {stats.Removed}",
+                $"Subscription \"{subscription.Name}\" updated: +{stats.Added} added, ~{stats.Updated} updated, -{stats.Removed} removed");
             string unsupportedSummary = ProxySubscriptionService.FormatUnsupportedSummary(result.UnsupportedProtocols);
             if (!string.IsNullOrEmpty(unsupportedSummary))
             {
-                summary += $"；已跳过暂不支持协议: {unsupportedSummary}";
+                summary += AppLocalization.T(
+                    $"；已跳过暂不支持协议: {unsupportedSummary}",
+                    $"; skipped unsupported: {unsupportedSummary}");
             }
 
             int xraySkipped = result.Errors.Count - result.UnsupportedProtocols.Values.Sum();
             if (xraySkipped > 0 && !IsXrayCoreAvailable)
             {
-                summary += $"；另有 {xraySkipped} 个节点需配置 Xray-core";
+                summary += AppLocalization.T(
+                    $"；另有 {xraySkipped} 个节点需配置 Xray-core",
+                    $"; {xraySkipped} node(s) require Xray-core");
             }
 
             StatusMessage = summary;
@@ -1680,7 +1731,7 @@ public partial class MainViewModel
         {
             subscription.LastError = ex.Message;
             SaveConfiguration();
-            string errMsg = $"订阅「{subscription.Name}」更新失败: {ex.Message}";
+            string errMsg = AppLocalization.T($"订阅「{subscription.Name}」更新失败: {ex.Message}", $"Subscription \"{subscription.Name}\" update failed: {ex.Message}");
             StatusMessage = errMsg;
             return (false, errMsg);
         }
@@ -1694,7 +1745,7 @@ public partial class MainViewModel
     {
         if (Subscriptions.Count == 0)
         {
-            return "暂无已保存的订阅";
+            return AppLocalization.T("暂无已保存的订阅", "No saved subscriptions");
         }
 
         int ok = 0;
@@ -1707,8 +1758,8 @@ public partial class MainViewModel
         }
 
         string msg = fail == 0
-            ? $"已更新全部 {ok} 个订阅"
-            : $"订阅更新完成：成功 {ok} 个，失败 {fail} 个";
+            ? AppLocalization.T($"已更新全部 {ok} 个订阅", $"Updated all {ok} subscription(s)")
+            : AppLocalization.T($"订阅更新完成：成功 {ok} 个，失败 {fail} 个", $"Subscriptions updated: {ok} succeeded, {fail} failed");
         StatusMessage = msg;
         return msg;
     }
@@ -1748,7 +1799,7 @@ public partial class MainViewModel
         RefreshProxyViewAfterCollectionChange();
         SaveConfiguration();
         StatusMessage = removeNodes
-            ? $"已删除订阅「{subscription.Name}」及其关联节点"
-            : $"已删除订阅「{subscription.Name}」（已保留节点）";
+            ? AppLocalization.T($"已删除订阅「{subscription.Name}」及其关联节点", $"Deleted subscription \"{subscription.Name}\" and its nodes")
+            : AppLocalization.T($"已删除订阅「{subscription.Name}」（已保留节点）", $"Deleted subscription \"{subscription.Name}\" (nodes kept)");
     }
 }

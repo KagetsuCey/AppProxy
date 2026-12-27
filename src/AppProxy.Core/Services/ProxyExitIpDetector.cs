@@ -56,12 +56,16 @@ public sealed record ProxyExitIpInfo(
 /// </summary>
 public static class ProxyExitIpDetector
 {
-    private static readonly GeoProbeEndpoint[] DefaultEndpoints =
-    [
-        new("ip-api", "ip-api.com", 80, false, "/json/?fields=status,country,countryCode,regionName,city,isp,query&lang=zh-CN"),
-        new("ipwho", "ipwho.is", 443, true, "/"),
-        new("ipinfo", "ipinfo.io", 443, true, "/json")
-    ];
+    internal static GeoProbeEndpoint[] GetDefaultEndpoints()
+    {
+        string lang = AppLocalization.IsEnglish ? "en" : "zh-CN";
+        return
+        [
+            new("ip-api", "ip-api.com", 80, false, $"/json/?fields=status,country,countryCode,regionName,city,isp,query&lang={lang}"),
+            new("ipwho", "ipwho.is", 443, true, "/"),
+            new("ipinfo", "ipinfo.io", 443, true, "/json")
+        ];
+    }
 
     public static Task<ProxyExitIpInfo?> DetectAsync(
         ProxyProfile proxy,
@@ -70,7 +74,7 @@ public static class ProxyExitIpDetector
         CancellationToken ct = default,
         string? xrayCorePath = null,
         ProxyProfile? resolvedTransportOverride = null) =>
-        DetectAsync(proxy, DefaultEndpoints, bypassGlobalTun, preferredOutboundInterface, ct, xrayCorePath, resolvedTransportOverride);
+        DetectAsync(proxy, GetDefaultEndpoints(), bypassGlobalTun, preferredOutboundInterface, ct, xrayCorePath, resolvedTransportOverride);
 
     public static async Task<ProxyExitIpInfo?> DetectAsync(
         ProxyProfile proxy,
@@ -106,7 +110,7 @@ public static class ProxyExitIpDetector
                     string? xrayExe = XrayCoreManager.ResolveXrayPath(xrayCorePath);
                     if (xrayExe is null)
                     {
-                        proxy.ExitDetectError = "未配置 Xray-core";
+                        proxy.ExitDetectError = AppLocalization.T("未配置 Xray-core", "Xray-core not configured");
                         return null;
                     }
 
@@ -147,7 +151,7 @@ public static class ProxyExitIpDetector
                         return info;
                     }
 
-                    lastFailure = $"{endpoint.Source}: 响应解析失败";
+                    lastFailure = AppLocalization.T($"{endpoint.Source}: 响应解析失败", $"{endpoint.Source}: failed to parse response");
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -155,7 +159,7 @@ public static class ProxyExitIpDetector
                 }
                 catch (OperationCanceledException)
                 {
-                    lastFailure = "请求超时";
+                    lastFailure = AppLocalization.T("请求超时", "Request timed out");
                 }
                 catch (Exception ex)
                 {
@@ -163,9 +167,10 @@ public static class ProxyExitIpDetector
                 }
             }
 
+            string failedLabel = AppLocalization.T("出口检测失败", "Exit check failed");
             proxy.ExitDetectError = string.IsNullOrWhiteSpace(lastFailure)
-                ? "出口检测失败"
-                : (lastFailure.Length > 42 ? "出口检测失败" : lastFailure);
+                ? failedLabel
+                : (lastFailure.Length > 42 ? failedLabel : lastFailure);
             return null;
         }
         finally

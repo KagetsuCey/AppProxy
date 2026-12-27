@@ -37,10 +37,10 @@ public partial class BrowserAccountEditDialog : FluentWindow
             ? System.IO.Path.GetFileNameWithoutExtension(ownerApp.ExePath)
             : ownerApp.Name;
         HeaderTitleText.Text = _isEditMode
-            ? $"{appTitle} · 编辑账户"
-            : $"{appTitle} · 添加独立账户";
+            ? AppLocalization.T($"{appTitle} · 编辑账户", $"{appTitle} · Edit Account")
+            : AppLocalization.T($"{appTitle} · 添加独立账户", $"{appTitle} · Add Isolated Account");
 
-        var choices = new List<ProxyChoice> { new(Guid.Empty, "直连 (Direct - 不走代理)") };
+        var choices = new List<ProxyChoice> { new(Guid.Empty, AppLocalization.T("直连 (Direct - 不走代理)", "Direct (No Proxy)")) };
         choices.AddRange(proxies.Select(p => new ProxyChoice(p.Id, $"{p.Name} ({p.ProtocolDisplay} {p.EndpointDisplay})")));
         ProxyCombo.ItemsSource = choices;
 
@@ -62,7 +62,9 @@ public partial class BrowserAccountEditDialog : FluentWindow
             {
                 ProfileFolderBox.Text = ResultAccount.GetEffectiveFolderName();
                 ProfileFolderBox.IsReadOnly = true;
-                ProfileFolderHintText.Text = "为避免修改名称导致已有登录状态与 Cookie 丢失，已创建账户的数据目录名保持固定。";
+                ProfileFolderHintText.Text = AppLocalization.T(
+                    "为避免修改名称导致已有登录状态与 Cookie 丢失，已创建账户的数据目录名保持固定。",
+                    "The profile folder name is locked after creation to preserve existing cookies and logins.");
             }
             else
             {
@@ -70,7 +72,9 @@ public partial class BrowserAccountEditDialog : FluentWindow
                     ? ResultAccount.ProfileFolderName
                     : _ownerApp.GenerateUniqueAccountFolderName("Account");
                 ProfileFolderBox.Text = initialFolder;
-                ProfileFolderHintText.Text = "默认随账户名称自动生成并保证唯一；保存后将作为独立数据目录。";
+                ProfileFolderHintText.Text = AppLocalization.T(
+                    "默认随账户名称自动生成并保证唯一；保存后将作为独立数据目录。",
+                    "Auto-generated from account name and guaranteed unique; becomes an isolated profile directory on save.");
             }
         }
         finally
@@ -125,7 +129,7 @@ public partial class BrowserAccountEditDialog : FluentWindow
             _ownerApp.GetEffectiveProfileRootName(),
             _ownerApp.ExePath,
             folder);
-        ProfilePathPreviewText.Text = $"数据目录: {fullPath}";
+        ProfilePathPreviewText.Text = AppLocalization.T($"数据目录: {fullPath}", $"Profile Folder: {fullPath}");
     }
 
     private void OnSave(object sender, RoutedEventArgs e)
@@ -133,7 +137,12 @@ public partial class BrowserAccountEditDialog : FluentWindow
         string accountName = NameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(accountName))
         {
-            System.Windows.MessageBox.Show(this, "请填写账户名称。", "提示", System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("请填写账户名称。", "Please enter an account name."),
+                AppLocalization.T("提示", "Notice"),
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Information);
             NameBox.Focus();
             return;
         }

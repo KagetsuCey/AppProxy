@@ -280,7 +280,9 @@ public partial class AppProfile : ObservableObject
     public int BrowserAccountCount => BrowserAccounts.Count;
 
     [JsonIgnore]
-    public string BrowserAccountCountDisplay => $"{BrowserAccounts.Count} 个账户";
+    public string BrowserAccountCountDisplay => AppLocalization.T(
+        $"{BrowserAccounts.Count} 个账户",
+        BrowserAccounts.Count == 1 ? "1 account" : $"{BrowserAccounts.Count} accounts");
 
     [JsonIgnore]
     public bool HasArguments => !string.IsNullOrWhiteSpace(Arguments);
@@ -289,7 +291,7 @@ public partial class AppProfile : ObservableObject
     public bool HasCustomMaxInstances => MaxInstances > 1;
 
     [JsonIgnore]
-    public string MaxInstancesDisplay => $"上限 {MaxInstances} 实例";
+    public string MaxInstancesDisplay => AppLocalization.T($"上限 {MaxInstances} 实例", $"Max {MaxInstances} inst.");
 
     [JsonIgnore]
     public string CompactPolicyTooltip
@@ -297,16 +299,26 @@ public partial class AppProfile : ObservableObject
         get
         {
             string binding = ShowBrowserAccountsPanel ? BrowserAccountCountDisplay : BoundProxyName;
-            var policies = new List<string> { RemoteDns ? "Fake-IP" : "本地 DNS" };
-            if (BypassLan) policies.Add("绕过局域网");
-            policies.Add(IgnoreSystemProxy ? "忽略系统代理" : "跟随系统代理");
-            if (BlockPublicUdp) policies.Add("阻断公网UDP");
-            if (EnableUdpProxy && !BlockPublicUdp) policies.Add("UDP 代理");
+            var policies = new List<string> { RemoteDns ? "Fake-IP" : AppLocalization.T("本地 DNS", "Local DNS") };
+            if (BypassLan) policies.Add(AppLocalization.T("绕过局域网", "Bypass LAN"));
+            policies.Add(IgnoreSystemProxy
+                ? AppLocalization.T("忽略系统代理", "Ignore Sys Proxy")
+                : AppLocalization.T("跟随系统代理", "Follow Sys Proxy"));
+            if (BlockPublicUdp) policies.Add(AppLocalization.T("阻断公网UDP", "Block Public UDP"));
+            if (EnableUdpProxy && !BlockPublicUdp) policies.Add(AppLocalization.T("UDP 代理", "UDP Proxy"));
             policies.Add(MaxInstancesDisplay);
-            if (HasArguments) policies.Add("启动参数");
+            if (HasArguments) policies.Add(AppLocalization.T("启动参数", "Args"));
 
             return $"{ExePath}\n{binding}\n{string.Join(" · ", policies)}";
         }
+    }
+
+    public void NotifyLocalizationChanged()
+    {
+        OnPropertyChanged(nameof(BrowserAccountCountDisplay));
+        OnPropertyChanged(nameof(MaxInstancesDisplay));
+        OnPropertyChanged(nameof(CompactPolicyTooltip));
+        OnPropertyChanged(nameof(BoundProxyName));
     }
 
     public AppProfile Clone()

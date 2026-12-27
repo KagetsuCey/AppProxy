@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using AppProxy.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AppProxy.Core.Models;
@@ -17,7 +18,12 @@ public enum ProxyProtocol
 
 public partial class ProxyProfile : ObservableObject
 {
-    public const string UngroupedDisplayName = "未分组";
+    public const string UngroupedDisplayNameZh = "未分组";
+    public const string UngroupedDisplayNameEn = "Ungrouped";
+    public static string UngroupedDisplayName => AppLocalization.T(UngroupedDisplayNameZh, UngroupedDisplayNameEn);
+    public static bool IsUngroupedName(string? name) =>
+        string.Equals(name, UngroupedDisplayNameZh, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, UngroupedDisplayNameEn, StringComparison.OrdinalIgnoreCase);
 
     [ObservableProperty]
     private Guid _id = Guid.NewGuid();
@@ -365,28 +371,28 @@ public partial class ProxyProfile : ObservableObject
             case ProxyProtocol.Vless:
                 if (Vless is null)
                 {
-                    error = "VLESS 节点缺少 vless 参数对象";
+                    error = AppLocalization.T("VLESS 节点缺少 vless 参数对象", "VLESS node is missing its vless settings object");
                     return false;
                 }
                 return Vless.Validate(out error);
             case ProxyProtocol.Trojan:
                 if (Trojan is null)
                 {
-                    error = "Trojan 节点缺少 trojan 参数对象";
+                    error = AppLocalization.T("Trojan 节点缺少 trojan 参数对象", "Trojan node is missing its trojan settings object");
                     return false;
                 }
                 return Trojan.Validate(out error);
             case ProxyProtocol.Vmess:
                 if (Vmess is null)
                 {
-                    error = "VMess 节点缺少 vmess 参数对象";
+                    error = AppLocalization.T("VMess 节点缺少 vmess 参数对象", "VMess node is missing its vmess settings object");
                     return false;
                 }
                 return Vmess.Validate(out error);
             case ProxyProtocol.Shadowsocks:
                 if (Shadowsocks is null)
                 {
-                    error = "Shadowsocks 节点缺少 shadowsocks 参数对象";
+                    error = AppLocalization.T("Shadowsocks 节点缺少 shadowsocks 参数对象", "Shadowsocks node is missing its shadowsocks settings object");
                     return false;
                 }
                 return Shadowsocks.Validate(out error);
@@ -456,8 +462,9 @@ public partial class ProxyProfile : ObservableObject
     {
         get
         {
-            if (IsDetectingExitIp) return "检测出口中...";
-            if (IsExitIpCopied && !string.IsNullOrWhiteSpace(ExitIp)) return $"✓ 已复制 {ExitIp.Trim()}";
+            if (IsDetectingExitIp) return AppLocalization.T("检测出口中...", "Detecting...");
+            if (IsExitIpCopied && !string.IsNullOrWhiteSpace(ExitIp))
+                return AppLocalization.T($"✓ 已复制 {ExitIp.Trim()}", $"✓ Copied {ExitIp.Trim()}");
             if (!string.IsNullOrWhiteSpace(ExitIp) || !string.IsNullOrWhiteSpace(ExitLocation))
             {
                 var parts = new List<string>(3);
@@ -490,25 +497,25 @@ public partial class ProxyProfile : ObservableObject
     {
         get
         {
-            if (IsDetectingExitIp) return "正在经由代理节点探测落地出口 IP 与地区...";
+            if (IsDetectingExitIp) return AppLocalization.T("正在经由代理节点探测落地出口 IP 与地区...", "Probing exit IP and region through proxy...");
             if (!string.IsNullOrWhiteSpace(ExitIp) || !string.IsNullOrWhiteSpace(ExitLocation))
             {
                 var lines = new List<string>(4);
-                if (!string.IsNullOrWhiteSpace(ExitIp)) lines.Add($"出口 IP: {ExitIp}");
+                if (!string.IsNullOrWhiteSpace(ExitIp)) lines.Add(AppLocalization.T($"出口 IP: {ExitIp}", $"Exit IP: {ExitIp}"));
                 if (!string.IsNullOrWhiteSpace(ExitLocation))
                 {
                     string region = string.IsNullOrWhiteSpace(ExitCountryCode)
                         ? ExitLocation
                         : $"{ExitLocation} ({ExitCountryCode})";
-                    lines.Add($"归属地: {region}");
+                    lines.Add(AppLocalization.T($"归属地: {region}", $"Location: {region}"));
                 }
-                if (!string.IsNullOrWhiteSpace(ExitIsp)) lines.Add($"运营商: {ExitIsp}");
-                if (!string.IsNullOrWhiteSpace(ExitIp)) lines.Add("点击可复制出口 IP");
+                if (!string.IsNullOrWhiteSpace(ExitIsp)) lines.Add(AppLocalization.T($"运营商: {ExitIsp}", $"ISP: {ExitIsp}"));
+                if (!string.IsNullOrWhiteSpace(ExitIp)) lines.Add(AppLocalization.T("点击可复制出口 IP", "Click to copy exit IP"));
                 return string.Join(Environment.NewLine, lines);
             }
 
             return !string.IsNullOrWhiteSpace(ExitDetectError)
-                ? $"上次检测失败: {ExitDetectError}"
+                ? AppLocalization.T($"上次检测失败: {ExitDetectError}", $"Last check failed: {ExitDetectError}")
                 : string.Empty;
         }
     }
@@ -519,20 +526,20 @@ public partial class ProxyProfile : ObservableObject
         get
         {
             string security = HasSecurityBadge ? $" {SecurityBadgeText}" : string.Empty;
-            string group = HasGroupName ? $" · 分组: {EffectiveGroupName}" : string.Empty;
-            string auth = HasAuth ? " · 认证" : string.Empty;
+            string group = HasGroupName ? AppLocalization.T($" · 分组: {EffectiveGroupName}", $" · Group: {EffectiveGroupName}") : string.Empty;
+            string auth = HasAuth ? AppLocalization.T(" · 认证", " · Auth") : string.Empty;
             string vless = HasVlessSummary ? $" · {VlessSummaryText}" : string.Empty;
             var lines = new List<string>(5)
             {
                 $"{Name} ({ProtocolDisplay}{security}){group}",
                 $"{EndpointDisplay}{auth}{vless}",
-                $"延迟: {LatencyDisplay}"
+                AppLocalization.T($"延迟: {LatencyDisplay}", $"Latency: {LatencyDisplay}")
             };
 
             if (HasExitInfo)
             {
                 string isp = string.IsNullOrWhiteSpace(ExitIsp) ? string.Empty : $" · {ExitIsp}";
-                lines.Add($"出口: {ExitBadgeText}{isp}");
+                lines.Add(AppLocalization.T($"出口: {ExitBadgeText}{isp}", $"Exit: {ExitBadgeText}{isp}"));
             }
 
             if (HasUdpTestInfo) lines.Add($"UDP: {UdpBadgeText}");
@@ -540,7 +547,15 @@ public partial class ProxyProfile : ObservableObject
         }
     }
 
-    private static readonly Regex CopySuffixRegex = new(@"\s*\(副本(?:\s+\d+)?\)$", RegexOptions.Compiled);
+    public void NotifyLocalizationChanged()
+    {
+        OnPropertyChanged(nameof(EffectiveGroupName));
+        OnPropertyChanged(nameof(ExitBadgeText));
+        OnPropertyChanged(nameof(ExitTooltipText));
+        OnPropertyChanged(nameof(CompactDetailsTooltip));
+    }
+
+    private static readonly Regex CopySuffixRegex = new(@"\s*\((?:副本|Copy)(?:\s+\d+)?\)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     public static string BuildDuplicateName(string? sourceName, IEnumerable<string>? existingNames = null)
     {
@@ -555,7 +570,7 @@ public partial class ProxyProfile : ObservableObject
             ? new HashSet<string>(existingNames.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()), StringComparer.OrdinalIgnoreCase)
             : null;
 
-        string firstCandidate = $"{baseName} (副本)";
+        string firstCandidate = AppLocalization.T($"{baseName} (副本)", $"{baseName} (Copy)");
         if (used is null || !used.Contains(firstCandidate))
         {
             return firstCandidate;
@@ -563,7 +578,7 @@ public partial class ProxyProfile : ObservableObject
 
         for (int i = 2; ; i++)
         {
-            string candidate = $"{baseName} (副本 {i})";
+            string candidate = AppLocalization.T($"{baseName} (副本 {i})", $"{baseName} (Copy {i})");
             if (!used.Contains(candidate))
             {
                 return candidate;

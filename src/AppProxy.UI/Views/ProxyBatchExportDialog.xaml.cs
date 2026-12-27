@@ -209,10 +209,16 @@ public partial class ProxyBatchExportDialog : FluentWindow
                 ? ProxyBatchParser.ExportToJson(target)
                 : ProxyBatchParser.ExportToUriLines(target);
 
-        SummaryTextBlock.Text = $"已选 {checkedCount} / {_allItems.Count} 个节点";
-        PreviewFormatBadgeText.Text = IsJsonMode ? "JSON 配置" : "URI 列表";
-        PreviewCountText.Text = $"{checkedCount} 项";
-        CopyButton.Content = hasSelection ? $"复制到剪贴板 ({checkedCount})" : "复制到剪贴板";
+        SummaryTextBlock.Text = AppLocalization.T(
+            $"已选 {checkedCount} / {_allItems.Count} 个节点",
+            $"Selected {checkedCount} / {_allItems.Count} nodes");
+        PreviewFormatBadgeText.Text = IsJsonMode
+            ? AppLocalization.T("JSON 配置", "JSON Config")
+            : AppLocalization.T("URI 列表", "URI List");
+        PreviewCountText.Text = AppLocalization.T($"{checkedCount} 项", $"{checkedCount} items");
+        CopyButton.Content = hasSelection
+            ? AppLocalization.T($"复制到剪贴板 ({checkedCount})", $"Copy to Clipboard ({checkedCount})")
+            : AppLocalization.T("复制到剪贴板", "Copy to Clipboard");
         CopyButton.IsEnabled = hasSelection;
         SaveFileButton.IsEnabled = hasSelection;
         EmptySelectionHintText.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
@@ -233,21 +239,25 @@ public partial class ProxyBatchExportDialog : FluentWindow
 
         if (ClipboardHelper.TrySetText(content, out string? error))
         {
-            string msg = $"已复制 {selected.Count} 个代理节点 ({formatLabel}) 到剪贴板";
+            string msg = AppLocalization.T(
+                $"已复制 {selected.Count} 个代理节点 ({formatLabel}) 到剪贴板",
+                $"Copied {selected.Count} proxy node(s) ({formatLabel}) to clipboard");
             LastStatusMessage = msg;
             ShowFeedback(msg, isError: false);
         }
         else
         {
-            string msg = $"复制到剪贴板失败: {error}";
+            string msg = AppLocalization.T($"复制到剪贴板失败: {error}", $"Failed to copy to clipboard: {error}");
             LastStatusMessage = msg;
             ShowFeedback(msg, isError: true);
             System.Windows.MessageBox.Show(
                 this,
-                $"未能写入系统剪贴板（{error}）。\n\n您可以在右侧预览框中全选 (Ctrl+A) 后手动复制 (Ctrl+C)，或点击“保存为文件”。",
-                "导出代理节点",
+                AppLocalization.T(
+                    $"未能写入系统剪贴板（{error}）。\n\n您可以在右侧预览框中全选 (Ctrl+A) 后手动复制 (Ctrl+C)，或点击“保存为文件”。",
+                    $"Could not write to clipboard ({error}).\n\nSelect all (Ctrl+A) and copy (Ctrl+C) from the preview box, or click \"Save to File\"."),
+                AppLocalization.T("导出代理节点", "Export Proxy Nodes"),
                 System.Windows.MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                System.Windows.MessageBoxImage.Warning);
         }
     }
 
@@ -260,10 +270,10 @@ public partial class ProxyBatchExportDialog : FluentWindow
         string ext = isJson ? ".json" : ".txt";
         var dlg = new SaveFileDialog
         {
-            Title = "保存导出的代理节点",
+            Title = AppLocalization.T("保存导出的代理节点", "Save Exported Proxy Nodes"),
             Filter = isJson
-                ? "JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*"
-                : "代理 URI 文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
+                ? AppLocalization.T("JSON 配置文件 (*.json)|*.json|所有文件 (*.*)|*.*", "JSON Config (*.json)|*.json|All Files (*.*)|*.*")
+                : AppLocalization.T("代理 URI 文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*", "Proxy URI Text (*.txt)|*.txt|All Files (*.*)|*.*"),
             DefaultExt = ext,
             FileName = $"appproxy-proxies-{DateTime.Now:yyyyMMdd}{ext}"
         };
@@ -276,21 +286,23 @@ public partial class ProxyBatchExportDialog : FluentWindow
         try
         {
             File.WriteAllText(dlg.FileName, OutputTextBox.Text ?? string.Empty, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            string msg = $"已保存 {selected.Count} 个代理节点到 {Path.GetFileName(dlg.FileName)}";
+            string msg = AppLocalization.T(
+                $"已保存 {selected.Count} 个代理节点到 {Path.GetFileName(dlg.FileName)}",
+                $"Saved {selected.Count} proxy node(s) to {Path.GetFileName(dlg.FileName)}");
             LastStatusMessage = msg;
             ShowFeedback(msg, isError: false);
         }
         catch (Exception ex)
         {
-            string msg = $"保存导出文件失败: {ex.Message}";
+            string msg = AppLocalization.T($"保存导出文件失败: {ex.Message}", $"Failed to save export file: {ex.Message}");
             LastStatusMessage = msg;
             ShowFeedback(msg, isError: true);
             System.Windows.MessageBox.Show(
                 this,
                 msg,
-                "导出代理节点",
+                AppLocalization.T("导出代理节点", "Export Proxy Nodes"),
                 System.Windows.MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                System.Windows.MessageBoxImage.Warning);
         }
     }
 

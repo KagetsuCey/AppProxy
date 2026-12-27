@@ -29,19 +29,21 @@ public partial class AppsPageView : UserControl
 
         if (!app.RequiresBrowserAccount)
         {
-            ActionMenuHelper.AddCommand(menu, "启动代理", SymbolRegular.Play24, vm.LaunchAppCommand, app);
+            ActionMenuHelper.AddCommand(menu, AppLocalization.T("启动代理", "Launch"), SymbolRegular.Play24, vm.LaunchAppCommand, app);
         }
 
         if (app.SupportsBrowserAccounts)
         {
-            ActionMenuHelper.AddAction(menu, "添加账户", SymbolRegular.Add24, () => OpenAddBrowserAccountDialog(vm, app));
+            ActionMenuHelper.AddAction(menu, AppLocalization.T("添加账户", "Add Account"), SymbolRegular.Add24, () => OpenAddBrowserAccountDialog(vm, app));
         }
 
         if (app.CanToggleBrowserAccounts)
         {
             ActionMenuHelper.AddCommand(
                 menu,
-                app.IsBrowserAccountsExpanded ? "收起账户列表" : "展开账户列表",
+                app.IsBrowserAccountsExpanded
+                    ? AppLocalization.T("收起账户列表", "Collapse Accounts")
+                    : AppLocalization.T("展开账户列表", "Expand Accounts"),
                 app.IsBrowserAccountsExpanded ? SymbolRegular.ChevronUp20 : SymbolRegular.ChevronDown20,
                 vm.ToggleBrowserAccountsExpandedCommand,
                 app);
@@ -54,32 +56,32 @@ public partial class AppsPageView : UserControl
 
         if (!app.RequiresBrowserAccount)
         {
-            ActionMenuHelper.AddCommand(menu, "创建桌面快捷方式", SymbolRegular.Desktop24, vm.CreateDesktopShortcutCommand, app);
+            ActionMenuHelper.AddCommand(menu, AppLocalization.T("创建桌面快捷方式", "Create Desktop Shortcut"), SymbolRegular.Desktop24, vm.CreateDesktopShortcutCommand, app);
         }
 
         ActionMenuHelper.AddCommand(
             menu,
-            app.IsPinned ? "取消置顶" : "置顶到列表顶部",
+            app.IsPinned ? AppLocalization.T("取消置顶", "Unpin") : AppLocalization.T("置顶到列表顶部", "Pin to Top"),
             app.IsPinned ? SymbolRegular.PinOff20 : SymbolRegular.Pin20,
             vm.TogglePinAppCommand,
             app);
-        ActionMenuHelper.AddAction(menu, "编辑应用配置", SymbolRegular.Edit24, () => OpenEditAppDialog(vm, app));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("编辑应用配置", "Edit App"), SymbolRegular.Edit24, () => OpenEditAppDialog(vm, app));
 
         menu.Items.Add(new Separator());
-        ActionMenuHelper.AddCommand(menu, "删除应用", SymbolRegular.Delete24, vm.DeleteAppCommand, app, isDanger: true);
+        ActionMenuHelper.AddCommand(menu, AppLocalization.T("删除应用", "Delete App"), SymbolRegular.Delete24, vm.DeleteAppCommand, app, isDanger: true);
     }
 
     internal void PopulateBrowserAccountActionsMenu(ContextMenu menu, MainViewModel vm, BrowserAccountProfile account)
     {
         menu.Items.Clear();
 
-        ActionMenuHelper.AddAction(menu, "启动该账户", SymbolRegular.Play24, () => _ = LaunchBrowserAccountFromMenuAsync(vm, account));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("启动该账户", "Launch Account"), SymbolRegular.Play24, () => _ = LaunchBrowserAccountFromMenuAsync(vm, account));
         menu.Items.Add(new Separator());
-        ActionMenuHelper.AddAction(menu, "创建桌面快捷方式", SymbolRegular.Desktop24, () => CreateBrowserAccountShortcut(vm, account));
-        ActionMenuHelper.AddAction(menu, "打开数据目录", SymbolRegular.FolderOpen24, () => OpenBrowserAccountDir(vm, account));
-        ActionMenuHelper.AddAction(menu, "编辑账户", SymbolRegular.Edit24, () => OpenEditBrowserAccountDialog(vm, account));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("创建桌面快捷方式", "Create Desktop Shortcut"), SymbolRegular.Desktop24, () => CreateBrowserAccountShortcut(vm, account));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("打开数据目录", "Open Data Folder"), SymbolRegular.FolderOpen24, () => OpenBrowserAccountDir(vm, account));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("编辑账户", "Edit Account"), SymbolRegular.Edit24, () => OpenEditBrowserAccountDialog(vm, account));
         menu.Items.Add(new Separator());
-        ActionMenuHelper.AddAction(menu, "删除账户", SymbolRegular.Delete24, () => ConfirmAndDeleteBrowserAccount(vm, account), isDanger: true);
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("删除账户", "Delete Account"), SymbolRegular.Delete24, () => ConfirmAndDeleteBrowserAccount(vm, account), isDanger: true);
     }
 
     private void OnAppActionsMenuButtonClick(object sender, RoutedEventArgs e)
@@ -163,13 +165,13 @@ public partial class AppsPageView : UserControl
         MessageBoxResult confirm = ownerWin is not null
             ? System.Windows.MessageBox.Show(
                 ownerWin,
-                $"确定要移除「{owner.Name}」下的浏览器账户「{account.Name}」吗？",
-                "删除浏览器账户",
+                AppLocalization.T($"确定要移除「{owner.Name}」下的浏览器账户「{account.Name}」吗？", $"Remove browser account \"{account.Name}\" from \"{owner.Name}\"?"),
+                AppLocalization.T("删除浏览器账户", "Delete Browser Account"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question)
             : System.Windows.MessageBox.Show(
-                $"确定要移除「{owner.Name}」下的浏览器账户「{account.Name}」吗？",
-                "删除浏览器账户",
+                AppLocalization.T($"确定要移除「{owner.Name}」下的浏览器账户「{account.Name}」吗？", $"Remove browser account \"{account.Name}\" from \"{owner.Name}\"?"),
+                AppLocalization.T("删除浏览器账户", "Delete Browser Account"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes)
@@ -181,21 +183,25 @@ public partial class AppsPageView : UserControl
         bool deleteProfileData = false;
         if (Directory.Exists(profileDir))
         {
-            MessageBoxResult purgeConfirm = ownerWin is not null
+            string purgeMsg = AppLocalization.T(
+                $"是否同时删除该账户保存在磁盘上的独立数据目录（包含缓存、Cookie 与登录状态）？\n\n{profileDir}",
+                $"Also delete this account's isolated data folder on disk (cache, cookies, and logins)?\n\n{profileDir}");
+            string purgeTitle = AppLocalization.T("清理账户数据目录", "Delete Account Data Folder");
+            System.Windows.MessageBoxResult purgeConfirm = ownerWin is not null
                 ? System.Windows.MessageBox.Show(
                     ownerWin,
-                    $"是否同时删除该账户保存在磁盘上的独立数据目录（包含缓存、Cookie 与登录状态）？\n\n{profileDir}",
-                    "清理账户数据目录",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning,
-                    MessageBoxResult.No)
+                    purgeMsg,
+                    purgeTitle,
+                    System.Windows.MessageBoxButton.YesNo,
+                    System.Windows.MessageBoxImage.Warning,
+                    System.Windows.MessageBoxResult.No)
                 : System.Windows.MessageBox.Show(
-                    $"是否同时删除该账户保存在磁盘上的独立数据目录（包含缓存、Cookie 与登录状态）？\n\n{profileDir}",
-                    "清理账户数据目录",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning,
-                    MessageBoxResult.No);
-            deleteProfileData = purgeConfirm == MessageBoxResult.Yes;
+                    purgeMsg,
+                    purgeTitle,
+                    System.Windows.MessageBoxButton.YesNo,
+                    System.Windows.MessageBoxImage.Warning,
+                    System.Windows.MessageBoxResult.No);
+            deleteProfileData = purgeConfirm == System.Windows.MessageBoxResult.Yes;
         }
 
         vm.DeleteBrowserAccount(owner, account, deleteProfileData);
@@ -209,7 +215,7 @@ public partial class AppsPageView : UserControl
         }
         catch (Exception ex)
         {
-            vm.StatusMessage = $"启动浏览器账户失败：{ex.Message}";
+            vm.StatusMessage = AppLocalization.T($"启动浏览器账户失败：{ex.Message}", $"Failed to launch browser account: {ex.Message}");
         }
     }
 

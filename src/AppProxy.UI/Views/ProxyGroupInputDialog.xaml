@@ -24,8 +24,8 @@
                        TextWrapping="Wrap"
                        Visibility="Collapsed" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-                <ui:Button Content="取消" Appearance="Secondary" IsCancel="True" MinWidth="80" Margin="0,0,8,0" />
-                <ui:Button Content="确定" Appearance="Primary" IsDefault="True" MinWidth="80" Click="OnConfirmClick" />
+                <ui:Button Content="{DynamicResource Str_Common_Cancel}" Appearance="Secondary" IsCancel="True" MinWidth="80" Margin="0,0,8,0" />
+                <ui:Button Content="{DynamicResource Str_Common_Ok}" Appearance="Primary" IsDefault="True" MinWidth="80" Click="OnConfirmClick" />
             </StackPanel>
         </StackPanel>
     </StackPanel>

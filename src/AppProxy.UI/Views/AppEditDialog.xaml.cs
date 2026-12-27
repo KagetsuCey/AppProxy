@@ -28,7 +28,7 @@ public partial class AppEditDialog : FluentWindow
         ResultApp = existing?.Clone() ?? new AppProfile();
         _isolateToggledByUser = _isEditMode;
 
-        var choices = new List<ProxyChoice> { new(null, "直连 (Direct - 不走代理)") };
+        var choices = new List<ProxyChoice> { new(null, AppLocalization.T("直连 (Direct - 不走代理)", "Direct (No Proxy)")) };
         _proxiesById = new Dictionary<Guid, ProxyProfile>();
         foreach (var proxy in proxies)
         {
@@ -166,9 +166,9 @@ public partial class AppEditDialog : FluentWindow
 
         ProxySecurityTitleText.Text = (matches, _autoAppliedCurrentProxy) switch
         {
-            (true, true) => $"已自动勾选安全隐私配置 · {preset.Title}",
-            (true, false) => $"当前配置符合推荐 · {preset.Title}",
-            _ => $"推荐安全配置 · {preset.Title}（当前已自定义）"
+            (true, true) => AppLocalization.T($"已自动勾选安全隐私配置 · {preset.Title}", $"Auto-applied security preset · {preset.Title}"),
+            (true, false) => AppLocalization.T($"当前配置符合推荐 · {preset.Title}", $"Matches recommended preset · {preset.Title}"),
+            _ => AppLocalization.T($"推荐安全配置 · {preset.Title}（当前已自定义）", $"Recommended preset · {preset.Title} (Customized)")
         };
         ProxySecurityDetailText.Text = preset.Detail;
         ApplyRecommendedPolicyBtn.Visibility = matches ? Visibility.Collapsed : Visibility.Visible;
@@ -240,8 +240,10 @@ public partial class AppEditDialog : FluentWindow
     {
         var dlg = new OpenFileDialog
         {
-            Filter = "应用程序与快捷方式 (*.exe;*.lnk)|*.exe;*.lnk|可执行文件 (*.exe)|*.exe|快捷方式 (*.lnk)|*.lnk|所有文件 (*.*)|*.*",
-            Title = "选择要注入代理的应用程序或快捷方式",
+            Filter = AppLocalization.T(
+                "应用程序与快捷方式 (*.exe;*.lnk)|*.exe;*.lnk|可执行文件 (*.exe)|*.exe|快捷方式 (*.lnk)|*.lnk|所有文件 (*.*)|*.*",
+                "Apps & Shortcuts (*.exe;*.lnk)|*.exe;*.lnk|Executables (*.exe)|*.exe|Shortcuts (*.lnk)|*.lnk|All Files (*.*)|*.*"),
+            Title = AppLocalization.T("选择要注入代理的应用程序或快捷方式", "Select an application or shortcut to proxy"),
             DereferenceLinks = false
         };
         if (dlg.ShowDialog(this) == true)
@@ -251,10 +253,10 @@ public partial class AppEditDialog : FluentWindow
             {
                 System.Windows.MessageBox.Show(
                     this,
-                    resolved.Error ?? "无法解析所选文件。",
-                    "提示",
+                    resolved.Error ?? AppLocalization.T("无法解析所选文件。", "Unable to resolve the selected file."),
+                    AppLocalization.T("提示", "Notice"),
                     System.Windows.MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                    System.Windows.MessageBoxImage.Warning);
                 return;
             }
 
@@ -283,7 +285,12 @@ public partial class AppEditDialog : FluentWindow
         string exePath = ExePathBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(exePath))
         {
-            System.Windows.MessageBox.Show(this, "请填写或选择可执行文件路径。", "提示", System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("请填写或选择可执行文件路径。", "Please enter or select an executable path."),
+                AppLocalization.T("提示", "Notice"),
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Information);
             return;
         }
 
@@ -291,7 +298,12 @@ public partial class AppEditDialog : FluentWindow
         int maxInstances = 1;
         if (!isBrowser && (!int.TryParse(MaxInstancesBox.Text.Trim(), out maxInstances) || maxInstances < 1))
         {
-            System.Windows.MessageBox.Show(this, "最大运行实例数必须为不小于 1 的整数。", "提示", System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("最大运行实例数必须为不小于 1 的整数。", "Max concurrent instances must be an integer >= 1."),
+                AppLocalization.T("提示", "Notice"),
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Information);
             MaxInstancesBox.Focus();
             return;
         }

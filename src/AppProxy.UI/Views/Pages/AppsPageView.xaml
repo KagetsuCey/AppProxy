@@ -25,11 +25,11 @@
                             <Ellipse.Style>
                                 <Style TargetType="Ellipse">
                                     <Setter Property="Fill" Value="{DynamicResource TextFillColorTertiaryBrush}" />
-                                    <Setter Property="ToolTip" Value="未运行" />
+                                    <Setter Property="ToolTip" Value="{DynamicResource Str_Apps_AccountNotRunning}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsRunning}" Value="True">
                                             <Setter Property="Fill" Value="{DynamicResource SemanticSuccessBrush}" />
-                                            <Setter Property="ToolTip" Value="正在运行独立代理会话" />
+                                            <Setter Property="ToolTip" Value="{DynamicResource Str_Apps_AccountRunning}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -75,7 +75,7 @@
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="附加参数"
+                            <TextBlock Text="{DynamicResource Str_Apps_ExtraArgs}"
                                        FontSize="10.5"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </Border>
@@ -89,8 +89,8 @@
                                   SelectedValuePath="Id"
                                   SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
                                   SelectionChanged="OnBrowserAccountProxyChanged"
-                                  ToolTip="为该账户切换专属代理节点" />
-                        <ui:Button Content="启动"
+                                  ToolTip="{DynamicResource Str_Apps_AccountProxyTip}" />
+                        <ui:Button Content="{DynamicResource Str_Apps_Launch}"
                                    Icon="{ui:SymbolIcon Play24}"
                                    Appearance="Primary"
                                    Padding="9,5"
@@ -99,8 +99,8 @@
                                    Appearance="Secondary"
                                    Padding="7,5"
                                    Margin="6,0,0,0"
-                                   ToolTip="更多账户操作（也可右键点击账户行调出）"
-                                   AutomationProperties.Name="更多账户操作"
+                                   ToolTip="{DynamicResource Str_Apps_AccountActionsTip}"
+                                   AutomationProperties.Name="{DynamicResource Str_Apps_AccountActionsName}"
                                    Click="OnBrowserAccountActionsMenuButtonClick">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="14" VerticalAlignment="Center" />
@@ -212,7 +212,7 @@
                                                Margin="6,0,0,0"
                                                VerticalAlignment="Center"
                                                Foreground="{DynamicResource AppAccentBrush}"
-                                               ToolTip="已置顶">
+                                               ToolTip="{DynamicResource Str_Apps_PinnedTip}">
                                     <ui:SymbolIcon.Style>
                                         <Style TargetType="ui:SymbolIcon">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -272,7 +272,7 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="独立配置目录"
+                                    <TextBlock Text="{DynamicResource Str_Apps_IsolatedProfileBadge}"
                                                FontSize="10.5"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource SemanticPurpleBrush}" />
@@ -282,7 +282,7 @@
                                 <Border Margin="0,0,6,2"
                                         Background="{DynamicResource AppAccentSoftBrush}"
                                         BorderBrush="{DynamicResource AppAccentBorderBrush}"
-                                        ToolTip="已配置的独立浏览器账户数量">
+                                        ToolTip="{DynamicResource Str_Apps_AccountCountTip}">
                                     <Border.Style>
                                         <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -303,7 +303,7 @@
                                 <Border Margin="0,0,6,2"
                                         Background="{DynamicResource SemanticWarningBgBrush}"
                                         BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
-                                        ToolTip="浏览器需添加至少一个独立账户后方可启动">
+                                        ToolTip="{DynamicResource Str_Apps_BrowserNeedsAccountTip}">
                                     <Border.Style>
                                         <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -314,7 +314,7 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="待添加账户"
+                                    <TextBlock Text="{DynamicResource Str_Apps_AccountPendingBadge}"
                                                FontSize="10.5"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource SemanticWarningBrush}" />
@@ -324,7 +324,7 @@
                                 <Border Margin="0,0,6,2"
                                         Background="{DynamicResource SemanticWarningBgBrush}"
                                         BorderBrush="{DynamicResource SemanticWarningBorderBrush}"
-                                        ToolTip="当前未启用「忽略系统代理」，可能受 Windows 系统代理影响">
+                                        ToolTip="{DynamicResource Str_Apps_FollowSysProxyTip}">
                                     <Border.Style>
                                         <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -335,7 +335,7 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="跟随系统代理"
+                                    <TextBlock Text="{DynamicResource Str_Apps_FollowSysProxyBadge}"
                                                FontSize="10.5"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource SemanticWarningBrush}" />
@@ -353,14 +353,14 @@
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <TextBlock Text="启动参数"
+                                    <TextBlock Text="{DynamicResource Str_Apps_LaunchArgsBadge}"
                                                FontSize="10.5"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                 </Border>
 
                                 <!-- Max Instances Pill -->
                                 <Border Margin="0,0,6,2"
-                                        ToolTip="最大允许同时运行的实例数（无论是否通过代理启动均计入）">
+                                        ToolTip="{DynamicResource Str_Apps_MaxInstancesTip}">
                                     <Border.Style>
                                         <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
                                             <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
@@ -401,7 +401,7 @@
                                       SelectedValuePath="Id"
                                       SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
                                       SelectionChanged="OnQuickProxyChanged"
-                                      ToolTip="快速切换应用默认代理节点">
+                                      ToolTip="{DynamicResource Str_Apps_QuickProxyTip}">
                                 <ComboBox.Style>
                                     <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
                                         <Setter Property="Visibility" Value="Visible" />
@@ -413,7 +413,7 @@
                                     </Style>
                                 </ComboBox.Style>
                             </ComboBox>
-                            <ui:Button Content="启动代理"
+                            <ui:Button Content="{DynamicResource Str_Apps_LaunchProxy}"
                                        Icon="{ui:SymbolIcon Play24}"
                                        Appearance="Primary"
                                        Padding="10,6"
@@ -430,11 +430,11 @@
                                     </Style>
                                 </ui:Button.Style>
                             </ui:Button>
-                            <ui:Button Content="添加账户"
+                            <ui:Button Content="{DynamicResource Str_Apps_AddAccount}"
                                        Icon="{ui:SymbolIcon Add24}"
                                        Appearance="Primary"
                                        Padding="9,6"
-                                       ToolTip="添加独立浏览器账户并绑定专属代理节点"
+                                       ToolTip="{DynamicResource Str_Apps_AddAccountTip}"
                                        Click="OnAddBrowserAccountClick">
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
@@ -451,12 +451,12 @@
                                        Appearance="Secondary"
                                        Padding="9,6"
                                        Margin="6,0,0,0"
-                                       ToolTip="更多操作（也可右键点击卡片调出）"
-                                       AutomationProperties.Name="更多操作"
+                                       ToolTip="{DynamicResource Str_Apps_MoreActionsCardTip}"
+                                       AutomationProperties.Name="{DynamicResource Str_Apps_MoreActionsName}"
                                        Click="OnAppActionsMenuButtonClick">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="15" VerticalAlignment="Center" />
-                                    <TextBlock Text="操作" FontSize="12" Margin="5,0,4,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str_Apps_ActionsBtn}" FontSize="12" Margin="5,0,4,0" VerticalAlignment="Center" />
                                     <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" VerticalAlignment="Center" />
                                 </StackPanel>
                             </ui:Button>
@@ -508,9 +508,14 @@
                                     </StackPanel.Style>
                                     <ui:SymbolIcon Symbol="PersonAccounts24" FontSize="14" Margin="0,0,6,0"
                                                    Foreground="{DynamicResource AppAccentBrush}" />
-                                    <TextBlock Text="{Binding BrowserAccountCountDisplay, StringFormat='浏览器多账户 · {0}'}"
-                                               FontSize="11.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{DynamicResource Str_Apps_BrowserMultiPrefix}"
+                                                   FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{Binding BrowserAccountCountDisplay}"
+                                                   FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
                                 </StackPanel>
                                 <ui:Button Appearance="Transparent" HorizontalAlignment="Left" Padding="4,3"
                                            Command="{Binding DataContext.ToggleBrowserAccountsExpandedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -540,16 +545,20 @@
                                         </ui:SymbolIcon>
                                         <ui:SymbolIcon Symbol="PersonAccounts24" FontSize="14" Margin="0,0,6,0"
                                                        Foreground="{DynamicResource AppAccentBrush}" />
-                                        <TextBlock Text="{Binding BrowserAccountCountDisplay, StringFormat='浏览器多账户 · {0}'}"
-                                                   FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{DynamicResource Str_Apps_BrowserMultiPrefix}"
+                                                       FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding BrowserAccountCountDisplay}"
+                                                       FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        </StackPanel>
                                         <TextBlock Margin="8,0,0,0" FontSize="10.5" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
-                                                    <Setter Property="Text" Value="展开" />
+                                                    <Setter Property="Text" Value="{DynamicResource Str_Apps_Expand}" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsBrowserAccountsExpanded}" Value="True">
-                                                            <Setter Property="Text" Value="收起" />
+                                                            <Setter Property="Text" Value="{DynamicResource Str_Apps_Collapse}" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
@@ -557,7 +566,7 @@
                                         </TextBlock>
                                     </StackPanel>
                                 </ui:Button>
-                                <ui:Button Grid.Column="1" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
+                                <ui:Button Grid.Column="1" Content="{DynamicResource Str_Apps_AddAccount}" Icon="{ui:SymbolIcon Add24}"
                                            Appearance="Transparent" FontSize="11.5" Padding="8,3"
                                            Click="OnAddBrowserAccountClick" />
                             </Grid>
@@ -585,14 +594,14 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0"
-                                               Text="浏览器需通过独立账户启动，暂未配置账户。点击「添加账户」创建独立数据目录并绑定代理节点。"
+                                               Text="{DynamicResource Str_Apps_EmptyAccountBanner}"
                                                FontSize="11.5"
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"
                                                Margin="0,0,10,0"
                                                Foreground="{DynamicResource SemanticWarningBrush}" />
                                     <ui:Button Grid.Column="1"
-                                               Content="添加账户"
+                                               Content="{DynamicResource Str_Apps_AddAccount}"
                                                Icon="{ui:SymbolIcon Add24}"
                                                Appearance="Primary"
                                                Padding="10,5"
@@ -673,7 +682,7 @@
                                                Background="{DynamicResource AppAccentSoftBrush}"
                                                BorderBrush="{DynamicResource AppAccentBorderBrush}"
                                                Foreground="{DynamicResource AppAccentBrush}"
-                                               ToolTip="点击展开或收起该浏览器的独立账户列表"
+                                               ToolTip="{DynamicResource Str_Apps_CompactToggleAccountsTip}"
                                                Command="{Binding DataContext.ToggleBrowserAccountsExpandedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                CommandParameter="{Binding}">
                                         <StackPanel Orientation="Horizontal">
@@ -687,7 +696,7 @@
                                             Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
                                             Background="{DynamicResource SemanticWarningBgBrush}"
                                             BorderBrush="{DynamicResource SemanticWarningBorderBrush}">
-                                        <TextBlock Text="待添加账户" FontSize="10.5"
+                                        <TextBlock Text="{DynamicResource Str_Apps_AccountPendingBadge}" FontSize="10.5"
                                                    Foreground="{DynamicResource SemanticWarningBrush}" />
                                     </Border>
                                     <ui:SymbolIcon x:Name="CompactPinnedIndicator" Symbol="Pin20" FontSize="12"
@@ -704,18 +713,18 @@
                                       DisplayMemberPath="DisplayName" SelectedValuePath="Id"
                                       SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
                                       SelectionChanged="OnQuickProxyChanged"
-                                      ToolTip="快速切换应用默认代理节点" />
-                            <ui:Button x:Name="CompactLaunchButton" Content="启动" Icon="{ui:SymbolIcon Play24}"
+                                      ToolTip="{DynamicResource Str_Apps_QuickProxyTip}" />
+                            <ui:Button x:Name="CompactLaunchButton" Content="{DynamicResource Str_Apps_Launch}" Icon="{ui:SymbolIcon Play24}"
                                        Appearance="Primary" Padding="8,4"
                                        Command="{Binding DataContext.LaunchAppCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                        CommandParameter="{Binding}" />
-                            <ui:Button x:Name="CompactAddAccountButton" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
+                            <ui:Button x:Name="CompactAddAccountButton" Content="{DynamicResource Str_Apps_AddAccount}" Icon="{ui:SymbolIcon Add24}"
                                        Appearance="Primary" Visibility="Collapsed" Padding="8,4" Margin="0"
                                        Click="OnAddBrowserAccountClick" />
                             <ui:Button x:Name="CompactAppActionsButton" Appearance="Secondary"
                                        Padding="7,4" Margin="6,0,0,0"
-                                       ToolTip="更多操作（也可右键点击行调出）"
-                                       AutomationProperties.Name="更多操作"
+                                       ToolTip="{DynamicResource Str_Apps_MoreActionsRowTip}"
+                                       AutomationProperties.Name="{DynamicResource Str_Apps_MoreActionsName}"
                                        Click="OnAppActionsMenuButtonClick">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ui:SymbolIcon Symbol="MoreHorizontal20" FontSize="14" VerticalAlignment="Center" />
@@ -731,10 +740,10 @@
                             Background="{DynamicResource SurfaceElevatedBrush}">
                         <StackPanel>
                             <DockPanel x:Name="CompactEmptyAccountPrompt" Visibility="Collapsed" Margin="0,0,0,2">
-                                <ui:Button DockPanel.Dock="Right" Content="添加账户" Icon="{ui:SymbolIcon Add24}"
+                                <ui:Button DockPanel.Dock="Right" Content="{DynamicResource Str_Apps_AddAccount}" Icon="{ui:SymbolIcon Add24}"
                                            Appearance="Primary" Padding="8,4" Margin="8,0,0,0"
                                            Click="OnAddBrowserAccountClick" />
-                                <TextBlock Text="浏览器需通过独立账户启动，请先添加账户。"
+                                <TextBlock Text="{DynamicResource Str_Apps_CompactEmptyAccountBanner}"
                                            TextWrapping="Wrap" VerticalAlignment="Center" FontSize="11.5"
                                            Foreground="{DynamicResource SemanticWarningBrush}" />
                             </DockPanel>
@@ -805,12 +814,12 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                <TextBlock Text="应用管理" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
-                <TextBlock Text="管理目标应用与浏览器多账户代理，支持拖入 .exe 或 .lnk 快速添加"
+                <TextBlock Text="{DynamicResource Str_Apps_Title}" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource Str_Apps_Subtitle}"
                            Style="{StaticResource PageSubtitleTextStyle}" />
             </StackPanel>
             <ui:Button Grid.Column="1"
-                       Content="添加应用"
+                       Content="{DynamicResource Str_Apps_Add}"
                        Icon="{ui:SymbolIcon Add24}"
                        Appearance="Primary"
                        Click="OnAddAppClick"
@@ -845,15 +854,15 @@
                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                 <StackPanel>
-                    <TextBlock Text="已配置应用" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="{Binding Apps.Count, StringFormat='{}{0} 个应用'}" FontSize="14" FontWeight="Bold" Margin="0,3,0,2" />
+                    <TextBlock Text="{DynamicResource Str_Apps_KpiConfigured}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding AppsCountDisplayText}" FontSize="14" FontWeight="Bold" Margin="0,3,0,2" />
                     <TextBlock FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Text" Value="{Binding AppArchBreakdownText}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding HasActiveAppFilter}" Value="True">
-                                        <Setter Property="Text" Value="{Binding FilteredAppCount, StringFormat='当前筛选显示 {0} 个'}" />
+                                        <Setter Property="Text" Value="{Binding FilteredAppsCountDisplayText}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -870,7 +879,7 @@
                     HorizontalContentAlignment="Stretch"
                     VerticalContentAlignment="Stretch"
                     Cursor="Hand"
-                    ToolTip="点击前往「代理节点」管理上游节点"
+                    ToolTip="{DynamicResource Str_Apps_KpiBindingTip}"
                     Command="{Binding OpenProxiesPageCommand}">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
@@ -890,8 +899,8 @@
                     </ControlTemplate>
                 </Button.Template>
                 <StackPanel>
-                    <TextBlock Text="代理绑定" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="{Binding BoundProxyAppsCount, StringFormat='{}{0} 个已绑定'}"
+                    <TextBlock Text="{DynamicResource Str_Apps_KpiBinding}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding BoundProxyAppsDisplayText}"
                                FontSize="14"
                                FontWeight="Bold"
                                Margin="0,3,0,2"
@@ -911,14 +920,14 @@
                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                 <StackPanel>
-                    <TextBlock Text="DNS 与隔离策略" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{DynamicResource Str_Apps_KpiPolicy}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="{Binding AppPolicySummaryText}"
                                FontSize="14"
                                FontWeight="Bold"
                                Margin="0,3,0,2"
                                TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource SemanticTealBrush}" />
-                    <TextBlock Text="支持系统代理与 TUN 隔离"
+                    <TextBlock Text="{DynamicResource Str_Apps_KpiPolicyNote}"
                                FontSize="10.5"
                                TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -938,33 +947,33 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ui:TextBox Text="{Binding AppSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                PlaceholderText="搜索应用名称、路径、账户或代理..."
+                                PlaceholderText="{DynamicResource Str_Apps_SearchPlaceholder}"
                                 Icon="{ui:SymbolIcon Search24}"
                                 VerticalAlignment="Center" />
                     <ComboBox Grid.Column="1" Width="144" Margin="8,0,0,0"
                               VerticalAlignment="Center" SelectedValuePath="Tag"
-                              SelectedValue="{Binding AppBindingFilter, Mode=TwoWay}" ToolTip="按应用类型或代理绑定筛选">
-                        <ComboBoxItem Content="全部应用" Tag="All" />
-                        <ComboBoxItem Content="已置顶" Tag="Pinned" />
-                        <ComboBoxItem Content="浏览器" Tag="Browser" />
-                        <ComboBoxItem Content="已绑定代理" Tag="Proxied" />
-                        <ComboBoxItem Content="直连 (Direct)" Tag="Direct" />
+                              SelectedValue="{Binding AppBindingFilter, Mode=TwoWay}" ToolTip="{DynamicResource Str_Apps_FilterBindingTip}">
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_FilterAll}" Tag="All" />
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_FilterPinned}" Tag="Pinned" />
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_FilterBrowser}" Tag="Browser" />
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_FilterProxied}" Tag="Proxied" />
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_FilterDirect}" Tag="Direct" />
                     </ComboBox>
                     <ComboBox Grid.Column="2" Width="118" Margin="6,0,0,0"
                               VerticalAlignment="Center" SelectedValuePath="Tag"
-                              SelectedValue="{Binding AppArchFilter, Mode=TwoWay}" ToolTip="按架构筛选">
-                        <ComboBoxItem Content="全部架构" Tag="All" />
+                              SelectedValue="{Binding AppArchFilter, Mode=TwoWay}" ToolTip="{DynamicResource Str_Apps_FilterArchTip}">
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_FilterAllArch}" Tag="All" />
                         <ComboBoxItem Content="x64" Tag="x64" />
                         <ComboBoxItem Content="x86" Tag="x86" />
                     </ComboBox>
                     <ComboBox Grid.Column="3" Width="130" Margin="6,0,0,0"
                               VerticalAlignment="Center" SelectedValuePath="Tag"
-                              SelectedValue="{Binding AppSortMode, Mode=TwoWay}" ToolTip="应用排序">
-                        <ComboBoxItem Content="默认顺序" Tag="Default" />
-                        <ComboBoxItem Content="名称排序" Tag="Name" />
-                        <ComboBoxItem Content="浏览器优先" Tag="Type" />
+                              SelectedValue="{Binding AppSortMode, Mode=TwoWay}" ToolTip="{DynamicResource Str_Apps_SortTip}">
+                        <ComboBoxItem Content="{DynamicResource Str_Common_DefaultOrder}" Tag="Default" />
+                        <ComboBoxItem Content="{DynamicResource Str_Common_SortByName}" Tag="Name" />
+                        <ComboBoxItem Content="{DynamicResource Str_Apps_SortBrowserFirst}" Tag="Type" />
                     </ComboBox>
-                    <ui:Button Grid.Column="4" Content="重置" Icon="{ui:SymbolIcon Broom24}"
+                    <ui:Button Grid.Column="4" Content="{DynamicResource Str_Common_Reset}" Icon="{ui:SymbolIcon Broom24}"
                                Appearance="Secondary" Margin="8,0,0,0" Padding="8,5"
                                Command="{Binding ResetAppFiltersCommand}">
                         <ui:Button.Style>
@@ -1000,14 +1009,14 @@
                             <ui:Button.Style>
                                 <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
                                     <Setter Property="Visibility" Value="Collapsed" />
-                                    <Setter Property="Content" Value="展开账户" />
+                                    <Setter Property="Content" Value="{DynamicResource Str_Apps_ExpandAccounts}" />
                                     <Setter Property="Icon" Value="{ui:SymbolIcon ChevronDown20}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding HasAnyBrowserWithAccounts}" Value="True">
                                             <Setter Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding AreAllBrowserAccountsExpanded}" Value="True">
-                                            <Setter Property="Content" Value="收起账户" />
+                                            <Setter Property="Content" Value="{DynamicResource Str_Apps_CollapseAccounts}" />
                                             <Setter Property="Icon" Value="{ui:SymbolIcon ChevronUp20}" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -1019,23 +1028,23 @@
                             <ui:Button.Style>
                                 <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
                                     <Setter Property="Icon" Value="{ui:SymbolIcon ChevronUp20}" />
-                                    <Setter Property="ToolTip" Value="收起顶部概览卡片" />
-                                    <Setter Property="AutomationProperties.Name" Value="收起顶部概览卡片" />
+                                    <Setter Property="ToolTip" Value="{DynamicResource Str_Apps_CollapseOverviewTip}" />
+                                    <Setter Property="AutomationProperties.Name" Value="{DynamicResource Str_Apps_CollapseOverviewTip}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding Apps.Count}" Value="0">
                                             <Setter Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsAppsOverviewCollapsed}" Value="True">
                                             <Setter Property="Icon" Value="{ui:SymbolIcon ChevronDown20}" />
-                                            <Setter Property="ToolTip" Value="展开顶部概览卡片" />
-                                            <Setter Property="AutomationProperties.Name" Value="展开顶部概览卡片" />
+                                            <Setter Property="ToolTip" Value="{DynamicResource Str_Apps_ExpandOverviewTip}" />
+                                            <Setter Property="AutomationProperties.Name" Value="{DynamicResource Str_Apps_ExpandOverviewTip}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </ui:Button.Style>
                         </ui:Button>
                         <StackPanel Orientation="Horizontal">
-                            <ui:Button Content="卡片" Icon="{ui:SymbolIcon Grid20}" Padding="8,4" Margin="0,0,2,0"
+                            <ui:Button Content="{DynamicResource Str_Common_ViewCard}" Icon="{ui:SymbolIcon Grid20}" Padding="8,4" Margin="0,0,2,0"
                                        Command="{Binding SetAppsViewModeCommand}" CommandParameter="Card">
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
@@ -1048,7 +1057,7 @@
                                     </Style>
                                 </ui:Button.Style>
                             </ui:Button>
-                            <ui:Button Content="紧凑" Icon="{ui:SymbolIcon List20}" Padding="8,4"
+                            <ui:Button Content="{DynamicResource Str_Common_ViewCompact}" Icon="{ui:SymbolIcon List20}" Padding="8,4"
                                        Command="{Binding SetAppsViewModeCommand}" CommandParameter="Compact">
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
@@ -1092,17 +1101,17 @@
                             BorderBrush="{DynamicResource AppAccentBorderBrush}">
                         <ui:SymbolIcon Symbol="Apps24" FontSize="24" Foreground="{DynamicResource AppAccentBrush}" />
                     </Border>
-                    <TextBlock Text="还没有配置任何应用"
+                    <TextBlock Text="{DynamicResource Str_Apps_EmptyTitle}"
                                FontSize="16"
                                FontWeight="SemiBold"
                                HorizontalAlignment="Center"
                                Margin="0,14,0,6" />
-                    <TextBlock Text="将桌面上的 .exe 可执行文件或 .lnk 快捷方式直接拖入此窗口，或点击下方按钮手动添加并绑定代理节点。"
+                    <TextBlock Text="{DynamicResource Str_Apps_EmptyDesc}"
                                FontSize="12.5"
                                TextAlignment="Center"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <ui:Button Content="选择应用或快捷方式"
+                    <ui:Button Content="{DynamicResource Str_Apps_EmptyPickBtn}"
                                Icon="{ui:SymbolIcon FolderOpen24}"
                                Appearance="Primary"
                                HorizontalAlignment="Center"
@@ -1137,16 +1146,16 @@
                 </Style>
             </Border.Style>
             <StackPanel HorizontalAlignment="Center" MaxWidth="420">
-                <TextBlock Text="没有符合筛选条件的应用"
+                <TextBlock Text="{DynamicResource Str_Apps_FilterEmptyTitle}"
                            FontSize="15"
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center"
                            Margin="0,0,0,6" />
-                <TextBlock Text="请尝试调整搜索关键词，或切换绑定策略与架构筛选。"
+                <TextBlock Text="{DynamicResource Str_Apps_FilterEmptyDesc}"
                            FontSize="12"
                            TextAlignment="Center"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                <ui:Button Content="重置筛选条件"
+                <ui:Button Content="{DynamicResource Str_Common_ResetFilters}"
                            Icon="{ui:SymbolIcon Broom24}"
                            Appearance="Secondary"
                            HorizontalAlignment="Center"
@@ -1215,12 +1224,12 @@
                                    FontSize="30"
                                    Foreground="{DynamicResource AppAccentBrush}"
                                    HorizontalAlignment="Center" />
-                    <TextBlock Text="松开鼠标以导入应用或快捷方式"
+                    <TextBlock Text="{DynamicResource Str_Apps_DropTitle}"
                                FontSize="15"
                                FontWeight="SemiBold"
                                Margin="0,8,0,2"
                                HorizontalAlignment="Center" />
-                    <TextBlock Text="自动识别 PE 架构、提取图标并绑定默认代理节点"
+                    <TextBlock Text="{DynamicResource Str_Apps_DropDesc}"
                                FontSize="12"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                HorizontalAlignment="Center" />

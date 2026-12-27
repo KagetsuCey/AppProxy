@@ -113,7 +113,7 @@ public partial class ProxiesPageView : UserControl
             AddMenuAction(menu, ProxyAutoGrouper.GetStrategyDisplayName(strategy), icon, () => vm.AutoGroupProxies(strategy));
 
         AddStrategy(ProxyAutoGroupStrategy.Smart, SymbolRegular.Wand24);
-        AddMenuAction(menu, "仅对未分组节点智能分组", SymbolRegular.Wand24,
+        AddMenuAction(menu, AppLocalization.T("仅对未分组节点智能分组", "Smart-Group Ungrouped Only"), SymbolRegular.Wand24,
             () => vm.AutoGroupProxies(ProxyAutoGroupStrategy.Smart, onlyUngrouped: true));
         AddStrategy(ProxyAutoGroupStrategy.Region, SymbolRegular.Globe24);
         AddStrategy(ProxyAutoGroupStrategy.Protocol, SymbolRegular.List20);
@@ -121,9 +121,9 @@ public partial class ProxiesPageView : UserControl
         AddStrategy(ProxyAutoGroupStrategy.Latency, SymbolRegular.ArrowSync24);
         AddStrategy(ProxyAutoGroupStrategy.Udp, SymbolRegular.Pulse24);
         menu.Items.Add(new Separator());
-        AddMenuCommand(menu, "展开全部分组", SymbolRegular.ChevronDown20, vm.ExpandAllProxyGroupsCommand, vm.IsProxiesGroupedView);
-        AddMenuCommand(menu, "折叠全部分组", SymbolRegular.ChevronRight16, vm.CollapseAllProxyGroupsCommand, vm.IsProxiesGroupedView);
-        AddMenuAction(menu, "清除全部分组", SymbolRegular.Broom24, () => vm.ClearAllProxyGroups());
+        AddMenuCommand(menu, AppLocalization.T("展开全部分组", "Expand All Groups"), SymbolRegular.ChevronDown20, vm.ExpandAllProxyGroupsCommand, vm.IsProxiesGroupedView);
+        AddMenuCommand(menu, AppLocalization.T("折叠全部分组", "Collapse All Groups"), SymbolRegular.ChevronRight16, vm.CollapseAllProxyGroupsCommand, vm.IsProxiesGroupedView);
+        AddMenuAction(menu, AppLocalization.T("清除全部分组", "Clear All Groups"), SymbolRegular.Broom24, () => vm.ClearAllProxyGroups());
         OpenGroupMenu(button, menu);
     }
 
@@ -142,14 +142,17 @@ public partial class ProxiesPageView : UserControl
         }
         if (groups.Count > 0) menu.Items.Add(new Separator());
 
-        AddMenuAction(menu, "新建分组...", SymbolRegular.Add24, () =>
+        AddMenuAction(menu, AppLocalization.T("新建分组...", "New Group..."), SymbolRegular.Add24, () =>
         {
-            var dialog = new ProxyGroupInputDialog("新建分组", "请输入分组名称", existingGroups: groups) { Owner = OwnerWindow };
+            var dialog = new ProxyGroupInputDialog(
+                AppLocalization.T("新建分组", "New Group"),
+                AppLocalization.T("请输入分组名称", "Enter group name"),
+                existingGroups: groups) { Owner = OwnerWindow };
             if (dialog.ShowDialog() == true) vm.AssignGroupToProxies(selected, dialog.GroupName);
         });
-        AddMenuAction(menu, "智能自动分组选中节点", SymbolRegular.Wand24,
+        AddMenuAction(menu, AppLocalization.T("智能自动分组选中节点", "Smart-Group Selected Nodes"), SymbolRegular.Wand24,
             () => vm.AutoGroupProxies(ProxyAutoGroupStrategy.Smart, targetProxies: selected));
-        AddMenuAction(menu, "移出分组（未分组）", SymbolRegular.Dismiss24,
+        AddMenuAction(menu, AppLocalization.T("移出分组（未分组）", "Remove from Group"), SymbolRegular.Dismiss24,
             () => vm.AssignGroupToProxies(selected, null));
         OpenGroupMenu(button, menu);
     }
@@ -167,18 +170,18 @@ public partial class ProxiesPageView : UserControl
     {
         menu.Items.Clear();
 
-        ActionMenuHelper.AddCommand(menu, "测试延迟", SymbolRegular.ArrowSync24, vm.TestProxyCommand, proxy);
-        ActionMenuHelper.AddCommand(menu, "检测 UDP / XUDP", SymbolRegular.Pulse24, vm.TestProxyUdpCommand, proxy);
-        ActionMenuHelper.AddCommand(menu, "检测落地出口 IP", SymbolRegular.Globe24, vm.DetectProxyExitIpCommand, proxy);
+        ActionMenuHelper.AddCommand(menu, AppLocalization.T("测试延迟", "Test Latency"), SymbolRegular.ArrowSync24, vm.TestProxyCommand, proxy);
+        ActionMenuHelper.AddCommand(menu, AppLocalization.T("检测 UDP / XUDP", "Test UDP / XUDP"), SymbolRegular.Pulse24, vm.TestProxyUdpCommand, proxy);
+        ActionMenuHelper.AddCommand(menu, AppLocalization.T("检测落地出口 IP", "Detect Exit IP"), SymbolRegular.Globe24, vm.DetectProxyExitIpCommand, proxy);
         if (!string.IsNullOrWhiteSpace(proxy.ExitIp))
         {
-            ActionMenuHelper.AddAction(menu, "复制出口 IP", SymbolRegular.Copy24, () => vm.CopyProxyExitIp(proxy));
+            ActionMenuHelper.AddAction(menu, AppLocalization.T("复制出口 IP", "Copy Exit IP"), SymbolRegular.Copy24, () => vm.CopyProxyExitIp(proxy));
         }
 
         menu.Items.Add(new Separator());
-        ActionMenuHelper.AddCommand(menu, "复制节点链接 (URI)", SymbolRegular.Link24, vm.CopySingleProxyUriCommand, proxy);
+        ActionMenuHelper.AddCommand(menu, AppLocalization.T("复制节点链接 (URI)", "Copy Node URI"), SymbolRegular.Link24, vm.CopySingleProxyUriCommand, proxy);
 
-        MenuItem moveToGroupItem = ActionMenuHelper.CreateMenuItem("移动到分组", SymbolRegular.FolderOpen24);
+        MenuItem moveToGroupItem = ActionMenuHelper.CreateMenuItem(AppLocalization.T("移动到分组", "Move to Group"), SymbolRegular.FolderOpen24);
         IReadOnlyList<string> groups = vm.GetExistingProxyGroupNames();
         foreach (string group in groups)
         {
@@ -193,9 +196,12 @@ public partial class ProxiesPageView : UserControl
         {
             moveToGroupItem.Items.Add(new Separator());
         }
-        ActionMenuHelper.AddAction(moveToGroupItem, "新建分组...", SymbolRegular.Add24, () =>
+        ActionMenuHelper.AddAction(moveToGroupItem, AppLocalization.T("新建分组...", "New Group..."), SymbolRegular.Add24, () =>
         {
-            var dialog = new ProxyGroupInputDialog("新建分组", "请输入分组名称", existingGroups: groups) { Owner = OwnerWindow };
+            var dialog = new ProxyGroupInputDialog(
+                AppLocalization.T("新建分组", "New Group"),
+                AppLocalization.T("请输入分组名称", "Enter group name"),
+                existingGroups: groups) { Owner = OwnerWindow };
             if (dialog.ShowDialog() == true)
             {
                 vm.AssignGroupToProxies([proxy], dialog.GroupName);
@@ -203,16 +209,16 @@ public partial class ProxiesPageView : UserControl
         });
         if (proxy.HasGroupName)
         {
-            ActionMenuHelper.AddAction(moveToGroupItem, "移出分组（未分组）", SymbolRegular.Dismiss24,
+            ActionMenuHelper.AddAction(moveToGroupItem, AppLocalization.T("移出分组（未分组）", "Remove from Group"), SymbolRegular.Dismiss24,
                 () => vm.AssignGroupToProxies([proxy], null));
         }
         menu.Items.Add(moveToGroupItem);
 
-        ActionMenuHelper.AddAction(menu, "克隆代理节点", SymbolRegular.DocumentCopy24, () => CloneProxy(vm, proxy));
-        ActionMenuHelper.AddAction(menu, "编辑代理节点", SymbolRegular.Edit24, () => EditProxy(vm, proxy));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("克隆代理节点", "Clone Node"), SymbolRegular.DocumentCopy24, () => CloneProxy(vm, proxy));
+        ActionMenuHelper.AddAction(menu, AppLocalization.T("编辑代理节点", "Edit Node"), SymbolRegular.Edit24, () => EditProxy(vm, proxy));
 
         menu.Items.Add(new Separator());
-        ActionMenuHelper.AddCommand(menu, "删除代理节点", SymbolRegular.Delete24, vm.DeleteProxyCommand, proxy, isDanger: true);
+        ActionMenuHelper.AddCommand(menu, AppLocalization.T("删除代理节点", "Delete Node"), SymbolRegular.Delete24, vm.DeleteProxyCommand, proxy, isDanger: true);
     }
 
     private void OnProxyActionsMenuButtonClick(object sender, RoutedEventArgs e)
@@ -254,7 +260,11 @@ public partial class ProxiesPageView : UserControl
         e.Handled = true;
         if (ViewModel is not { } vm || GetGroupName(sender) is not { } name || name == ProxyProfile.UngroupedDisplayName) return;
 
-        var dialog = new ProxyGroupInputDialog("重命名分组", "请输入新的分组名称", name, vm.GetExistingProxyGroupNames())
+        var dialog = new ProxyGroupInputDialog(
+            AppLocalization.T("重命名分组", "Rename Group"),
+            AppLocalization.T("请输入新的分组名称", "Enter new group name"),
+            name,
+            vm.GetExistingProxyGroupNames())
         {
             Owner = OwnerWindow
         };
@@ -304,23 +314,27 @@ public partial class ProxiesPageView : UserControl
         Window? ownerWin = OwnerWindow;
         if (vm.Proxies.Count == 0)
         {
-            vm.StatusMessage = "暂无可导出的代理节点";
+            vm.StatusMessage = AppLocalization.T("暂无可导出的代理节点", "No proxy nodes available to export");
+            string emptyMsg = AppLocalization.T(
+                "当前暂无可导出的代理节点，请先添加或批量导入代理节点。",
+                "No proxy nodes available to export. Add or batch-import nodes first.");
+            string exportTitle = AppLocalization.T("导出代理节点", "Export Proxy Nodes");
             if (ownerWin is not null)
             {
                 System.Windows.MessageBox.Show(
                     ownerWin,
-                    "当前暂无可导出的代理节点，请先添加或批量导入代理节点。",
-                    "导出代理节点",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    emptyMsg,
+                    exportTitle,
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information);
             }
             else
             {
                 System.Windows.MessageBox.Show(
-                    "当前暂无可导出的代理节点，请先添加或批量导入代理节点。",
-                    "导出代理节点",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    emptyMsg,
+                    exportTitle,
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information);
             }
             return;
         }
@@ -350,24 +364,29 @@ public partial class ProxiesPageView : UserControl
             a.BrowserAccounts.Count(acc => acc.ProxyProfileId.HasValue && selectedIds.Contains(acc.ProxyProfileId.Value)));
 
         string prompt = (affectedApps > 0 || affectedAccounts > 0)
-            ? $"确定要删除选中的 {selected.Count} 个代理节点吗？\n\n其中有 {affectedApps} 个应用和 {affectedAccounts} 个浏览器账户正在绑定这些节点，删除后将自动切换为 Direct（直连）。"
-            : $"确定要删除选中的 {selected.Count} 个代理节点吗？此操作无法撤销。";
+            ? AppLocalization.T(
+                $"确定要删除选中的 {selected.Count} 个代理节点吗？\n\n其中有 {affectedApps} 个应用和 {affectedAccounts} 个浏览器账户正在绑定这些节点，删除后将自动切换为 Direct（直连）。",
+                $"Delete {selected.Count} selected proxy node(s)?\n\n{affectedApps} app(s) and {affectedAccounts} browser account(s) currently use them and will fall back to Direct.")
+            : AppLocalization.T(
+                $"确定要删除选中的 {selected.Count} 个代理节点吗？此操作无法撤销。",
+                $"Delete {selected.Count} selected proxy node(s)? This cannot be undone.");
 
+        string deleteTitle = AppLocalization.T("批量删除代理节点", "Delete Proxy Nodes");
         Window? ownerWin = OwnerWindow;
-        MessageBoxResult confirm = ownerWin is not null
+        System.Windows.MessageBoxResult confirm = ownerWin is not null
             ? System.Windows.MessageBox.Show(
                 ownerWin,
                 prompt,
-                "批量删除代理节点",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question)
+                deleteTitle,
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question)
             : System.Windows.MessageBox.Show(
                 prompt,
-                "批量删除代理节点",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
+                deleteTitle,
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question);
 
-        if (confirm == MessageBoxResult.Yes)
+        if (confirm == System.Windows.MessageBoxResult.Yes)
         {
             vm.DeleteSelectedProxies();
         }

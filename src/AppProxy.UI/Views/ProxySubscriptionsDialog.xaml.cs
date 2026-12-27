@@ -47,7 +47,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         }
         else
         {
-            ShowFeedback(error ?? "剪贴板为空。", isError: true);
+            ShowFeedback(error ?? AppLocalization.T("剪贴板为空。", "Clipboard is empty."), isError: true);
         }
     }
 
@@ -56,7 +56,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         string url = UrlBox.Text.Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("http" or "https"))
         {
-            ShowFeedback("请输入有效的 http:// 或 https:// 订阅链接。", isError: true);
+            ShowFeedback(AppLocalization.T("请输入有效的 http:// 或 https:// 订阅链接。", "Enter a valid http:// or https:// subscription URL."), isError: true);
             return;
         }
 
@@ -72,7 +72,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         target.AutoGroupNodes = autoGroup;
         target.FetchProxyId = fetchProxyId;
 
-        SetBusy(true, $"正在拉取订阅 {uri.Host}...");
+        SetBusy(true, AppLocalization.T($"正在拉取订阅 {uri.Host}...", $"Fetching subscription from {uri.Host}..."));
         try
         {
             var (ok, summary) = await _viewModel.AddOrUpdateAndFetchSubscriptionAsync(target);
@@ -92,7 +92,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
     {
         if ((sender as FrameworkElement)?.DataContext is not ProxySubscription sub) return;
 
-        SetBusy(true, $"正在更新订阅「{sub.Name}」...");
+        SetBusy(true, AppLocalization.T($"正在更新订阅「{sub.Name}」...", $"Updating subscription \"{sub.Name}\"..."));
         try
         {
             var (ok, summary) = await _viewModel.AddOrUpdateAndFetchSubscriptionAsync(sub);
@@ -106,11 +106,11 @@ public partial class ProxySubscriptionsDialog : FluentWindow
 
     private async void OnRefreshAllClick(object sender, RoutedEventArgs e)
     {
-        SetBusy(true, "正在更新全部订阅...");
+        SetBusy(true, AppLocalization.T("正在更新全部订阅...", "Updating all subscriptions..."));
         try
         {
             string summary = await _viewModel.RefreshAllSubscriptionsAsync();
-            ShowFeedback(summary, isError: summary.Contains("失败"));
+            ShowFeedback(summary, isError: summary.Contains("失败") || summary.Contains("failed", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
@@ -122,13 +122,13 @@ public partial class ProxySubscriptionsDialog : FluentWindow
     {
         if ((sender as FrameworkElement)?.DataContext is not ProxySubscription sub) return;
         _editing = sub;
-        FormHeaderText.Text = $"编辑订阅：{sub.Name}";
+        FormHeaderText.Text = AppLocalization.T($"编辑订阅：{sub.Name}", $"Edit Subscription: {sub.Name}");
         UrlBox.Text = sub.Url;
         NameBox.Text = sub.Name;
         GroupCombo.Text = sub.GroupName;
         AutoGroupCheckBox.IsChecked = sub.AutoGroupNodes;
         FetchProxyCombo.SelectedValue = sub.FetchProxyId ?? Guid.Empty;
-        SubmitButton.Content = "保存并更新";
+        SubmitButton.Content = UiLocalizationManager.GetString("Str_Sub_SaveAndUpdate", "保存并更新");
         CancelEditButton.Visibility = Visibility.Visible;
         FeedbackBorder.Visibility = Visibility.Collapsed;
     }
@@ -140,27 +140,29 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         if ((sender as FrameworkElement)?.DataContext is not ProxySubscription sub) return;
         System.Windows.MessageBoxResult result = System.Windows.MessageBox.Show(
             this,
-            $"是否同时删除订阅「{sub.Name}」导入的节点？\n选择“是”删除订阅及关联节点；选择“否”仅删除订阅并保留节点；选择“取消”放弃操作。",
-            "删除订阅",
+            AppLocalization.T(
+                $"是否同时删除订阅「{sub.Name}」导入的节点？\n选择“是”删除订阅及关联节点；选择“否”仅删除订阅并保留节点；选择“取消”放弃操作。",
+                $"Also delete nodes imported from \"{sub.Name}\"?\nYes: delete subscription and nodes; No: keep nodes; Cancel: abort."),
+            AppLocalization.T("删除订阅", "Delete Subscription"),
             System.Windows.MessageBoxButton.YesNoCancel,
             MessageBoxImage.Question);
 
         if (result == System.Windows.MessageBoxResult.Cancel) return;
         if (ReferenceEquals(_editing, sub)) ResetForm();
         _viewModel.DeleteSubscription(sub, removeNodes: result == System.Windows.MessageBoxResult.Yes);
-        ShowFeedback($"已删除订阅「{sub.Name}」", isError: false);
+        ShowFeedback(AppLocalization.T($"已删除订阅「{sub.Name}」", $"Deleted subscription \"{sub.Name}\""), isError: false);
     }
 
     private void ResetForm()
     {
         _editing = null;
-        FormHeaderText.Text = "添加订阅链接";
+        FormHeaderText.Text = UiLocalizationManager.GetString("Str_Sub_AddHeader", "添加订阅链接");
         UrlBox.Clear();
         NameBox.Clear();
         GroupCombo.Text = string.Empty;
         AutoGroupCheckBox.IsChecked = true;
         FetchProxyCombo.SelectedValue = Guid.Empty;
-        SubmitButton.Content = "添加并拉取订阅";
+        SubmitButton.Content = UiLocalizationManager.GetString("Str_Sub_AddAndFetch", "添加并拉取订阅");
         CancelEditButton.Visibility = Visibility.Collapsed;
         GroupCombo.ItemsSource = _viewModel.GetExistingProxyGroupNames();
     }

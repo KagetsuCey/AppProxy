@@ -17,6 +17,7 @@ internal static class Program
     [STAThread]
     private static async Task<int> Main(string[] args)
     {
+        AppLocalization.SetLanguage(AppLocalization.LanguageAuto);
         bool directShortcutMode = false;
         try
         {
@@ -51,12 +52,13 @@ internal static class Program
                 directShortcutMode = true;
                 if (!Guid.TryParse(launchAppIdRaw.Trim(), out Guid appId))
                 {
-                    ReportError("无效的应用快捷方式参数 (--launch-app-id)。", directShortcutMode);
+                    ReportError(AppLocalization.T("无效的应用快捷方式参数 (--launch-app-id)。", "Invalid application shortcut argument (--launch-app-id)."), directShortcutMode);
                     return 2;
                 }
 
                 var configService = new ConfigService();
                 AppConfig cfg = configService.Load();
+                AppLocalization.SetLanguage(cfg.Language);
                 BrowserAccountMigrationResult migration = BrowserAccountMigrationService.MigrateIfNeeded(cfg);
                 if (migration.ConfigModified)
                 {
@@ -67,7 +69,9 @@ internal static class Program
                 if (app is null)
                 {
                     ReportError(
-                        $"未在配置文件 ({configService.ConfigPath}) 中找到对应的应用配置（ID: {appId:D}）。\n请打开 AppProxy 重新为该应用创建桌面快捷方式。",
+                        AppLocalization.T(
+                            $"未在配置文件 ({configService.ConfigPath}) 中找到对应的应用配置（ID: {appId:D}）。\n请打开 AppProxy 重新为该应用创建桌面快捷方式。",
+                            $"Application profile (ID: {appId:D}) was not found in {configService.ConfigPath}.\nOpen AppProxy and recreate its desktop shortcut."),
                         directShortcutMode);
                     return 2;
                 }
@@ -77,7 +81,7 @@ internal static class Program
                 {
                     if (!Guid.TryParse(launchAccountIdRaw.Trim(), out Guid accountId))
                     {
-                        ReportError("无效的浏览器账户快捷方式参数 (--account-id)。", directShortcutMode);
+                        ReportError(AppLocalization.T("无效的浏览器账户快捷方式参数 (--account-id)。", "Invalid browser account shortcut argument (--account-id)."), directShortcutMode);
                         return 2;
                     }
 
@@ -85,7 +89,9 @@ internal static class Program
                     if (account is null)
                     {
                         ReportError(
-                            $"未在应用「{app.Name}」的配置中找到对应的浏览器账户（ID: {accountId:D}）。\n请打开 AppProxy 重新创建该账户的桌面快捷方式。",
+                            AppLocalization.T(
+                                $"未在应用「{app.Name}」的配置中找到对应的浏览器账户（ID: {accountId:D}）。\n请打开 AppProxy 重新创建该账户的桌面快捷方式。",
+                                $"Browser account (ID: {accountId:D}) was not found under \"{app.Name}\".\nOpen AppProxy and recreate this account's desktop shortcut."),
                             directShortcutMode);
                         return 2;
                     }
@@ -98,8 +104,12 @@ internal static class Program
                             BrowserAccountMigrationService.DefaultMigratedAccountName,
                             StringComparison.OrdinalIgnoreCase));
                     string msg = hasMigratedAccount1
-                        ? $"浏览器应用「{app.Name}」已不再支持直接启动（原配置已迁移至账户「{BrowserAccountMigrationService.DefaultMigratedAccountName}」）。\n请打开 AppProxy 为目标账户重新创建桌面快捷方式。"
-                        : $"浏览器应用「{app.Name}」不支持直接启动，请先在 AppProxy 中添加浏览器账户并为其创建桌面快捷方式。";
+                        ? AppLocalization.T(
+                            $"浏览器应用「{app.Name}」已不再支持直接启动（原配置已迁移至账户「{BrowserAccountMigrationService.DefaultMigratedAccountName}」）。\n请打开 AppProxy 为目标账户重新创建桌面快捷方式。",
+                            $"Browser app \"{app.Name}\" can no longer be launched directly (migrated to \"{BrowserAccountMigrationService.DefaultMigratedAccountName}\").\nOpen AppProxy and recreate the account shortcut.")
+                        : AppLocalization.T(
+                            $"浏览器应用「{app.Name}」不支持直接启动，请先在 AppProxy 中添加浏览器账户并为其创建桌面快捷方式。",
+                            $"Browser app \"{app.Name}\" cannot be launched directly. Add a browser account in AppProxy and create a shortcut for it.");
                     ReportError(msg, directShortcutMode);
                     return 2;
                 }
@@ -144,6 +154,11 @@ internal static class Program
                 return 2;
             }
 
+            if (!string.IsNullOrWhiteSpace(request.Language))
+            {
+                AppLocalization.SetLanguage(request.Language);
+            }
+
             using var host = new BridgeDaemonHost(request);
             return await host.RunAsync(response =>
             {
@@ -153,7 +168,7 @@ internal static class Program
                 }
                 else if (!response.Ok)
                 {
-                    ShowErrorDialog(response.Error ?? "启动代理失败。");
+                    ShowErrorDialog(response.Error ?? AppLocalization.T("启动代理失败。", "Failed to launch with proxy."));
                 }
             });
         }
@@ -203,7 +218,7 @@ internal static class Program
     {
         try
         {
-            MessageBoxW(IntPtr.Zero, message, "AppProxy 启动代理失败", MB_OK | MB_ICONERROR);
+            MessageBoxW(IntPtr.Zero, message, AppLocalization.T("AppProxy 启动代理失败", "AppProxy Launch Failed"), MB_OK | MB_ICONERROR);
         }
         catch
         {

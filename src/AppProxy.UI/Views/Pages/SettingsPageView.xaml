@@ -7,8 +7,8 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
             <StackPanel MaxWidth="980" HorizontalAlignment="Stretch">
                 <StackPanel Margin="0,0,0,14">
-                    <TextBlock Text="系统设置" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
-                    <TextBlock Text="个性化界面主题、配置测速探测目标、物理出口隔离策略、托管 Xray-core 内核与便携运行环境"
+                    <TextBlock Text="{DynamicResource Str_Settings_Title}" Style="{StaticResource PageTitleTextStyle}" VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource Str_Settings_Subtitle}"
                                Style="{StaticResource PageSubtitleTextStyle}" />
                 </StackPanel>
 
@@ -31,8 +31,8 @@
                             <ui:SymbolIcon Symbol="Options24" FontSize="19" Foreground="{DynamicResource SemanticPurpleBrush}" />
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                            <TextBlock Text="深色外观主题" FontSize="15" FontWeight="SemiBold" />
-                            <TextBlock Text="切换 Windows 11 Fluent 深色 / 浅色界面主题与语义徽章配色"
+                            <TextBlock Text="{DynamicResource Str_Settings_DarkThemeTitle}" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="{DynamicResource Str_Settings_DarkThemeDesc}"
                                        FontSize="12"
                                        Margin="0,2,0,0"
                                        TextWrapping="Wrap"
@@ -41,6 +41,43 @@
                         <ui:ToggleSwitch Grid.Column="2"
                                          IsChecked="{Binding IsDarkTheme, Mode=TwoWay}"
                                          VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- Language Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="38"
+                                Height="38"
+                                CornerRadius="9"
+                                Margin="0,0,14,0"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
+                                Background="{DynamicResource SemanticInfoBgBrush}">
+                            <ui:SymbolIcon Symbol="Globe24" FontSize="19" Foreground="{DynamicResource SemanticInfoBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="{DynamicResource Str_Settings_LanguageTitle}" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="{DynamicResource Str_Settings_LanguageDesc}"
+                                       FontSize="12"
+                                       Margin="0,2,0,0"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <ComboBox x:Name="LanguageSelector"
+                                  Grid.Column="2"
+                                  Width="210"
+                                  VerticalAlignment="Center"
+                                  ItemsSource="{Binding LanguageChoices}"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="Code"
+                                  SelectedValue="{Binding AppLanguage, Mode=TwoWay}" />
                     </Grid>
                 </Border>
 
@@ -58,8 +95,8 @@
                                 <ui:SymbolIcon Symbol="Globe24" FontSize="19" Foreground="{DynamicResource SemanticInfoBrush}" />
                             </Border>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="代理测速目标" FontSize="15" FontWeight="SemiBold" />
-                                <TextBlock Text="用于评估代理节点 TCP + 隧道握手真实延迟的探测目标主机与端口"
+                                <TextBlock Text="{DynamicResource Str_Settings_ProbeTitle}" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_ProbeDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -81,7 +118,7 @@
                                         Text="{Binding TestProbePort, UpdateSourceTrigger=LostFocus}"
                                         PlaceholderText="80" />
                             <ui:Button Grid.Column="4"
-                                       Content="保存设置"
+                                       Content="{DynamicResource Str_Settings_SaveBtn}"
                                        Appearance="Primary"
                                        Command="{Binding SaveConfigurationCommand}" />
                         </Grid>
@@ -109,7 +146,7 @@
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="全局 TUN 网卡隔离 (防双重代理)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str_Settings_TunTitle}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     <Border Margin="6,0,0,0"
                                             VerticalAlignment="Center"
                                             Background="{DynamicResource SemanticWarningBgBrush}"
@@ -124,10 +161,10 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="检测到活跃 TUN" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SemanticWarningBrush}" />
+                                        <TextBlock Text="{DynamicResource Str_Settings_TunDetected}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SemanticWarningBrush}" />
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="连接上游代理与节点测速时自动绕过 v2rayN / Clash 等全局 TUN 虚拟网卡，并在网线拔插或切换 Wi-Fi 时自动故障转移"
+                                <TextBlock Text="{DynamicResource Str_Settings_TunDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"
                                            TextWrapping="Wrap"
@@ -151,7 +188,7 @@
                                       SelectedValue="{Binding PreferredOutboundInterface, Mode=TwoWay}"
                                       IsEnabled="{Binding BypassGlobalTun}" />
                             <ui:Button Grid.Column="2"
-                                       Content="刷新网卡"
+                                       Content="{DynamicResource Str_Settings_RefreshNic}"
                                        Icon="{ui:SymbolIcon ArrowSync24}"
                                        Appearance="Secondary"
                                        Command="{Binding RefreshOutboundInterfacesCommand}" />
@@ -238,7 +275,7 @@
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="Xray-core 托管内核 (可选 · 支持 VLESS / Trojan / VMess / SS)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str_Settings_XrayTitle}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     <Border Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
                                         <Border.Style>
                                             <Style TargetType="Border">
@@ -273,7 +310,7 @@
                                         </TextBlock>
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="未配置时仅开放原生 SOCKS5 / HTTP / HTTPS；配置或一键下载 xray.exe 后可解锁 VLESS (REALITY / TLS)、Trojan、VMess 与 Shadowsocks (SS-2022) 节点并继承全局 TUN 绕过"
+                                <TextBlock Text="{DynamicResource Str_Settings_XrayDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"
                                            TextWrapping="Wrap"
@@ -291,14 +328,14 @@
                             </Grid.ColumnDefinitions>
                             <ui:TextBox Grid.Column="0"
                                         Text="{Binding XrayCorePath, UpdateSourceTrigger=LostFocus}"
-                                        PlaceholderText="留空自动探测 data\cores\xray.exe，或点击右侧浏览指定路径" />
+                                        PlaceholderText="{DynamicResource Str_Settings_XrayPathPlaceholder}" />
                             <ui:Button Grid.Column="2"
-                                       Content="浏览..."
+                                       Content="{DynamicResource Str_Common_Browse}"
                                        Icon="{ui:SymbolIcon FolderOpen24}"
                                        Appearance="Secondary"
                                        Click="OnBrowseXrayCoreClick" />
                             <ui:Button Grid.Column="4"
-                                       Content="清除"
+                                       Content="{DynamicResource Str_Common_Clear}"
                                        Appearance="Secondary"
                                        Command="{Binding ClearXrayCorePathCommand}" />
                         </Grid>
@@ -309,18 +346,18 @@
                                 <ColumnDefinition Width="10" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="下载代理"
+                            <TextBlock Text="{DynamicResource Str_Settings_DownloadProxy}"
                                        VerticalAlignment="Center"
                                        FontSize="12.5"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ComboBox x:Name="XrayDownloadProxySelector"
                                       Grid.Column="2"
-                                      AutomationProperties.Name="下载代理"
+                                      AutomationProperties.Name="{DynamicResource Str_Settings_DownloadProxy}"
                                       ItemsSource="{Binding XrayDownloadProxyChoices}"
                                       DisplayMemberPath="DisplayName"
                                       SelectedValuePath="Id"
                                       SelectedValue="{Binding XrayDownloadProxyId, Mode=TwoWay}"
-                                      ToolTip="可选直连或已有代理节点下载 Xray-core；安装后还可使用 VLESS / Trojan / VMess / SS 节点更新。">
+                                      ToolTip="{DynamicResource Str_Settings_DownloadProxyTip}">
                                 <ComboBox.Style>
                                     <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
                                         <Style.Triggers>
@@ -339,12 +376,12 @@
                                        Command="{Binding DownloadXrayCoreCommand}">
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
-                                        <Setter Property="Content" Value="一键下载 Xray-core" />
+                                        <Setter Property="Content" Value="{DynamicResource Str_Settings_DownloadXray}" />
                                         <Setter Property="Appearance" Value="Primary" />
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsXrayCoreAvailable}" Value="True">
-                                                <Setter Property="Content" Value="更新 Xray-core" />
+                                                <Setter Property="Content" Value="{DynamicResource Str_Settings_UpdateXray}" />
                                                 <Setter Property="Appearance" Value="Secondary" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
@@ -354,7 +391,7 @@
                                     </Style>
                                 </ui:Button.Style>
                             </ui:Button>
-                            <ui:Button Content="取消下载"
+                            <ui:Button Content="{DynamicResource Str_Settings_CancelDownload}"
                                        Appearance="Secondary"
                                        Margin="0,0,8,4"
                                        Command="{Binding CancelDownloadXrayCoreCommand}">
@@ -369,12 +406,12 @@
                                     </Style>
                                 </ui:Button.Style>
                             </ui:Button>
-                            <ui:Button Content="检测状态"
+                            <ui:Button Content="{DynamicResource Str_Settings_CheckStatus}"
                                        Icon="{ui:SymbolIcon ArrowSync24}"
                                        Appearance="Secondary"
                                        Margin="0,0,8,4"
                                        Command="{Binding RefreshXrayCoreStatusCommand}" />
-                            <ui:Button Content="打开内核目录"
+                            <ui:Button Content="{DynamicResource Str_Settings_OpenCoreDir}"
                                        Icon="{ui:SymbolIcon FolderOpen24}"
                                        Appearance="Secondary"
                                        Margin="0,0,0,4"
@@ -484,20 +521,20 @@
                                 <ui:SymbolIcon Symbol="FolderOpen24" FontSize="19" Foreground="{DynamicResource SemanticTealBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="应用数据与配置文件位置" FontSize="15" FontWeight="SemiBold" />
-                                <TextBlock Text="配置 (config.json)、浏览器隔离 (profiles\)、日志 (logs\) 与托管内核 (cores\) 均保存在程序相对目录 data\ 下"
+                                <TextBlock Text="{DynamicResource Str_Settings_DataTitle}" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_DataDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:Button Content="打开数据目录"
+                                <ui:Button Content="{DynamicResource Str_Settings_OpenDataDir}"
                                            Icon="{ui:SymbolIcon FolderOpen24}"
                                            Appearance="Secondary"
                                            Margin="0,0,8,0"
                                            Command="{Binding OpenDataDirectoryCommand}" />
-                                <ui:Button Content="复制路径"
+                                <ui:Button Content="{DynamicResource Str_Settings_CopyPath}"
                                            Icon="{ui:SymbolIcon Copy24}"
                                            Appearance="Secondary"
                                            Command="{Binding CopyConfigFilePathCommand}" />

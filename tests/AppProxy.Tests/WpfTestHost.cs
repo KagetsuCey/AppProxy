@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using AppProxy.Core.Services;
 using AppProxy.UI.Services;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Markup;
@@ -37,6 +39,8 @@ internal static class WpfTestHost
                 {
                     Source = new Uri("pack://application:,,,/AppProxy.UI;component/Themes/AppStyles.xaml")
                 });
+                AppLocalization.TestCultureOverride = new CultureInfo("zh-CN");
+                UiLocalizationManager.ApplyLanguage(AppLocalization.LanguageZhCn);
                 ThemeTokenHelper.ApplySemanticTokens(isDark: true);
 
                 ready.SetResult(dispatcher);

@@ -156,7 +156,7 @@ public static class BrowserAccountMigrationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            warnings.Add($"无法创建迁移目标目录 {targetDir}: {ex.Message}");
+            warnings.Add(AppLocalization.T($"无法创建迁移目标目录 {targetDir}: {ex.Message}", $"Could not create migration folder {targetDir}: {ex.Message}"));
             return 0;
         }
 
@@ -191,7 +191,7 @@ public static class BrowserAccountMigrationService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                warnings.Add($"未能移动 {sourceEntry} -> {destinationEntry}: {ex.Message}");
+                warnings.Add(AppLocalization.T($"未能移动 {sourceEntry} -> {destinationEntry}: {ex.Message}", $"Could not move {sourceEntry} -> {destinationEntry}: {ex.Message}"));
             }
         }
 

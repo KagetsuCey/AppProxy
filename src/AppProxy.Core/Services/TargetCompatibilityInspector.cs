@@ -71,8 +71,12 @@ public static class TargetCompatibilityInspector
             return new TargetCompatibilityResult(
                 TargetCompatibilitySeverity.Blocked,
                 TargetCompatibilityKind.StoreAppContainer,
-                "Microsoft Store / UWP 应用受 AppContainer 沙盒保护，不支持用户态代理注入",
-                "Windows Store（WindowsApps）沙盒应用会拦截用户态 DLL 注入。请改用软件官网提供的传统桌面独立安装包（.exe / .msi）版本。");
+                AppLocalization.T(
+                    "Microsoft Store / UWP 应用受 AppContainer 沙盒保护，不支持用户态代理注入",
+                    "Microsoft Store / UWP apps run in an AppContainer sandbox and do not support user-mode injection"),
+                AppLocalization.T(
+                    "Windows Store（WindowsApps）沙盒应用会拦截用户态 DLL 注入。请改用软件官网提供的传统桌面独立安装包（.exe / .msi）版本。",
+                    "Windows Store (WindowsApps) sandboxed apps block user-mode DLL injection. Use the standalone desktop installer (.exe / .msi) instead."));
         }
 
         string fileName = Path.GetFileName(normalized);
@@ -81,8 +85,12 @@ public static class TargetCompatibilityInspector
             return new TargetCompatibilityResult(
                 TargetCompatibilitySeverity.Blocked,
                 TargetCompatibilityKind.ProtectedSystemBinary,
-                $"系统受保护进程（{fileName}）运行在 PPL 保护级别下，禁止注入",
-                "Windows Protected Process Light (PPL) 安全机制会拦截任何用户态注入，请勿将系统安全/核心进程作为代理注入目标。");
+                AppLocalization.T(
+                    $"系统受保护进程（{fileName}）运行在 PPL 保护级别下，禁止注入",
+                    $"Protected system process ({fileName}) runs under PPL and blocks injection"),
+                AppLocalization.T(
+                    "Windows Protected Process Light (PPL) 安全机制会拦截任何用户态注入，请勿将系统安全/核心进程作为代理注入目标。",
+                    "Windows Protected Process Light (PPL) blocks user-mode injection. Do not target protected system processes."));
         }
 
         if (!File.Exists(trimmed))
@@ -90,8 +98,8 @@ public static class TargetCompatibilityInspector
             return new TargetCompatibilityResult(
                 TargetCompatibilitySeverity.Warning,
                 TargetCompatibilityKind.MissingFile,
-                "未找到目标可执行文件",
-                $"路径不存在: {trimmed}");
+                AppLocalization.T("未找到目标可执行文件", "Target executable not found"),
+                AppLocalization.T($"路径不存在: {trimmed}", $"Path does not exist: {trimmed}"));
         }
 
         if (HasElevationManifest(trimmed, out string level))
@@ -102,8 +110,10 @@ public static class TargetCompatibilityInspector
                 return new TargetCompatibilityResult(
                     TargetCompatibilitySeverity.Warning,
                     TargetCompatibilityKind.RequiresElevation,
-                    $"目标应用需要管理员权限（{level}）",
-                    "当前 AppProxy 未以管理员身份运行，直接启动可能触发 ERROR_ELEVATION_REQUIRED (740) 或无法注入。请右键「以管理员身份运行」AppProxy 后再启动该应用。");
+                    AppLocalization.T($"目标应用需要管理员权限（{level}）", $"Target app requires administrator privileges ({level})"),
+                    AppLocalization.T(
+                        "当前 AppProxy 未以管理员身份运行，直接启动可能触发 ERROR_ELEVATION_REQUIRED (740) 或无法注入。请右键「以管理员身份运行」AppProxy 后再启动该应用。",
+                        "AppProxy is not running as administrator; launching may fail with ERROR_ELEVATION_REQUIRED (740) or fail to inject. Restart AppProxy as administrator."));
             }
         }
 
@@ -124,22 +134,30 @@ public static class TargetCompatibilityInspector
 
         if (string.Equals(errorCode, "ELEVATION_REQUIRED", StringComparison.OrdinalIgnoreCase) || win32Error == 740)
         {
-            return $"目标应用「{Path.GetFileName(exePath)}」需要管理员权限（Win32 error 740）。请退出后以管理员身份运行 AppProxy，再重新启动该应用。\n\n详细信息: {trimmedRaw}";
+            return AppLocalization.T(
+                $"目标应用「{Path.GetFileName(exePath)}」需要管理员权限（Win32 error 740）。请退出后以管理员身份运行 AppProxy，再重新启动该应用。\n\n详细信息: {trimmedRaw}",
+                $"Target app \"{Path.GetFileName(exePath)}\" requires administrator privileges (Win32 error 740). Restart AppProxy as administrator and try again.\n\nDetails: {trimmedRaw}");
         }
 
         if (string.Equals(errorCode, "PPL_PROTECTED", StringComparison.OrdinalIgnoreCase))
         {
-            return $"目标应用「{Path.GetFileName(exePath)}」处于 Windows PPL（Protected Process Light）受保护状态，系统禁止用户态 DLL 注入。\n\n详细信息: {trimmedRaw}";
+            return AppLocalization.T(
+                $"目标应用「{Path.GetFileName(exePath)}」处于 Windows PPL（Protected Process Light）受保护状态，系统禁止用户态 DLL 注入。\n\n详细信息: {trimmedRaw}",
+                $"Target app \"{Path.GetFileName(exePath)}\" is protected by Windows PPL (Protected Process Light), which blocks user-mode DLL injection.\n\nDetails: {trimmedRaw}");
         }
 
         if (string.Equals(errorCode, "APPCONTAINER_BLOCKED", StringComparison.OrdinalIgnoreCase))
         {
-            return $"目标应用「{Path.GetFileName(exePath)}」运行在 UWP / AppContainer 沙盒中，请改用官网独立桌面安装包版本。\n\n详细信息: {trimmedRaw}";
+            return AppLocalization.T(
+                $"目标应用「{Path.GetFileName(exePath)}」运行在 UWP / AppContainer 沙盒中，请改用官网独立桌面安装包版本。\n\n详细信息: {trimmedRaw}",
+                $"Target app \"{Path.GetFileName(exePath)}\" runs inside a UWP / AppContainer sandbox. Use the standalone desktop installer instead.\n\nDetails: {trimmedRaw}");
         }
 
         if (string.Equals(errorCode, "ACCESS_DENIED", StringComparison.OrdinalIgnoreCase) || win32Error == 5)
         {
-            return $"访问目标进程「{Path.GetFileName(exePath)}」被拒绝（Win32 error 5）。目标进程可能启用了更高等级权限、PPL 保护或被安全软件拦截；可尝试以管理员身份运行 AppProxy，或将程序目录加入安全软件白名单。\n\n详细信息: {trimmedRaw}";
+            return AppLocalization.T(
+                $"访问目标进程「{Path.GetFileName(exePath)}」被拒绝（Win32 error 5）。目标进程可能启用了更高等级权限、PPL 保护或被安全软件拦截；可尝试以管理员身份运行 AppProxy，或将程序目录加入安全软件白名单。\n\n详细信息: {trimmedRaw}",
+                $"Access denied to target process \"{Path.GetFileName(exePath)}\" (Win32 error 5). Try running AppProxy as administrator or allowlisting the folder in your antivirus.\n\nDetails: {trimmedRaw}");
         }
 
         return $"Launch injection failed: {trimmedRaw}";

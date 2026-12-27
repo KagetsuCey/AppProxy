@@ -28,7 +28,9 @@ public partial class ProxyGroupInputDialog : FluentWindow
         string groupName = ProxyAutoGrouper.NormalizeGroupName(GroupCombo.Text);
         if (groupName.Length == 0)
         {
-            ValidationTextBlock.Text = $"请输入分组名称，且名称不能为「{ProxyProfile.UngroupedDisplayName}」。";
+            ValidationTextBlock.Text = AppLocalization.T(
+                $"请输入分组名称，且名称不能为「{ProxyProfile.UngroupedDisplayName}」。",
+                $"Please enter a group name (cannot be \"{ProxyProfile.UngroupedDisplayName}\").");
             ValidationTextBlock.Visibility = Visibility.Visible;
             GroupCombo.Focus();
             return;

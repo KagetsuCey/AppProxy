@@ -28,7 +28,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            ReportFatalException("AppProxy 启动初始化失败", ex);
+            ReportFatalException(AppLocalization.T("AppProxy 启动初始化失败", "AppProxy failed to initialize"), ex);
             Shutdown(1);
         }
     }
@@ -79,7 +79,9 @@ public partial class App : Application
         }
 
         ReportFatalException(
-            hasVisibleWindow ? "AppProxy 运行时发生未处理异常" : "AppProxy 启动阶段发生未处理异常",
+            hasVisibleWindow
+                ? AppLocalization.T("AppProxy 运行时发生未处理异常", "Unhandled exception in AppProxy")
+                : AppLocalization.T("AppProxy 启动阶段发生未处理异常", "Unhandled startup exception in AppProxy"),
             e.Exception);
 
         e.Handled = true;
@@ -93,7 +95,7 @@ public partial class App : Application
     {
         if (e.ExceptionObject is Exception ex)
         {
-            ReportFatalException("AppProxy 发生致命异常", ex);
+            ReportFatalException(AppLocalization.T("AppProxy 发生致命异常", "Fatal exception in AppProxy"), ex);
         }
     }
 
@@ -106,12 +108,14 @@ public partial class App : Application
         }
 
         string details = logPath is not null
-            ? $"{title}：\n\n{ex.GetType().Name}: {ex.Message}\n\n完整错误日志已写入：\n{logPath}"
-            : $"{title}：\n\n{ex}";
+            ? AppLocalization.T(
+                $"{title}：\n\n{ex.GetType().Name}: {ex.Message}\n\n完整错误日志已写入：\n{logPath}",
+                $"{title}:\n\n{ex.GetType().Name}: {ex.Message}\n\nFull error log written to:\n{logPath}")
+            : $"{title}:\n\n{ex}";
 
         try
         {
-            System.Windows.MessageBox.Show(details, "AppProxy 错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            System.Windows.MessageBox.Show(details, AppLocalization.T("AppProxy 错误", "AppProxy Error"), MessageBoxButton.OK, MessageBoxImage.Error);
         }
         catch
         {

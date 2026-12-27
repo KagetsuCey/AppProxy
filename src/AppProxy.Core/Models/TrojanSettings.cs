@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AppProxy.Core.Services;
 
 namespace AppProxy.Core.Models;
 
@@ -53,7 +54,7 @@ public sealed class TrojanSettings
     {
         if (string.IsNullOrWhiteSpace(Password))
         {
-            error = "Trojan 节点缺少密码 (password)";
+            error = AppLocalization.T("Trojan 节点缺少密码 (password)", "Trojan node is missing password");
             return false;
         }
 
@@ -61,13 +62,13 @@ public sealed class TrojanSettings
         {
             if (string.IsNullOrWhiteSpace(PublicKey))
             {
-                error = "Trojan REALITY 节点缺少 PublicKey (pbk)";
+                error = AppLocalization.T("Trojan REALITY 节点缺少 PublicKey (pbk)", "Trojan REALITY node is missing PublicKey (pbk)");
                 return false;
             }
 
             if (string.IsNullOrWhiteSpace(Sni))
             {
-                error = "Trojan REALITY 节点缺少 SNI (serverName)";
+                error = AppLocalization.T("Trojan REALITY 节点缺少 SNI (serverName)", "Trojan REALITY node is missing SNI (serverName)");
                 return false;
             }
         }

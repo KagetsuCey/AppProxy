@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using AppProxy.Core.Services;
 
 namespace AppProxy.UI.Views.Pages;
 
@@ -14,8 +15,10 @@ public partial class SettingsPageView : UserControl
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "选择 Xray-core 可执行文件 (xray.exe)",
-            Filter = "xray.exe|xray.exe|可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*"
+            Title = AppLocalization.T("选择 Xray-core 可执行文件 (xray.exe)", "Select Xray-core executable (xray.exe)"),
+            Filter = AppLocalization.T(
+                "xray.exe|xray.exe|可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+                "xray.exe|xray.exe|Executables (*.exe)|*.exe|All Files (*.*)|*.*")
         };
         Window? owner = Window.GetWindow(this);
         bool? picked = owner is not null ? dlg.ShowDialog(owner) : dlg.ShowDialog();

@@ -334,7 +334,9 @@ public class ProxyGroupingTests
 
                     Assert.Equal(2, expanders.Count);
                     var alpha = Assert.Single(expanders, item => item.Header is CollectionViewGroup { Name: "Alpha", ItemCount: 2 });
-                    var unnamed = Assert.Single(expanders, item => item.Header is CollectionViewGroup { Name: ProxyProfile.UngroupedDisplayName, ItemCount: 1 });
+                    var unnamed = Assert.Single(expanders, item =>
+                        item.Header is CollectionViewGroup { ItemCount: 1 } group &&
+                        string.Equals(group.Name as string, ProxyProfile.UngroupedDisplayName, StringComparison.Ordinal));
                     Assert.Contains(VisualDescendants(alpha).OfType<TextBlock>(), text => text.IsVisible && text.Text == "Alpha");
                     Assert.Contains(VisualDescendants(alpha).OfType<TextBlock>(),
                         text => text.IsVisible && text.ActualWidth > 0 && text.Text == "2 个节点");

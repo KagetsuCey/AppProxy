@@ -38,12 +38,18 @@ public partial class ProxyEditDialog : FluentWindow
             ProtocolCombo.Items.Remove(TrojanProtocolItem);
             ProtocolCombo.Items.Remove(VmessProtocolItem);
             ProtocolCombo.Items.Remove(ShadowsocksProtocolItem);
-            QuickFillHintText.Text = "支持 socks5:// · http(s):// · host:port:user:pass · user:pass@host:port · 单节点 JSON（配置 Xray-core 后解锁 vless/trojan/vmess/ss）";
+            QuickFillHintText.Text = AppLocalization.T(
+                "支持 socks5:// · http(s):// · host:port:user:pass · user:pass@host:port · 单节点 JSON（配置 Xray-core 后解锁 vless/trojan/vmess/ss）",
+                "Supports socks5:// · http(s):// · host:port:user:pass · user:pass@host:port · Single-node JSON (configure Xray-core to unlock vless/trojan/vmess/ss)");
         }
         else
         {
-            BannerSubtitleText.Text = "支持 SOCKS5、HTTP(S) 与 Xray-core（VLESS / Trojan / VMess / Shadowsocks）隧道转发";
-            QuickFillHintText.Text = "支持 socks5:// · http(s):// · vless:// · trojan:// · vmess:// · ss:// · host:port:user:pass · 单节点 JSON";
+            BannerSubtitleText.Text = AppLocalization.T(
+                "支持 SOCKS5、HTTP(S) 与 Xray-core（VLESS / Trojan / VMess / Shadowsocks）隧道转发",
+                "Supports SOCKS5, HTTP(S), and Xray-core (VLESS / Trojan / VMess / Shadowsocks) tunnels");
+            QuickFillHintText.Text = AppLocalization.T(
+                "支持 socks5:// · http(s):// · vless:// · trojan:// · vmess:// · ss:// · host:port:user:pass · 单节点 JSON",
+                "Supports socks5:// · http(s):// · vless:// · trojan:// · vmess:// · ss:// · host:port:user:pass · Single-node JSON");
         }
 
         if (ResultProxy.RequiresXrayCore && !_xrayAvailable)
@@ -53,9 +59,9 @@ public partial class ProxyEditDialog : FluentWindow
 
         if (isCloneMode)
         {
-            Title = "克隆代理节点";
-            DialogTitleBar.Title = "克隆代理节点";
-            BannerTitleText.Text = "基于已有节点克隆新配置";
+            Title = AppLocalization.T("克隆代理节点", "Clone Proxy Node");
+            DialogTitleBar.Title = AppLocalization.T("克隆代理节点", "Clone Proxy Node");
+            BannerTitleText.Text = AppLocalization.T("基于已有节点克隆新配置", "Create a new node cloned from an existing one");
         }
 
         PopulateFieldsFromProfile(ResultProxy);
@@ -232,10 +238,10 @@ public partial class ProxyEditDialog : FluentWindow
         if (!isXrayStream) return;
 
         XrayPanelHeaderText.Text = isTrojan
-            ? "Trojan / 传输安全参数"
+            ? AppLocalization.T("Trojan / 传输安全参数", "Trojan / Transport & Security")
             : isVmess
-                ? "VMess / 传输安全参数"
-                : "VLESS / 传输安全参数";
+                ? AppLocalization.T("VMess / 传输安全参数", "VMess / Transport & Security")
+                : AppLocalization.T("VLESS / 传输安全参数", "VLESS / Transport & Security");
 
         VlessIdentityPanel.Visibility = isVless ? Visibility.Visible : Visibility.Collapsed;
         VlessFlowEncryptionRow.Visibility = isVless ? Visibility.Visible : Visibility.Collapsed;
@@ -282,14 +288,14 @@ public partial class ProxyEditDialog : FluentWindow
     {
         if (!ClipboardHelper.TryGetText(out string raw, out string? error))
         {
-            ShowQuickFillFeedback($"读取剪贴板失败: {error}", isError: true);
+            ShowQuickFillFeedback(AppLocalization.T($"读取剪贴板失败: {error}", $"Failed to read clipboard: {error}"), isError: true);
             return;
         }
 
         string trimmed = raw.Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
-            ShowQuickFillFeedback("剪贴板中没有文本内容，请先复制代理链接。", isError: true);
+            ShowQuickFillFeedback(AppLocalization.T("剪贴板中没有文本内容，请先复制代理链接。", "Clipboard has no text. Copy a proxy link first."), isError: true);
             return;
         }
 
@@ -304,7 +310,7 @@ public partial class ProxyEditDialog : FluentWindow
         {
             if (!fromAutoPaste)
             {
-                ShowQuickFillFeedback("请先粘贴或输入单个代理链接。", isError: true);
+                ShowQuickFillFeedback(AppLocalization.T("请先粘贴或输入单个代理链接。", "Paste or enter a single proxy link first."), isError: true);
             }
             else if (QuickFillFeedbackBorder is not null)
             {
@@ -334,8 +340,12 @@ public partial class ProxyEditDialog : FluentWindow
         PopulateFieldsFromProfile(parsed, preserveGroupIfEmpty: true);
 
         string okMsg = totalCount > 1
-            ? $"✓ 已解析第 1 条链接并填充（{parsed.ProtocolDisplay} · {parsed.Host}:{parsed.Port}）；共检测到 {totalCount} 条，多节点请使用「批量导入」"
-            : $"✓ 已自动填充: {parsed.ProtocolDisplay} · {parsed.Name} ({parsed.Host}:{parsed.Port})";
+            ? AppLocalization.T(
+                $"✓ 已解析第 1 条链接并填充（{parsed.ProtocolDisplay} · {parsed.Host}:{parsed.Port}）；共检测到 {totalCount} 条，多节点请使用「批量导入」",
+                $"✓ Parsed link #1 ({parsed.ProtocolDisplay} · {parsed.Host}:{parsed.Port}); detected {totalCount} total — use Batch Import for multiple nodes")
+            : AppLocalization.T(
+                $"✓ 已自动填充: {parsed.ProtocolDisplay} · {parsed.Name} ({parsed.Host}:{parsed.Port})",
+                $"✓ Auto-filled: {parsed.ProtocolDisplay} · {parsed.Name} ({parsed.Host}:{parsed.Port})");
         ShowQuickFillFeedback(okMsg, isError: false);
     }
 
@@ -356,13 +366,23 @@ public partial class ProxyEditDialog : FluentWindow
         string host = HostBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
-            System.Windows.MessageBox.Show(this, "请输入代理服务器地址。", "提示", System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("请输入代理服务器地址。", "Please enter the proxy server address."),
+                AppLocalization.T("提示", "Notice"),
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Information);
             return;
         }
 
         if (!int.TryParse(PortBox.Text.Trim(), out int port) || port < 1 || port > 65535)
         {
-            System.Windows.MessageBox.Show(this, "请输入有效的端口号 (1 - 65535)。", "提示", System.Windows.MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(
+                this,
+                AppLocalization.T("请输入有效的端口号 (1 - 65535)。", "Please enter a valid port number (1 - 65535)."),
+                AppLocalization.T("提示", "Notice"),
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Information);
             return;
         }
 
@@ -399,7 +419,7 @@ public partial class ProxyEditDialog : FluentWindow
 
             if (!newVless.Validate(out string vlessErr))
             {
-                System.Windows.MessageBox.Show(this, vlessErr, "VLESS 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(this, vlessErr, AppLocalization.T("VLESS 参数校验失败", "VLESS Validation Failed"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
         }
@@ -427,7 +447,7 @@ public partial class ProxyEditDialog : FluentWindow
 
             if (!newTrojan.Validate(out string trojanErr))
             {
-                System.Windows.MessageBox.Show(this, trojanErr, "Trojan 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(this, trojanErr, AppLocalization.T("Trojan 参数校验失败", "Trojan Validation Failed"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
         }
@@ -435,7 +455,7 @@ public partial class ProxyEditDialog : FluentWindow
         {
             if (!int.TryParse(string.IsNullOrWhiteSpace(VmessAlterIdBox.Text) ? "0" : VmessAlterIdBox.Text.Trim(), out int alterId) || alterId < 0)
             {
-                System.Windows.MessageBox.Show(this, "AlterId (aid) 必须为非负整数。", "VMess 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(this, AppLocalization.T("AlterId (aid) 必须为非负整数。", "AlterId (aid) must be a non-negative integer."), AppLocalization.T("VMess 参数校验失败", "VMess Validation Failed"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
 
@@ -462,7 +482,7 @@ public partial class ProxyEditDialog : FluentWindow
 
             if (!newVmess.Validate(out string vmessErr))
             {
-                System.Windows.MessageBox.Show(this, vmessErr, "VMess 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(this, vmessErr, AppLocalization.T("VMess 参数校验失败", "VMess Validation Failed"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
         }
@@ -479,7 +499,7 @@ public partial class ProxyEditDialog : FluentWindow
 
             if (!newSs.Validate(out string ssErr))
             {
-                System.Windows.MessageBox.Show(this, ssErr, "Shadowsocks 参数校验失败", System.Windows.MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(this, ssErr, AppLocalization.T("Shadowsocks 参数校验失败", "Shadowsocks Validation Failed"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
         }

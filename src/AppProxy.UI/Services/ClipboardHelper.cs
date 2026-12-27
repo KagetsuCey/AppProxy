@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using AppProxy.Core.Services;
 
 namespace AppProxy.UI.Services;
 
@@ -69,7 +70,7 @@ internal static class ClipboardHelper
         {
             errorMessage = !string.IsNullOrWhiteSpace(win32Error)
                 ? win32Error
-                : (ex.Message ?? "无法访问系统剪贴板");
+                : (ex.Message ?? AppLocalization.T("无法访问系统剪贴板", "Unable to access system clipboard"));
             return false;
         }
     }
@@ -93,7 +94,7 @@ internal static class ClipboardHelper
             text = string.Empty;
             errorMessage = !string.IsNullOrWhiteSpace(win32Error)
                 ? win32Error
-                : (ex.Message ?? "无法读取系统剪贴板");
+                : (ex.Message ?? AppLocalization.T("无法读取系统剪贴板", "Unable to read system clipboard"));
             return false;
         }
     }

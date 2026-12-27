@@ -3,7 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:pages="clr-namespace:AppProxy.UI.Views.Pages"
-                 Title="AppProxy - 应用级代理注入启动器"
+                 Title="{DynamicResource Str_App_WindowTitle}"
                  Width="1240"
                  Height="780"
                  MinWidth="980"
@@ -76,7 +76,7 @@
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="进程级透明代理引擎"
+                                <TextBlock Text="{DynamicResource Str_App_EngineSubtitle}"
                                            FontSize="11"
                                            Margin="0,2,0,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -99,7 +99,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <ui:SymbolIcon Grid.Column="0" Symbol="Apps24" FontSize="17" Margin="0,0,10,0" />
-                                <TextBlock Grid.Column="1" Text="应用管理" VerticalAlignment="Center" FontWeight="Medium" />
+                                <TextBlock Grid.Column="1" Text="{DynamicResource Str_Nav_Apps}" VerticalAlignment="Center" FontWeight="Medium" />
                                 <Border Grid.Column="2"
                                         CornerRadius="10"
                                         Padding="7,1.5"
@@ -120,7 +120,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <ui:SymbolIcon Grid.Column="0" Symbol="Globe24" FontSize="17" Margin="0,0,10,0" />
-                                <TextBlock Grid.Column="1" Text="代理节点" VerticalAlignment="Center" FontWeight="Medium" />
+                                <TextBlock Grid.Column="1" Text="{DynamicResource Str_Nav_Proxies}" VerticalAlignment="Center" FontWeight="Medium" />
                                 <Border Grid.Column="2"
                                         CornerRadius="10"
                                         Padding="7,1.5"
@@ -141,7 +141,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <ui:SymbolIcon Grid.Column="0" Symbol="Pulse24" FontSize="17" Margin="0,0,10,0" />
-                                <TextBlock Grid.Column="1" Text="实时监控" VerticalAlignment="Center" FontWeight="Medium" />
+                                <TextBlock Grid.Column="1" Text="{DynamicResource Str_Nav_Monitor}" VerticalAlignment="Center" FontWeight="Medium" />
                                 <Border Grid.Column="2"
                                         CornerRadius="10"
                                         Padding="7,1.5">
@@ -181,7 +181,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <ui:SymbolIcon Grid.Column="0" Symbol="Settings24" FontSize="17" Margin="0,0,10,0" />
-                                <TextBlock Grid.Column="1" Text="系统设置" VerticalAlignment="Center" FontWeight="Medium" />
+                                <TextBlock Grid.Column="1" Text="{DynamicResource Str_Nav_Settings}" VerticalAlignment="Center" FontWeight="Medium" />
                                 <Ellipse Grid.Column="2"
                                          Width="7"
                                          Height="7"
@@ -233,10 +233,10 @@
                                 <TextBlock FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
-                                            <Setter Property="Text" Value="引擎待命" />
+                                            <Setter Property="Text" Value="{DynamicResource Str_Nav_EngineIdle}" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding HasActiveBridges}" Value="True">
-                                                    <Setter Property="Text" Value="桥接运行中" />
+                                                    <Setter Property="Text" Value="{DynamicResource Str_Nav_EngineRunning}" />
                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -253,13 +253,13 @@
                                 </Grid.ColumnDefinitions>
                                 <Border Grid.Column="0" Style="{StaticResource MiniMetricTileStyle}">
                                     <StackPanel>
-                                        <TextBlock Text="活跃实例" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{DynamicResource Str_Nav_ActiveBridges}" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                         <TextBlock Text="{Binding ActiveBridgesCount}" FontSize="15" FontWeight="Bold" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </Border>
                                 <Border Grid.Column="2" Style="{StaticResource MiniMetricTileStyle}">
                                     <StackPanel>
-                                        <TextBlock Text="活跃连接" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock Text="{DynamicResource Str_Nav_ActiveConnections}" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                         <TextBlock Text="{Binding ActiveConnectionsCount}" FontSize="15" FontWeight="Bold" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </Border>
@@ -373,11 +373,11 @@
                 </Grid>
 
                 <ui:Button Grid.Column="1"
-                           VerticalAlignment="Center" Content="切换主题"
+                           VerticalAlignment="Center" Content="{DynamicResource Str_Nav_SwitchTheme}"
                            Appearance="Transparent"
                            FontSize="11.5"
                            Padding="8,3"
-                           ToolTip="切换深色 / 浅色外观主题"
+                           ToolTip="{DynamicResource Str_Nav_SwitchThemeTip}"
                            Command="{Binding ToggleThemeCommand}" />
             </Grid>
         </Border>

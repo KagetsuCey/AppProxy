@@ -41,7 +41,9 @@ public partial class ProxyBatchImportDialog : FluentWindow
 
         if (_xrayAvailable)
         {
-            FormatHintTextBlock.Text = "vless:// · trojan:// · vmess:// · ss:// · socks5://user:pass@host:port#备注 · http(s)://host:port · host:port:user:pass · AppProxy JSON";
+            FormatHintTextBlock.Text = AppLocalization.T(
+                "vless:// · trojan:// · vmess:// · ss:// · socks5://user:pass@host:port#备注 · http(s)://host:port · host:port:user:pass · AppProxy JSON",
+                "vless:// · trojan:// · vmess:// · ss:// · socks5://user:pass@host:port#tag · http(s)://host:port · host:port:user:pass · AppProxy JSON");
         }
     }
 
@@ -63,8 +65,10 @@ public partial class ProxyBatchImportDialog : FluentWindow
     {
         var dlg = new OpenFileDialog
         {
-            Filter = "代理列表或配置文件 (*.txt;*.json)|*.txt;*.json|所有文件 (*.*)|*.*",
-            Title = "选择包含代理节点的文本或 JSON 文件"
+            Filter = AppLocalization.T(
+                "代理列表或配置文件 (*.txt;*.json)|*.txt;*.json|所有文件 (*.*)|*.*",
+                "Proxy List or Config (*.txt;*.json)|*.txt;*.json|All Files (*.*)|*.*"),
+            Title = AppLocalization.T("选择包含代理节点的文本或 JSON 文件", "Select a text or JSON file containing proxy nodes")
         };
         if (dlg.ShowDialog(this) == true)
         {
@@ -76,10 +80,10 @@ public partial class ProxyBatchImportDialog : FluentWindow
             {
                 System.Windows.MessageBox.Show(
                     this,
-                    $"读取文件失败: {ex.Message}",
-                    "批量导入",
+                    AppLocalization.T($"读取文件失败: {ex.Message}", $"Failed to read file: {ex.Message}"),
+                    AppLocalization.T("批量导入", "Batch Import"),
                     System.Windows.MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                    System.Windows.MessageBoxImage.Warning);
             }
         }
     }
@@ -129,7 +133,7 @@ public partial class ProxyBatchImportDialog : FluentWindow
         {
             string key = ProxyBatchParser.BuildDedupeKey(proxy);
             bool isDuplicate = !seenInBatch.Add(key);
-            string authTag = proxy.HasAuth ? " (认证)" : string.Empty;
+            string authTag = proxy.HasAuth ? AppLocalization.T(" (认证)", " (Auth)") : string.Empty;
 
             if (skipDuplicates && isDuplicate)
             {
@@ -138,7 +142,7 @@ public partial class ProxyBatchImportDialog : FluentWindow
                     proxy.ProtocolDisplay,
                     proxy.Name,
                     proxy.EndpointDisplay + authTag,
-                    "重复跳过",
+                    AppLocalization.T("重复跳过", "Duplicate"),
                     warnBrush));
             }
             else
@@ -148,22 +152,24 @@ public partial class ProxyBatchImportDialog : FluentWindow
                     proxy.ProtocolDisplay,
                     proxy.Name,
                     proxy.EndpointDisplay + authTag,
-                    "待导入",
+                    AppLocalization.T("待导入", "Ready"),
                     okBrush));
             }
         }
 
         PreviewListView.ItemsSource = previewRows;
-        ImportButton.Content = $"导入 ({_importable.Count})";
+        ImportButton.Content = AppLocalization.T($"导入 ({_importable.Count})", $"Import ({_importable.Count})");
         ImportButton.IsEnabled = _importable.Count > 0;
 
         if (string.IsNullOrWhiteSpace(InputTextBox.Text))
         {
-            SummaryTextBlock.Text = "请在上方粘贴或打开代理节点列表";
+            SummaryTextBlock.Text = AppLocalization.T("请在上方粘贴或打开代理节点列表", "Paste or open a proxy node list above");
         }
         else
         {
-            SummaryTextBlock.Text = $"解析完成: 可导入 {_importable.Count} 个，跳过重复 {skippedCount} 个，格式错误 {parsed.Errors.Count} 行";
+            SummaryTextBlock.Text = AppLocalization.T(
+                $"解析完成: 可导入 {_importable.Count} 个，跳过重复 {skippedCount} 个，格式错误 {parsed.Errors.Count} 行",
+                $"Parsed: {_importable.Count} ready, {skippedCount} duplicate(s) skipped, {parsed.Errors.Count} invalid line(s)");
         }
 
         if (parsed.Errors.Count > 0)
@@ -171,7 +177,9 @@ public partial class ProxyBatchImportDialog : FluentWindow
             ErrorBoxBorder.Visibility = Visibility.Visible;
             ErrorDetailsTextBlock.Text = string.Join(
                 Environment.NewLine,
-                parsed.Errors.Select(err => $"第 {err.LineNumber} 行: {err.Reason}  [{err.RawLine}]"));
+                parsed.Errors.Select(err => AppLocalization.T(
+                    $"第 {err.LineNumber} 行: {err.Reason}  [{err.RawLine}]",
+                    $"Line {err.LineNumber}: {err.Reason}  [{err.RawLine}]")));
         }
         else
         {

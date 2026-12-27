@@ -47,7 +47,9 @@ public sealed class AppLauncherService : IDisposable
         if (account is null && app.RequiresBrowserAccount)
         {
             string appName = string.IsNullOrWhiteSpace(app.Name) ? Path.GetFileName(app.ExePath) : app.Name;
-            return (false, 0, $"浏览器应用「{appName}」不支持直接启动，请先添加并选择独立浏览器账户后启动。");
+            return (false, 0, AppLocalization.T(
+                $"浏览器应用「{appName}」不支持直接启动，请先添加并选择独立浏览器账户后启动。",
+                $"Browser app \"{appName}\" cannot be launched directly. Add and select an isolated browser account first."));
         }
 
         string baseDir = AppPaths.ResolveBaseDirectory();

@@ -75,6 +75,9 @@ public sealed class BridgeLaunchRequest
     [JsonPropertyName("xrayCorePath")]
     public string? XrayCorePath { get; set; }
 
+    [JsonPropertyName("language")]
+    public string? Language { get; set; }
+
     [JsonPropertyName("proxy")]
     public BridgeProxyConfig? Proxy { get; set; }
 
@@ -181,8 +184,9 @@ public sealed class BridgeLaunchRequest
         {
             if (app.RequiresBrowserAccount)
             {
-                throw new InvalidOperationException(
-                    $"浏览器应用「{appDisplayName}」不支持直接启动，请先添加并选择独立浏览器账户后启动。");
+                throw new InvalidOperationException(AppLocalization.T(
+                    $"浏览器应用「{appDisplayName}」不支持直接启动，请先添加并选择独立浏览器账户后启动。",
+                    $"Browser app \"{appDisplayName}\" cannot be launched directly. Add and select an isolated browser account first."));
             }
 
             return new BridgeLaunchRequest
@@ -206,6 +210,7 @@ public sealed class BridgeLaunchRequest
                 BypassGlobalTun = bypassGlobalTun,
                 PreferredOutboundInterface = preferredOutboundInterface,
                 XrayCorePath = xrayCorePath,
+                Language = AppLocalization.CurrentLanguage,
                 Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
             };
         }
@@ -246,6 +251,7 @@ public sealed class BridgeLaunchRequest
             BypassGlobalTun = bypassGlobalTun,
             PreferredOutboundInterface = preferredOutboundInterface,
             XrayCorePath = xrayCorePath,
+            Language = AppLocalization.CurrentLanguage,
             Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
         };
     }

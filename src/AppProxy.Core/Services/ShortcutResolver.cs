@@ -290,7 +290,7 @@ public static class ShortcutResolver
             bridgeExePath,
             $"--launch-app-id {app.Id:D}",
             baseDir,
-            $"通过 AppProxy 代理启动 {rawName}",
+            AppLocalization.T($"通过 AppProxy 代理启动 {rawName}", $"Launch {rawName} via AppProxy"),
             app.ExePath);
     }
 
@@ -331,7 +331,7 @@ public static class ShortcutResolver
             bridgeExePath,
             $"--launch-app-id {app.Id:D} --account-id {account.Id:D}",
             baseDir,
-            $"通过 AppProxy 代理启动 {rawAppName} ({rawAccountName})",
+            AppLocalization.T($"通过 AppProxy 代理启动 {rawAppName} ({rawAccountName})", $"Launch {rawAppName} ({rawAccountName}) via AppProxy"),
             app.ExePath);
     }
 

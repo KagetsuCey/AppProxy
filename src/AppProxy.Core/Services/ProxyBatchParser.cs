@@ -166,7 +166,7 @@ public static class ProxyBatchParser
         }
 
         proxy = null;
-        error = result.Errors.FirstOrDefault()?.Reason ?? "未能解析出有效的代理链接，请检查格式。";
+        error = result.Errors.FirstOrDefault()?.Reason ?? AppLocalization.T("未能解析出有效的代理链接，请检查格式。", "Could not parse a valid proxy link. Check the format.");
         return false;
     }
 
@@ -557,7 +557,7 @@ public static class ProxyBatchParser
                 string host = NormalizeHost(item.Host);
                 if (string.IsNullOrWhiteSpace(host) || item.Port is < 1 or > 65535)
                 {
-                    errors.Add(new ProxyBatchParseError(i + 1, $"{item.Host}:{item.Port}", "JSON 节点地址或端口无效"));
+                    errors.Add(new ProxyBatchParseError(i + 1, $"{item.Host}:{item.Port}", AppLocalization.T("JSON 节点地址或端口无效", "Invalid JSON node host or port")));
                     continue;
                 }
 
@@ -565,7 +565,9 @@ public static class ProxyBatchParser
                 {
                     if (!allowXrayProtocols)
                     {
-                        errors.Add(new ProxyBatchParseError(i + 1, $"{host}:{item.Port}", $"检测到 {item.ProtocolDisplay} 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe"));
+                        errors.Add(new ProxyBatchParseError(i + 1, $"{host}:{item.Port}", AppLocalization.T(
+                        $"检测到 {item.ProtocolDisplay} 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe",
+                        $"Detected {item.ProtocolDisplay} node. Configure or download xray.exe in Settings → Xray-core first.")));
                         continue;
                     }
                     if (!item.ValidateXraySettings(out string xrayErr))
@@ -743,7 +745,7 @@ public static class ProxyBatchParser
 
         if (!Uri.TryCreate(line, UriKind.Absolute, out Uri? uri))
         {
-            error = "无效的代理 URI 格式";
+            error = AppLocalization.T("无效的代理 URI 格式", "Invalid proxy URI format");
             return false;
         }
 
@@ -764,7 +766,9 @@ public static class ProxyBatchParser
             case "vless":
                 if (!allowXrayProtocols)
                 {
-                    error = "检测到 VLESS 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+                    error = AppLocalization.T(
+                    "检测到 VLESS 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe",
+                    "Detected VLESS node. Configure or download xray.exe in Settings → Xray-core first.");
                     return false;
                 }
                 protocol = ProxyProtocol.Vless;
@@ -772,29 +776,35 @@ public static class ProxyBatchParser
             case "trojan":
                 if (!allowXrayProtocols)
                 {
-                    error = "检测到 Trojan 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+                    error = AppLocalization.T(
+                    "检测到 Trojan 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe",
+                    "Detected Trojan node. Configure or download xray.exe in Settings → Xray-core first.");
                     return false;
                 }
                 protocol = ProxyProtocol.Trojan;
                 break;
             default:
                 error = allowXrayProtocols
-                    ? $"不支持的代理协议 '{uri.Scheme}'（当前支持 socks5/http/https/vless/trojan/vmess/ss）"
-                    : $"不支持的代理协议 '{uri.Scheme}'（仅支持 socks5/http/https）";
+                    ? AppLocalization.T(
+                        $"不支持的代理协议 '{uri.Scheme}'（当前支持 socks5/http/https/vless/trojan/vmess/ss）",
+                        $"Unsupported proxy scheme '{uri.Scheme}' (supported: socks5/http/https/vless/trojan/vmess/ss)")
+                    : AppLocalization.T(
+                        $"不支持的代理协议 '{uri.Scheme}'（仅支持 socks5/http/https）",
+                        $"Unsupported proxy scheme '{uri.Scheme}' (supported: socks5/http/https)");
                 return false;
         }
 
         string host = NormalizeHost(uri.Host);
         if (string.IsNullOrWhiteSpace(host))
         {
-            error = "缺少代理服务器地址";
+            error = AppLocalization.T("缺少代理服务器地址", "Missing proxy server host");
             return false;
         }
 
         int port = uri.Port;
         if (port is < 1 or > 65535)
         {
-            error = "URI 缺少有效端口号 (1-65535)";
+            error = AppLocalization.T("URI 缺少有效端口号 (1-65535)", "URI is missing a valid port (1-65535)");
             return false;
         }
 
@@ -1013,7 +1023,7 @@ public static class ProxyBatchParser
             endpointPart = working[(atIdx + 1)..].Trim();
             if (string.IsNullOrEmpty(endpointPart))
             {
-                error = "缺少服务器地址与端口";
+                error = AppLocalization.T("缺少服务器地址与端口", "Missing server host and port");
                 return false;
             }
 
@@ -1054,21 +1064,21 @@ public static class ProxyBatchParser
             int closeBracket = endpointPart.IndexOf(']');
             if (closeBracket <= 1)
             {
-                error = "IPv6 地址括号格式无效";
+                error = AppLocalization.T("IPv6 地址括号格式无效", "Invalid IPv6 bracket format");
                 return false;
             }
 
             string ipv6Host = endpointPart[1..closeBracket].Trim();
             if (!IPAddress.TryParse(ipv6Host, out _))
             {
-                error = $"无效的 IPv6 地址 '{ipv6Host}'";
+                error = AppLocalization.T($"无效的 IPv6 地址 '{ipv6Host}'", $"Invalid IPv6 address '{ipv6Host}'");
                 return false;
             }
 
             string rest = endpointPart[(closeBracket + 1)..];
             if (!rest.StartsWith(':'))
             {
-                error = "IPv6 地址后缺少端口 (:port)";
+                error = AppLocalization.T("IPv6 地址后缺少端口 (:port)", "Missing port (:port) after IPv6 address");
                 return false;
             }
 
@@ -1086,7 +1096,7 @@ public static class ProxyBatchParser
         int firstColon = endpointPart.IndexOf(':');
         if (firstColon <= 0)
         {
-            error = "缺少端口号 (期望 host:port 或 URI)";
+            error = AppLocalization.T("缺少端口号 (期望 host:port 或 URI)", "Missing port (expected host:port or URI)");
             return false;
         }
 
@@ -1099,7 +1109,7 @@ public static class ProxyBatchParser
 
         if (string.IsNullOrWhiteSpace(host))
         {
-            error = "代理服务器地址不能为空";
+            error = AppLocalization.T("代理服务器地址不能为空", "Proxy server host cannot be empty");
             return false;
         }
 
@@ -1137,7 +1147,7 @@ public static class ProxyBatchParser
 
             if (!int.TryParse(portPart.Trim(), out port) || port is < 1 or > 65535)
             {
-                error = $"无效端口号 '{portPart}'";
+                error = AppLocalization.T($"无效端口号 '{portPart}'", $"Invalid port '{portPart}'");
                 return false;
             }
             return true;
@@ -1146,7 +1156,7 @@ public static class ProxyBatchParser
         string rawPort = afterFirstColon[..secondColon].Trim();
         if (!int.TryParse(rawPort, out port) || port is < 1 or > 65535)
         {
-            error = $"无效端口号 '{rawPort}'";
+            error = AppLocalization.T($"无效端口号 '{rawPort}'", $"Invalid port '{rawPort}'");
             return false;
         }
 
@@ -1154,7 +1164,7 @@ public static class ProxyBatchParser
         int thirdColon = authTail.IndexOf(':');
         if (thirdColon < 0)
         {
-            error = "格式不完整，认证格式应为 host:port:user:pass";
+            error = AppLocalization.T("格式不完整，认证格式应为 host:port:user:pass", "Incomplete format; expected host:port:user:pass");
             return false;
         }
 
@@ -1174,7 +1184,7 @@ public static class ProxyBatchParser
             int close = hostPort.IndexOf(']');
             if (close <= 1 || close + 1 >= hostPort.Length || hostPort[close + 1] != ':')
             {
-                error = "IPv6 主机与端口格式应为 [ipv6]:port";
+                error = AppLocalization.T("IPv6 主机与端口格式应为 [ipv6]:port", "IPv6 endpoint must use [ipv6]:port format");
                 return false;
             }
 
@@ -1182,12 +1192,12 @@ public static class ProxyBatchParser
             string portStr = hostPort[(close + 2)..].Trim();
             if (!IPAddress.TryParse(host, out _))
             {
-                error = $"无效的 IPv6 地址 '{host}'";
+                error = AppLocalization.T($"无效的 IPv6 地址 '{host}'", $"Invalid IPv6 address '{host}'");
                 return false;
             }
             if (!int.TryParse(portStr, out port) || port is < 1 or > 65535)
             {
-                error = $"无效端口号 '{portStr}'";
+                error = AppLocalization.T($"无效端口号 '{portStr}'", $"Invalid port '{portStr}'");
                 return false;
             }
             return true;
@@ -1196,7 +1206,7 @@ public static class ProxyBatchParser
         int colon = hostPort.LastIndexOf(':');
         if (colon <= 0)
         {
-            error = "缺少端口号 (期望 host:port)";
+            error = AppLocalization.T("缺少端口号 (期望 host:port)", "Missing port (expected host:port)");
             return false;
         }
 
@@ -1204,12 +1214,12 @@ public static class ProxyBatchParser
         string portText = hostPort[(colon + 1)..].Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
-            error = "代理服务器地址不能为空";
+            error = AppLocalization.T("代理服务器地址不能为空", "Proxy server host cannot be empty");
             return false;
         }
         if (!int.TryParse(portText, out port) || port is < 1 or > 65535)
         {
-            error = $"无效端口号 '{portText}'";
+            error = AppLocalization.T($"无效端口号 '{portText}'", $"Invalid port '{portText}'");
             return false;
         }
         return true;
@@ -1257,14 +1267,16 @@ public static class ProxyBatchParser
 
         if (!allowXrayProtocols)
         {
-            error = "检测到 VMess 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+            error = AppLocalization.T(
+                "检测到 VMess 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe",
+                "Detected VMess node. Configure or download xray.exe in Settings → Xray-core first.");
             return false;
         }
 
         string rest = line["vmess://".Length..].Trim();
         if (string.IsNullOrEmpty(rest))
         {
-            error = "VMess 链接内容为空";
+            error = AppLocalization.T("VMess 链接内容为空", "VMess link payload is empty");
             return false;
         }
 
@@ -1298,14 +1310,14 @@ public static class ProxyBatchParser
                 string host = NormalizeHost(GetStr("add", "address"));
                 if (string.IsNullOrWhiteSpace(host))
                 {
-                    error = "VMess 链接缺少服务器地址 (add)";
+                    error = AppLocalization.T("VMess 链接缺少服务器地址 (add)", "VMess link is missing server address (add)");
                     return false;
                 }
 
                 string portRaw = GetStr("port");
                 if (!int.TryParse(portRaw, out int port) || port is < 1 or > 65535)
                 {
-                    error = $"VMess 链接端口号无效 '{portRaw}'";
+                    error = AppLocalization.T($"VMess 链接端口号无效 '{portRaw}'", $"Invalid port in VMess link '{portRaw}'");
                     return false;
                 }
 
@@ -1386,7 +1398,7 @@ public static class ProxyBatchParser
             }
             catch (JsonException)
             {
-                error = "VMess Base64 JSON 解析失败";
+                error = AppLocalization.T("VMess Base64 JSON 解析失败", "Failed to parse VMess Base64 JSON");
                 return false;
             }
         }
@@ -1398,7 +1410,7 @@ public static class ProxyBatchParser
             int port = uri.Port;
             if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
             {
-                error = "VMess URI 缺少有效地址或端口";
+                error = AppLocalization.T("VMess URI 缺少有效地址或端口", "VMess URI is missing a valid host or port");
                 return false;
             }
 
@@ -1453,7 +1465,7 @@ public static class ProxyBatchParser
             return true;
         }
 
-        error = "无效的 VMess 链接格式（期望 vmess://<Base64 JSON>）";
+        error = AppLocalization.T("无效的 VMess 链接格式（期望 vmess://<Base64 JSON>）", "Invalid VMess link format (expected vmess://<Base64 JSON>)");
         return false;
     }
 
@@ -1464,7 +1476,9 @@ public static class ProxyBatchParser
 
         if (!allowXrayProtocols)
         {
-            error = "检测到 Shadowsocks 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe";
+            error = AppLocalization.T(
+                "检测到 Shadowsocks 节点，请先在「系统设置 → Xray-core 托管内核」中配置路径或一键下载 xray.exe",
+                "Detected Shadowsocks node. Configure or download xray.exe in Settings → Xray-core first.");
             return false;
         }
 
@@ -1510,14 +1524,14 @@ public static class ProxyBatchParser
             string trimmedLegacy = rest.TrimEnd('/');
             if (!TryDecodeBase64Utf8(trimmedLegacy, out string decodedLegacy))
             {
-                error = "无效的 Shadowsocks (ss://) 链接格式";
+                error = AppLocalization.T("无效的 Shadowsocks (ss://) 链接格式", "Invalid Shadowsocks (ss://) link format");
                 return false;
             }
 
             int legacyAt = decodedLegacy.LastIndexOf('@');
             if (legacyAt < 0)
             {
-                error = "无效的 Shadowsocks (ss://) 链接：缺少 '@'";
+                error = AppLocalization.T("无效的 Shadowsocks (ss://) 链接：缺少 '@'", "Invalid Shadowsocks (ss://) link: missing '@'");
                 return false;
             }
 
@@ -1528,7 +1542,7 @@ public static class ProxyBatchParser
         int firstColon = userInfoPart.IndexOf(':');
         if (firstColon <= 0)
         {
-            error = "Shadowsocks 链接缺少加密方式或密码 (method:password)";
+            error = AppLocalization.T("Shadowsocks 链接缺少加密方式或密码 (method:password)", "Shadowsocks link is missing cipher or password (method:password)");
             return false;
         }
 

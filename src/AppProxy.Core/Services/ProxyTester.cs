@@ -44,7 +44,7 @@ public static class ProxyTester
                     string? xrayExe = XrayCoreManager.ResolveXrayPath(xrayCorePath);
                     if (xrayExe is null)
                     {
-                        proxy.LastTestStatus = "Error: 未配置 Xray-core 内核";
+                        proxy.LastTestStatus = AppLocalization.T("Error: 未配置 Xray-core 内核", "Error: Xray-core not configured");
                         return;
                     }
 
@@ -150,7 +150,7 @@ public static class ProxyTester
             int read = await ioStream.ReadAsync(buf, ct);
             if (read <= 0)
             {
-                throw new IOException("远端节点未返回响应（节点不可达或握手失败）");
+                throw new IOException(AppLocalization.T("远端节点未返回响应（节点不可达或握手失败）", "Remote node returned no response (unreachable or handshake failed)"));
             }
 
             if (probePort is 80 or 443 or 8080 or 8443)
@@ -158,7 +158,7 @@ public static class ProxyTester
                 string prefix = Encoding.ASCII.GetString(buf, 0, Math.Min(read, 16));
                 if (!prefix.StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new IOException("远端探测未返回有效 HTTP 响应");
+                    throw new IOException(AppLocalization.T("远端探测未返回有效 HTTP 响应", "Remote probe did not return a valid HTTP response"));
                 }
             }
         }

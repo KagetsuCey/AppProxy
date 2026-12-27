@@ -1,3 +1,5 @@
+using AppProxy.Core.Services;
+
 namespace AppProxy.Core.Models;
 
 public sealed class ProcessEventRecord
@@ -28,6 +30,7 @@ public sealed class AppConfig
     public string AppsSortMode { get; set; } = "Default";
     public bool IsAppsOverviewCollapsed { get; set; }
     public bool IsDarkTheme { get; set; } = true;
+    public string Language { get; set; } = AppLocalization.LanguageAuto;
     public string TestProbeHost { get; set; } = "www.gstatic.com";
     public int TestProbePort { get; set; } = 80;
     public bool BypassGlobalTun { get; set; } = true;

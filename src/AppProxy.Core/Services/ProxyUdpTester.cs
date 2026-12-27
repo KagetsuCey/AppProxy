@@ -67,16 +67,16 @@ public static class ProxyUdpTester
             proxy.IsTestingUdp = false;
             proxy.IsUdpAvailable = false;
             proxy.UdpTestState = "Unsupported";
-            proxy.UdpBadgeText = "仅 TCP";
-            proxy.UdpTooltipText = "HTTP / HTTPS 协议仅代理 TCP，不支持 UDP 转发";
+            proxy.UdpBadgeText = AppLocalization.T("仅 TCP", "TCP Only");
+            proxy.UdpTooltipText = AppLocalization.T("HTTP / HTTPS 协议仅代理 TCP，不支持 UDP 转发", "HTTP / HTTPS only proxy TCP and do not support UDP forwarding");
             return new ProxyUdpTestResult(false, ProtocolUnsupported: true, false, null, null, null, null, proxy.UdpTooltipText);
         }
 
         proxy.IsTestingUdp = true;
         proxy.IsUdpAvailable = false;
         proxy.UdpTestState = "Testing";
-        proxy.UdpBadgeText = "UDP 检测中...";
-        proxy.UdpTooltipText = "正在检测 UDP / XUDP 转发能力...";
+        proxy.UdpBadgeText = AppLocalization.T("UDP 检测中...", "Testing UDP...");
+        proxy.UdpTooltipText = AppLocalization.T("正在检测 UDP / XUDP 转发能力...", "Probing UDP / XUDP forwarding...");
 
         XraySidecarSession? sidecar = null;
         try
@@ -97,10 +97,10 @@ public static class ProxyUdpTester
                     if (xrayExe is null)
                     {
                         proxy.UdpTestState = "Error";
-                        proxy.UdpBadgeText = "缺少 Xray";
+                        proxy.UdpBadgeText = AppLocalization.T("缺少 Xray", "No Xray");
                         proxy.UdpTooltipText = proxy.Protocol == ProxyProtocol.Vless
-                            ? "未配置 Xray-core 内核，无法检测 VLESS XUDP"
-                            : $"未配置 Xray-core 内核，无法检测 {proxy.ProtocolDisplay} UDP";
+                            ? AppLocalization.T("未配置 Xray-core 内核，无法检测 VLESS XUDP", "Xray-core is not configured; cannot test VLESS XUDP")
+                            : AppLocalization.T($"未配置 Xray-core 内核，无法检测 {proxy.ProtocolDisplay} UDP", $"Xray-core is not configured; cannot test {proxy.ProtocolDisplay} UDP");
                         return new ProxyUdpTestResult(false, false, false, null, null, null, null, proxy.UdpTooltipText);
                     }
 
@@ -149,17 +149,17 @@ public static class ProxyUdpTester
                         _ => "UDP"
                     };
             string modeDetail = isVlessXudp
-                ? "模式: VLESS XUDP"
+                ? AppLocalization.T("模式: VLESS XUDP", "Mode: VLESS XUDP")
                 : isVless
-                    ? "模式: VLESS UDP (STUN 未响应)"
+                    ? AppLocalization.T("模式: VLESS UDP (STUN 未响应)", "Mode: VLESS UDP (no STUN response)")
                     : proxy.Protocol switch
                     {
-                        ProxyProtocol.Trojan => "模式: Trojan 加密 UDP",
-                        ProxyProtocol.Vmess => "模式: VMess 加密 UDP",
+                        ProxyProtocol.Trojan => AppLocalization.T("模式: Trojan 加密 UDP", "Mode: Trojan Encrypted UDP"),
+                        ProxyProtocol.Vmess => AppLocalization.T("模式: VMess 加密 UDP", "Mode: VMess Encrypted UDP"),
                         ProxyProtocol.Shadowsocks => proxy.Shadowsocks?.Uot == true
-                            ? "模式: Shadowsocks UoT (UDP over TCP)"
-                            : "模式: Shadowsocks 原生 UDP",
-                        _ => "模式: SOCKS5 UDP ASSOCIATE"
+                            ? AppLocalization.T("模式: Shadowsocks UoT (UDP over TCP)", "Mode: Shadowsocks UoT (UDP over TCP)")
+                            : AppLocalization.T("模式: Shadowsocks 原生 UDP", "Mode: Shadowsocks Native UDP"),
+                        _ => AppLocalization.T("模式: SOCKS5 UDP ASSOCIATE", "Mode: SOCKS5 UDP ASSOCIATE")
                     };
             proxy.UdpBadgeText = isFullCone switch
             {
@@ -170,18 +170,20 @@ public static class ProxyUdpTester
             proxy.UdpTooltipText = string.Join(
                 Environment.NewLine,
                 modeDetail,
-                $"UDP DNS: 可用 ({latencyMs} ms)",
+                AppLocalization.T($"UDP DNS: 可用 ({latencyMs} ms)", $"UDP DNS: OK ({latencyMs} ms)"),
                 isFullCone switch
                 {
-                    true => $"NAT 映射: Full-Cone ({udpExit})",
-                    false => $"NAT 映射: Symmetric ({udpExit})",
-                    null => udpExit is not null ? $"NAT 映射: 部分探测 ({udpExit})" : "NAT 映射: 未检出 (STUN 超时)"
+                    true => AppLocalization.T($"NAT 映射: Full-Cone ({udpExit})", $"NAT Mapping: Full-Cone ({udpExit})"),
+                    false => AppLocalization.T($"NAT 映射: Symmetric ({udpExit})", $"NAT Mapping: Symmetric ({udpExit})"),
+                    null => udpExit is not null
+                        ? AppLocalization.T($"NAT 映射: 部分探测 ({udpExit})", $"NAT Mapping: Partial ({udpExit})")
+                        : AppLocalization.T("NAT 映射: 未检出 (STUN 超时)", "NAT Mapping: Undetected (STUN timeout)")
                 },
                 supportsQuic443 switch
                 {
-                    true => "QUIC (UDP:443): 可用",
-                    false => "QUIC (UDP:443): 不可用或超时",
-                    null => "QUIC (UDP:443): 未检测"
+                    true => AppLocalization.T("QUIC (UDP:443): 可用", "QUIC (UDP:443): OK"),
+                    false => AppLocalization.T("QUIC (UDP:443): 不可用或超时", "QUIC (UDP:443): Failed / Timeout"),
+                    null => AppLocalization.T("QUIC (UDP:443): 未检测", "QUIC (UDP:443): Untested")
                 });
             proxy.IsUdpAvailable = true;
             proxy.UdpTestState = "Ok";
@@ -191,21 +193,23 @@ public static class ProxyUdpTester
         {
             proxy.UdpTestState = "Error";
             proxy.IsUdpAvailable = false;
-            proxy.UdpBadgeText = "UDP 已取消";
-            proxy.UdpTooltipText = "UDP/XUDP 检测已取消";
+            proxy.UdpBadgeText = AppLocalization.T("UDP 已取消", "UDP Canceled");
+            proxy.UdpTooltipText = AppLocalization.T("UDP/XUDP 检测已取消", "UDP/XUDP test canceled");
             return new ProxyUdpTestResult(false, false, false, null, null, null, null, proxy.UdpTooltipText);
         }
         catch (Exception ex)
         {
             proxy.UdpTestState = "Error";
             proxy.IsUdpAvailable = false;
-            proxy.UdpBadgeText = "UDP 不可用";
+            proxy.UdpBadgeText = AppLocalization.T("UDP 不可用", "UDP Failed");
             string extraHint = proxy.Protocol == ProxyProtocol.Shadowsocks &&
                                bypassGlobalTun &&
                                proxy.Shadowsocks?.Uot != true
-                ? $"{Environment.NewLine}提示: 全局 TUN 绕过当前仅代理 TCP 出站，可在节点编辑中启用 UoT (UDP over TCP) 或关闭全局 TUN 隔离。"
+                ? AppLocalization.T(
+                    $"{Environment.NewLine}提示: 全局 TUN 绕过当前仅代理 TCP 出站，可在节点编辑中启用 UoT (UDP over TCP) 或关闭全局 TUN 隔离。",
+                    $"{Environment.NewLine}Hint: Global TUN bypass currently routes TCP only; enable UoT (UDP over TCP) in the node editor or disable global TUN bypass.")
                 : string.Empty;
-            proxy.UdpTooltipText = $"UDP/XUDP 检测失败: {ex.Message}{extraHint}";
+            proxy.UdpTooltipText = AppLocalization.T($"UDP/XUDP 检测失败: {ex.Message}{extraHint}", $"UDP/XUDP test failed: {ex.Message}{extraHint}");
             return new ProxyUdpTestResult(false, false, false, null, null, null, null, ex.Message);
         }
         finally
@@ -250,7 +254,9 @@ public static class ProxyUdpTester
         ct.ThrowIfCancellationRequested();
         if (!answered)
         {
-            throw new TimeoutException("UDP DNS 探测超时（上游可能不支持或禁用了 UDP 转发）");
+            throw new TimeoutException(AppLocalization.T(
+                "UDP DNS 探测超时（上游可能不支持或禁用了 UDP 转发）",
+                "UDP DNS probe timed out (upstream may not support or allow UDP forwarding)"));
         }
 
         return Math.Max(1, (int)sw.ElapsedMilliseconds);

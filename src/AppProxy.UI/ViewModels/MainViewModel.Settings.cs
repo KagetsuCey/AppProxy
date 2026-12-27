@@ -26,13 +26,13 @@ public partial class MainViewModel
     private string _outboundStatusLevel = "Ok";
 
     [ObservableProperty]
-    private string _outboundHeadline = "物理出口自动探测中...";
+    private string _outboundHeadline = AppLocalization.T("物理出口自动探测中...", "Detecting physical outbound NIC...");
 
     [ObservableProperty]
-    private string _outboundShortStatus = "自动探测";
+    private string _outboundShortStatus = AppLocalization.T("自动探测", "Auto-detect");
 
     [ObservableProperty]
-    private string _outboundTunBadgeText = "当前未检测到活跃 TUN";
+    private string _outboundTunBadgeText = AppLocalization.T("当前未检测到活跃 TUN", "No active TUN detected");
 
     [ObservableProperty]
     private bool _hasActiveTun;
@@ -47,19 +47,23 @@ public partial class MainViewModel
     private string _xrayCoreState = "Unconfigured";
 
     [ObservableProperty]
-    private string _xrayCoreVersionShort = "未配置";
+    private string _xrayCoreVersionShort = AppLocalization.T("未配置", "Not configured");
 
     [ObservableProperty]
-    private string _xrayCoreBadgeText = "未配置";
+    private string _xrayCoreBadgeText = AppLocalization.T("未配置", "Not configured");
 
     [ObservableProperty]
-    private string _xrayCoreHeadline = "未配置 Xray-core（仅开放原生 SOCKS5 / HTTP / HTTPS）";
+    private string _xrayCoreHeadline = AppLocalization.T(
+        "未配置 Xray-core（仅开放原生 SOCKS5 / HTTP / HTTPS）",
+        "Xray-core not configured (native SOCKS5 / HTTP / HTTPS only)");
 
     [ObservableProperty]
     private string _xrayCoreDetailText = string.Empty;
 
     [ObservableProperty]
-    private string _xrayCoreStatusText = "未配置 Xray-core（仅开放原生 SOCKS5 / HTTP / HTTPS）";
+    private string _xrayCoreStatusText = AppLocalization.T(
+        "未配置 Xray-core（仅开放原生 SOCKS5 / HTTP / HTTPS）",
+        "Xray-core not configured (native SOCKS5 / HTTP / HTTPS only)");
 
     [ObservableProperty]
     private bool _isDownloadingXray;
@@ -113,11 +117,11 @@ public partial class MainViewModel
     {
         if (ClipboardHelper.TrySetText(ConfigFilePath, out _))
         {
-            StatusMessage = "已复制配置文件路径到剪贴板";
+            StatusMessage = AppLocalization.T("已复制配置文件路径到剪贴板", "Copied config file path to clipboard");
         }
         else
         {
-            StatusMessage = "复制配置文件路径失败";
+            StatusMessage = AppLocalization.T("复制配置文件路径失败", "Failed to copy config file path");
         }
     }
 
@@ -133,11 +137,11 @@ public partial class MainViewModel
                 Arguments = $"\"{dataDir}\"",
                 UseShellExecute = true
             });
-            StatusMessage = $"已打开数据目录: {dataDir}";
+            StatusMessage = AppLocalization.T($"已打开数据目录: {dataDir}", $"Opened data folder: {dataDir}");
         }
         catch (Exception ex)
         {
-            StatusMessage = $"打开数据目录失败: {ex.Message}";
+            StatusMessage = AppLocalization.T($"打开数据目录失败: {ex.Message}", $"Failed to open data folder: {ex.Message}");
         }
     }
 
@@ -146,7 +150,7 @@ public partial class MainViewModel
     {
         PhysicalNetworkSelector.InvalidateCache();
         RefreshOutboundInterfacesCore();
-        StatusMessage = "已刷新可用出口网卡列表";
+        StatusMessage = AppLocalization.T("已刷新可用出口网卡列表", "Refreshed outbound network interfaces");
     }
 
     private void OnPhysicalNetworkChanged()
@@ -164,19 +168,25 @@ public partial class MainViewModel
         try
         {
             OutboundInterfaceChoices.Clear();
-            OutboundInterfaceChoices.Add(new OutboundInterfaceChoice(string.Empty, "自动探测物理网卡 (推荐)"));
+            OutboundInterfaceChoices.Add(new OutboundInterfaceChoice(
+                string.Empty,
+                AppLocalization.T("自动探测物理网卡 (推荐)", "Auto-detect Physical NIC (Recommended)")));
 
             IReadOnlyList<OutboundInterfaceInfo> all = PhysicalNetworkSelector.GetSelectableInterfaces();
             foreach (OutboundInterfaceInfo nic in all)
             {
-                string tag = nic.IsVirtualOrTun ? " [虚拟/TUN]" : string.Empty;
+                string tag = nic.IsVirtualOrTun
+                    ? AppLocalization.T(" [虚拟/TUN]", " [Virtual/TUN]")
+                    : string.Empty;
                 OutboundInterfaceChoices.Add(new OutboundInterfaceChoice(nic.Id, $"{nic.DisplaySummary}{tag}"));
             }
 
             if (!string.IsNullOrEmpty(currentPreferred) &&
                 !OutboundInterfaceChoices.Any(c => string.Equals(c.Id, currentPreferred, StringComparison.OrdinalIgnoreCase)))
             {
-                OutboundInterfaceChoices.Add(new OutboundInterfaceChoice(currentPreferred, $"已保存网卡 (当前离线，自动故障转移)"));
+                OutboundInterfaceChoices.Add(new OutboundInterfaceChoice(
+                    currentPreferred,
+                    AppLocalization.T("已保存网卡 (当前离线，自动故障转移)", "Saved NIC (offline, auto failover)")));
             }
 
             PreferredOutboundInterface = currentPreferred;
@@ -194,16 +204,18 @@ public partial class MainViewModel
         IReadOnlyList<string> activeTuns = PhysicalNetworkSelector.GetActiveTunAdapterNames();
         HasActiveTun = activeTuns.Count > 0;
         OutboundTunBadgeText = HasActiveTun
-            ? $"检测到活跃 TUN: {string.Join(", ", activeTuns)}"
-            : "当前未检测到活跃 TUN";
+            ? AppLocalization.T($"检测到活跃 TUN: {string.Join(", ", activeTuns)}", $"Active TUN detected: {string.Join(", ", activeTuns)}")
+            : AppLocalization.T("当前未检测到活跃 TUN", "No active TUN detected");
         string tunNote = $" · {OutboundTunBadgeText}";
 
         if (!BypassGlobalTun)
         {
             OutboundStatusLevel = "Disabled";
-            OutboundShortStatus = "已关闭绕过";
-            OutboundHeadline = "已关闭全局 TUN 隔离，出站流量遵循系统默认路由";
-            OutboundNetworkSummary = $"已关闭 TUN 绕过，出站流量遵循系统默认路由{tunNote}";
+            OutboundShortStatus = AppLocalization.T("已关闭绕过", "Bypass Off");
+            OutboundHeadline = AppLocalization.T(
+                "已关闭全局 TUN 隔离，出站流量遵循系统默认路由",
+                "Global TUN bypass disabled; outbound follows system routing");
+            OutboundNetworkSummary = $"{OutboundHeadline}{tunNote}";
             return;
         }
 
@@ -214,23 +226,29 @@ public partial class MainViewModel
         if (selected is null)
         {
             OutboundStatusLevel = "Warning";
-            OutboundShortStatus = "默认路由回退";
-            OutboundHeadline = "暂未检测到可用物理出口网卡，将使用系统默认路由";
+            OutboundShortStatus = AppLocalization.T("默认路由回退", "Default Route");
+            OutboundHeadline = AppLocalization.T(
+                "暂未检测到可用物理出口网卡，将使用系统默认路由",
+                "No physical outbound NIC detected; falling back to default route");
             OutboundNetworkSummary = $"{OutboundHeadline}{tunNote}";
         }
         else if (!string.IsNullOrEmpty(preferredNic) &&
                  !string.Equals(selected.Id, preferredNic, StringComparison.OrdinalIgnoreCase))
         {
             OutboundStatusLevel = "Warning";
-            OutboundShortStatus = "已故障转移";
-            OutboundHeadline = $"指定网卡离线，已自动故障转移至: {selected.DisplaySummary}";
-            OutboundNetworkSummary = $"指定网卡当前离线，已自动故障转移至: {selected.DisplaySummary}{tunNote}";
+            OutboundShortStatus = AppLocalization.T("已故障转移", "Failover");
+            OutboundHeadline = AppLocalization.T(
+                $"指定网卡离线，已自动故障转移至: {selected.DisplaySummary}",
+                $"Preferred NIC offline; failed over to: {selected.DisplaySummary}");
+            OutboundNetworkSummary = $"{OutboundHeadline}{tunNote}";
         }
         else
         {
             OutboundStatusLevel = "Ok";
-            OutboundShortStatus = "物理网卡直连";
-            OutboundHeadline = $"当前物理出口: {selected.DisplaySummary}";
+            OutboundShortStatus = AppLocalization.T("物理网卡直连", "Physical NIC");
+            OutboundHeadline = AppLocalization.T(
+                $"当前物理出口: {selected.DisplaySummary}",
+                $"Active physical NIC: {selected.DisplaySummary}");
             OutboundNetworkSummary = $"{OutboundHeadline}{tunNote}";
         }
     }
@@ -261,20 +279,26 @@ public partial class MainViewModel
             if (string.IsNullOrWhiteSpace(XrayCorePath))
             {
                 XrayCoreState = "Unconfigured";
-                XrayCoreVersionShort = "未配置";
-                XrayCoreBadgeText = "未配置";
-                XrayCoreHeadline = "未配置 Xray-core 内核（当前仅开放原生 SOCKS5 / HTTP / HTTPS）";
-                XrayCoreDetailText = $"默认内核路径: {defaultPath}（点击上方「一键下载」或浏览指定 xray.exe 后可解锁 VLESS / REALITY / Trojan / VMess / Shadowsocks）";
-                XrayCoreStatusText = $"未检测到 Xray-core（默认路径 {defaultPath} 不存在），当前仅开放原生 SOCKS5 / HTTP / HTTPS";
+                XrayCoreVersionShort = AppLocalization.T("未配置", "Not Set");
+                XrayCoreBadgeText = AppLocalization.T("未配置", "Not Set");
+                XrayCoreHeadline = AppLocalization.T(
+                    "未配置 Xray-core 内核（当前仅开放原生 SOCKS5 / HTTP / HTTPS）",
+                    "Xray-core not configured (native SOCKS5 / HTTP / HTTPS only)");
+                XrayCoreDetailText = AppLocalization.T(
+                    $"默认内核路径: {defaultPath}（点击上方「一键下载」或浏览指定 xray.exe 后可解锁 VLESS / REALITY / Trojan / VMess / Shadowsocks）",
+                    $"Default path: {defaultPath} (download or browse xray.exe to unlock VLESS / Trojan / VMess / Shadowsocks)");
+                XrayCoreStatusText = XrayCoreHeadline;
             }
             else
             {
                 XrayCoreState = "Error";
-                XrayCoreVersionShort = "路径无效";
-                XrayCoreBadgeText = "路径无效";
-                XrayCoreHeadline = "指定的 xray.exe 路径不存在（当前仅开放原生 SOCKS5 / HTTP / HTTPS）";
-                XrayCoreDetailText = $"当前配置路径: {XrayCorePath}";
-                XrayCoreStatusText = $"指定路径不存在 xray.exe: {XrayCorePath}，当前仅开放原生 SOCKS5 / HTTP / HTTPS";
+                XrayCoreVersionShort = AppLocalization.T("路径无效", "Invalid");
+                XrayCoreBadgeText = AppLocalization.T("路径无效", "Invalid");
+                XrayCoreHeadline = AppLocalization.T(
+                    "指定的 xray.exe 路径不存在（当前仅开放原生 SOCKS5 / HTTP / HTTPS）",
+                    "Specified xray.exe path does not exist (native SOCKS5 / HTTP / HTTPS only)");
+                XrayCoreDetailText = AppLocalization.T($"当前配置路径: {XrayCorePath}", $"Configured path: {XrayCorePath}");
+                XrayCoreStatusText = XrayCoreHeadline;
             }
             RefreshXrayDownloadProxyChoices();
             return;
@@ -286,21 +310,25 @@ public partial class MainViewModel
             string shortVer = ExtractShortXrayVersion(version);
             IsXrayCoreAvailable = true;
             XrayCoreState = "Ready";
-            XrayCoreVersionShort = string.IsNullOrEmpty(shortVer) ? "已就绪" : shortVer;
-            XrayCoreBadgeText = string.IsNullOrEmpty(shortVer) ? "✓ 已就绪" : $"✓ 已就绪 · {shortVer}";
-            XrayCoreHeadline = $"Xray-core 内核已就绪 · {version}";
-            XrayCoreDetailText = $"路径: {resolved}";
-            XrayCoreStatusText = $"已就绪 · {version} ({resolved})";
+            XrayCoreVersionShort = string.IsNullOrEmpty(shortVer) ? AppLocalization.T("已就绪", "Ready") : shortVer;
+            XrayCoreBadgeText = string.IsNullOrEmpty(shortVer)
+                ? AppLocalization.T("✓ 已就绪", "✓ Ready")
+                : AppLocalization.T($"✓ 已就绪 · {shortVer}", $"✓ Ready · {shortVer}");
+            XrayCoreHeadline = AppLocalization.T($"Xray-core 内核已就绪 · {version}", $"Xray-core ready · {version}");
+            XrayCoreDetailText = AppLocalization.T($"路径: {resolved}", $"Path: {resolved}");
+            XrayCoreStatusText = AppLocalization.T($"已就绪 · {version} ({resolved})", $"Ready · {version} ({resolved})");
         }
         else
         {
             IsXrayCoreAvailable = false;
             XrayCoreState = "Error";
-            XrayCoreVersionShort = "运行异常";
-            XrayCoreBadgeText = "校验失败";
-            XrayCoreHeadline = "无法识别或执行 xray.exe（请检查文件完整性）";
-            XrayCoreDetailText = $"目标路径: {resolved}";
-            XrayCoreStatusText = $"无法识别或运行 xray.exe: {resolved}";
+            XrayCoreVersionShort = AppLocalization.T("运行异常", "Error");
+            XrayCoreBadgeText = AppLocalization.T("校验失败", "Failed");
+            XrayCoreHeadline = AppLocalization.T(
+                "无法识别或执行 xray.exe（请检查文件完整性）",
+                "Failed to execute or identify xray.exe (check file integrity)");
+            XrayCoreDetailText = AppLocalization.T($"目标路径: {resolved}", $"Target path: {resolved}");
+            XrayCoreStatusText = XrayCoreHeadline;
         }
         RefreshXrayDownloadProxyChoices();
     }
@@ -316,8 +344,8 @@ public partial class MainViewModel
         IsDownloadingXray = true;
         XrayDownloadProgressPercent = 0;
         XrayDownloadStatusText = selectedProxy is null
-            ? "正在准备下载 Xray-core..."
-            : $"正在通过代理「{selectedProxy.Name}」准备下载 Xray-core...";
+            ? AppLocalization.T("正在准备下载 Xray-core...", "Preparing to download Xray-core...")
+            : AppLocalization.T($"正在通过代理「{selectedProxy.Name}」准备下载 Xray-core...", $"Preparing to download Xray-core via \"{selectedProxy.Name}\"...");
         _xrayDownloadCts = new CancellationTokenSource();
 
         var progress = new Progress<XrayDownloadProgress>(p =>
@@ -359,22 +387,24 @@ public partial class MainViewModel
             SaveConfiguration();
             await RefreshXrayCoreStatusAsync();
             XrayDownloadProgressPercent = 100;
-            XrayDownloadStatusText = $"下载并验证成功: {res.DetectedVersion}";
-            StatusMessage = $"Xray-core 下载完成 ({res.VersionTag})";
+            XrayDownloadStatusText = AppLocalization.T($"下载并验证成功: {res.DetectedVersion}", $"Downloaded and verified: {res.DetectedVersion}");
+            StatusMessage = AppLocalization.T($"Xray-core 下载完成 ({res.VersionTag})", $"Xray-core downloaded ({res.VersionTag})");
         }
         catch (OperationCanceledException)
         {
-            XrayDownloadStatusText = "已取消下载 Xray-core";
-            StatusMessage = "已取消下载 Xray-core";
+            XrayDownloadStatusText = AppLocalization.T("已取消下载 Xray-core", "Xray-core download canceled");
+            StatusMessage = AppLocalization.T("已取消下载 Xray-core", "Xray-core download canceled");
         }
         catch (Exception ex)
         {
-            string err = $"下载 Xray-core 失败: {ex.Message}";
+            string err = AppLocalization.T($"下载 Xray-core 失败: {ex.Message}", $"Xray-core download failed: {ex.Message}");
             XrayDownloadStatusText = err;
             StatusMessage = err;
             System.Windows.MessageBox.Show(
-                $"{err}\n\n如无法直连 GitHub，可在上方「下载代理」中选择已有节点后重试，也可手动下载 Xray-windows-64.zip，解压 xray.exe 后在上方浏览指定路径或放入 data\\cores\\xray.exe。",
-                "Xray-core 下载失败",
+                AppLocalization.T(
+                    $"{err}\n\n如无法直连 GitHub，可在上方「下载代理」中选择已有节点后重试，也可手动下载 Xray-windows-64.zip，解压 xray.exe 后在上方浏览指定路径或放入 data\\cores\\xray.exe。",
+                    $"{err}\n\nIf GitHub is unreachable directly, pick an existing proxy under \"Download Proxy\" above and retry, or manually extract xray.exe from Xray-windows-64.zip into data\\cores\\xray.exe."),
+                AppLocalization.T("Xray-core 下载失败", "Xray-core Download Failed"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -402,7 +432,7 @@ public partial class MainViewModel
     private void ClearXrayCorePath()
     {
         XrayCorePath = string.Empty;
-        StatusMessage = "已清除自定义 Xray-core 路径";
+        StatusMessage = AppLocalization.T("已清除自定义 Xray-core 路径", "Cleared custom Xray-core path");
     }
 
     [RelayCommand]
@@ -424,7 +454,7 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
-            StatusMessage = $"打开 Xray-core 目录失败: {ex.Message}";
+            StatusMessage = AppLocalization.T($"打开 Xray-core 目录失败: {ex.Message}", $"Failed to open Xray-core folder: {ex.Message}");
         }
     }
 }

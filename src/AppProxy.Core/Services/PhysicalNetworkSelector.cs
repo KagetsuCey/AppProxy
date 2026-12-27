@@ -31,7 +31,7 @@ public sealed record OutboundInterfaceInfo
     public string DisplayIp =>
         IPv4Address?.ToString()
         ?? IPv6Address?.ToString()
-        ?? "无有效 IP";
+        ?? AppLocalization.T("无有效 IP", "No valid IP");
 
     public string DisplaySummary => $"{Name} ({DisplayIp})";
 }

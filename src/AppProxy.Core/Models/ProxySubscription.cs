@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AppProxy.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AppProxy.Core.Models;
@@ -95,14 +96,18 @@ public sealed partial class ProxySubscription : ObservableObject
             if (TotalBytes is > 0)
             {
                 long used = Math.Max(0, (UploadBytes ?? 0) + (DownloadBytes ?? 0));
-                parts.Add($"已用 {FormatBytes(used)} / {FormatBytes(TotalBytes.Value)}");
+                parts.Add(AppLocalization.T(
+                    $"已用 {FormatBytes(used)} / {FormatBytes(TotalBytes.Value)}",
+                    $"Used {FormatBytes(used)} / {FormatBytes(TotalBytes.Value)}"));
             }
             if (ExpireUnixSeconds is > 0)
             {
                 try
                 {
                     DateTime localExpire = DateTimeOffset.FromUnixTimeSeconds(ExpireUnixSeconds.Value).LocalDateTime;
-                    parts.Add($"到期 {localExpire:yyyy-MM-dd}");
+                    parts.Add(AppLocalization.T(
+                        $"到期 {localExpire:yyyy-MM-dd}",
+                        $"Expires {localExpire:yyyy-MM-dd}"));
                 }
                 catch
                 {
@@ -119,14 +124,18 @@ public sealed partial class ProxySubscription : ObservableObject
         {
             if (!LastUpdatedUtc.HasValue)
             {
-                return "尚未更新";
+                return AppLocalization.T("尚未更新", "Never updated");
             }
 
             DateTime local = DateTime.SpecifyKind(LastUpdatedUtc.Value, DateTimeKind.Utc).ToLocalTime();
-            string text = $"{local:MM-dd HH:mm} · {LastNodeCount} 个节点";
+            string text = AppLocalization.T(
+                $"{local:MM-dd HH:mm} · {LastNodeCount} 个节点",
+                $"{local:MM-dd HH:mm} · {LastNodeCount} nodes");
             if (LastUnsupportedCount > 0)
             {
-                text += $"（跳过 {LastUnsupportedCount} 个不支持）";
+                text += AppLocalization.T(
+                    $"（跳过 {LastUnsupportedCount} 个不支持）",
+                    $" ({LastUnsupportedCount} unsupported skipped)");
             }
             return text;
         }

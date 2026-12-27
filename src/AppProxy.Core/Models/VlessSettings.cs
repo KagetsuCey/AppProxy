@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using AppProxy.Core.Services;
 
 namespace AppProxy.Core.Models;
 
@@ -55,7 +56,7 @@ public sealed class VlessSettings
     {
         if (string.IsNullOrWhiteSpace(Uuid))
         {
-            error = "VLESS 节点缺少 UUID (id)";
+            error = AppLocalization.T("VLESS 节点缺少 UUID (id)", "VLESS node is missing UUID (id)");
             return false;
         }
 
@@ -64,13 +65,13 @@ public sealed class VlessSettings
         {
             if (string.IsNullOrWhiteSpace(PublicKey))
             {
-                error = "VLESS REALITY 节点缺少 PublicKey (pbk)";
+                error = AppLocalization.T("VLESS REALITY 节点缺少 PublicKey (pbk)", "VLESS REALITY node is missing PublicKey (pbk)");
                 return false;
             }
 
             if (string.IsNullOrWhiteSpace(Sni))
             {
-                error = "VLESS REALITY 节点缺少 SNI (serverName)";
+                error = AppLocalization.T("VLESS REALITY 节点缺少 SNI (serverName)", "VLESS REALITY node is missing SNI (serverName)");
                 return false;
             }
         }
