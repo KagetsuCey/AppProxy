@@ -82,14 +82,22 @@ public static class ProxyBatchParser
                 continue;
             }
 
-            if (TryParseSingleLine(line, defaultProtocol, allowXrayProtocols, out ProxyProfile? proxy, out string error))
+            try
             {
-                proxies.Add(proxy!);
+                if (TryParseSingleLine(line, defaultProtocol, allowXrayProtocols, out ProxyProfile? proxy, out string error))
+                {
+                    proxies.Add(proxy!);
+                }
+                else
+                {
+                    string preview = line.Length > 80 ? line[..80] + "..." : line;
+                    errors.Add(new ProxyBatchParseError(lineNo, preview, error));
+                }
             }
-            else
+            catch (UriFormatException ex)
             {
                 string preview = line.Length > 80 ? line[..80] + "..." : line;
-                errors.Add(new ProxyBatchParseError(lineNo, preview, error));
+                errors.Add(new ProxyBatchParseError(lineNo, preview, ex.Message));
             }
         }
 
@@ -192,7 +200,12 @@ public static class ProxyBatchParser
                 v.PublicKey.Trim(),
                 v.ShortId.Trim(),
                 v.NormalizedNetwork,
-                v.Flow.Trim());
+                v.Flow.Trim(),
+                v.Path.Trim(),
+                v.HostHeader.Trim().ToLowerInvariant(),
+                v.ServiceName.Trim(),
+                v.Mode.Trim(),
+                v.HeaderType.Trim().ToLowerInvariant());
         }
 
         if (proxy.Protocol == ProxyProtocol.Trojan && proxy.Trojan is { } t)
@@ -208,7 +221,12 @@ public static class ProxyBatchParser
                 t.PublicKey.Trim(),
                 t.ShortId.Trim(),
                 t.NormalizedNetwork,
-                t.Flow.Trim());
+                t.Flow.Trim(),
+                t.Path.Trim(),
+                t.HostHeader.Trim().ToLowerInvariant(),
+                t.ServiceName.Trim(),
+                t.Mode.Trim(),
+                t.HeaderType.Trim().ToLowerInvariant());
         }
 
         if (proxy.Protocol == ProxyProtocol.Vmess && proxy.Vmess is { } vm)

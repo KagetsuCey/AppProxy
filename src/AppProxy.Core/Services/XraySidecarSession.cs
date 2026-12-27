@@ -122,11 +122,31 @@ public sealed class XraySidecarSession : IDisposable
         }
 
         ArgumentNullException.ThrowIfNull(proxies);
-        if (proxies.Count == 0)
+        IReadOnlyList<ProxyProfile> uniqueProxies = proxies.DistinctBy(p => p.Id).ToList();
+        if (uniqueProxies.Count == 0)
         {
             throw new ArgumentException("At least one proxy is required.", nameof(proxies));
         }
 
+        try
+        {
+            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException && !ct.IsCancellationRequested)
+        {
+            // Retry once with freshly allocated ephemeral loopback ports to absorb TOCTOU port conflicts.
+            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp);
+        }
+    }
+
+    private static async Task<XraySidecarSession> StartBatchAttemptAsync(
+        string xrayExePath,
+        IReadOnlyList<ProxyProfile> proxies,
+        bool bypassGlobalTun,
+        string? preferredOutboundInterface,
+        CancellationToken ct,
+        bool enableUdp)
+    {
         string socksUser = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
         string socksPass = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
 

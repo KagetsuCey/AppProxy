@@ -2,6 +2,7 @@
 #include <winhttp.h>
 #include <MinHook.h>
 
+#include <cstddef>
 #include <cstring>
 
 namespace AppProxy::Hook {
@@ -162,9 +163,15 @@ DWORD WINAPI HookedWinHttpReadProxySettings(
             ? static_cast<size_t>(structSize)
             : sizeof(*pWinHttpProxySettings);
         std::memset(pWinHttpProxySettings, 0, clearSize);
-        pWinHttpProxySettings->dwStructSize = structSize != 0 ? structSize : sizeof(WINHTTP_PROXY_SETTINGS);
-        pWinHttpProxySettings->dwCurrentSettingsVersion = settingsVer;
-        pWinHttpProxySettings->dwFlags = WINHTTP_PROXY_TYPE_DIRECT;
+        if (clearSize >= offsetof(WINHTTP_PROXY_SETTINGS, dwStructSize) + sizeof(DWORD)) {
+            pWinHttpProxySettings->dwStructSize = structSize != 0 ? structSize : sizeof(WINHTTP_PROXY_SETTINGS);
+        }
+        if (clearSize >= offsetof(WINHTTP_PROXY_SETTINGS, dwCurrentSettingsVersion) + sizeof(DWORD)) {
+            pWinHttpProxySettings->dwCurrentSettingsVersion = settingsVer;
+        }
+        if (clearSize >= offsetof(WINHTTP_PROXY_SETTINGS, dwFlags) + sizeof(DWORD)) {
+            pWinHttpProxySettings->dwFlags = WINHTTP_PROXY_TYPE_DIRECT;
+        }
     }
     return ret;
 }

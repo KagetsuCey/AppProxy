@@ -427,13 +427,31 @@ public sealed class JobObjectTracker : IDisposable
 
             Task<string> readOutTask = outReader.ReadToEndAsync(ct);
             Task<string> readErrTask = errReader.ReadToEndAsync(ct);
-            await WaitForProcessHandleAsync(procHandle, ct);
+            try
+            {
+                await WaitForProcessHandleAsync(procHandle, ct);
+            }
+            catch
+            {
+                ObserveTaskFault(readOutTask);
+                ObserveTaskFault(readErrTask);
+                throw;
+            }
 
             string stdout = await readOutTask;
             string stderr = await readErrTask;
             GetExitCodeProcess(procHandle, out uint exitCode);
             return (unchecked((int)exitCode), stdout, stderr);
         }
+    }
+
+    private static void ObserveTaskFault(Task task)
+    {
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private sealed class ProcessWaitHandle : WaitHandle

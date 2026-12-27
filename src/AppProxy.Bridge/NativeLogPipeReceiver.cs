@@ -35,6 +35,31 @@ internal sealed class NativeLogPipeReceiver
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(
+        IntPtr hProcess,
+        out long lpCreationTime,
+        out long lpExitTime,
+        out long lpKernelTime,
+        out long lpUserTime);
+
+    private static bool TryGetProcessCreationTime(uint pid, out long creationFileTime)
+    {
+        creationFileTime = 0;
+        if (pid == 0) return false;
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return false;
+        try
+        {
+            return GetProcessTimes(handle, out creationFileTime, out _, out _, out _);
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
     private static bool IsProcessAlive(uint pid)
     {
         if (pid == 0) return false;
@@ -309,6 +334,12 @@ internal sealed class NativeLogPipeReceiver
                 if (pipeClientPid == 0 ||
                     !ProcessInspectionHelper.TryGetParentPid(childPid, out uint actualParentPid) ||
                     actualParentPid != pipeClientPid)
+                {
+                    return;
+                }
+                if (TryGetProcessCreationTime(pipeClientPid, out long parentCreated) &&
+                    TryGetProcessCreationTime(childPid, out long childCreated) &&
+                    childCreated < parentCreated)
                 {
                     return;
                 }

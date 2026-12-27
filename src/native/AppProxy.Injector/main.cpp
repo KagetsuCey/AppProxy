@@ -537,15 +537,21 @@ int wmain(int argc, wchar_t* argv[]) {
             hsi.hStdError = INVALID_HANDLE_VALUE;
             PROCESS_INFORMATION hpi{};
             if (CreateProcessW(helperExe.c_str(), helperCmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, selfDir.c_str(), &hsi, &hpi)) {
-                WaitForSingleObject(hpi.hProcess, 10000);
-                DWORD exitCode = 1;
-                GetExitCodeProcess(hpi.hProcess, &exitCode);
+                DWORD waitRes = WaitForSingleObject(hpi.hProcess, 10000);
+                if (waitRes == WAIT_TIMEOUT) {
+                    TerminateProcess(hpi.hProcess, 1);
+                    injected = false;
+                    err = "Cross-architecture injector helper timed out";
+                } else {
+                    DWORD exitCode = 1;
+                    GetExitCodeProcess(hpi.hProcess, &exitCode);
+                    injected = (exitCode == 0);
+                    if (!injected) {
+                        err = "Cross-architecture injector helper failed";
+                    }
+                }
                 CloseHandle(hpi.hThread);
                 CloseHandle(hpi.hProcess);
-                injected = (exitCode == 0);
-                if (!injected) {
-                    err = "Cross-architecture injector helper failed";
-                }
             } else {
                 injectWin32Err = GetLastError();
                 err = "Failed to launch cross-architecture injector helper";

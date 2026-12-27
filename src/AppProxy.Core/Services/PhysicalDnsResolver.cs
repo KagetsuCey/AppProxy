@@ -433,7 +433,7 @@ public static class PhysicalDnsResolver
         return bodySpan.ToArray();
     }
 
-    private static byte[] DecodeChunkedBody(ReadOnlySpan<byte> data)
+    internal static byte[] DecodeChunkedBody(ReadOnlySpan<byte> data)
     {
         using var ms = new MemoryStream();
         int offset = 0;
@@ -449,8 +449,15 @@ public static class PhysicalDnsResolver
             offset += crlf + 2;
             if (offset >= data.Length || chunkSize > data.Length - offset) break;
             ms.Write(data.Slice(offset, chunkSize));
-            if (data.Length - offset - chunkSize < 2) break;
-            offset += chunkSize + 2;
+            offset += chunkSize;
+            if (offset + 2 <= data.Length && data[offset] == '\r' && data[offset + 1] == '\n')
+            {
+                offset += 2;
+            }
+            else
+            {
+                break;
+            }
         }
         return ms.ToArray();
     }
@@ -458,6 +465,14 @@ public static class PhysicalDnsResolver
     public static byte[] BuildDnsQueryPacket(string domain, ushort qtype, ushort txId)
     {
         string clean = domain.Trim().TrimEnd('.');
+        if (string.IsNullOrEmpty(clean))
+        {
+            throw new ArgumentException("Domain name cannot be empty.", nameof(domain));
+        }
+        if (clean.Any(c => c > 127))
+        {
+            clean = new System.Globalization.IdnMapping().GetAscii(clean);
+        }
         using var ms = new MemoryStream(64);
         Span<byte> header = stackalloc byte[12];
         BinaryPrimitives.WriteUInt16BigEndian(header[0..2], txId);
@@ -469,7 +484,7 @@ public static class PhysicalDnsResolver
         ms.Write(header);
 
         int wireNameLen = 1; // Root label terminator
-        foreach (string label in clean.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        foreach (string label in clean.Split('.'))
         {
             byte[] labelBytes = Encoding.ASCII.GetBytes(label);
             if (labelBytes.Length == 0 || labelBytes.Length > 63)

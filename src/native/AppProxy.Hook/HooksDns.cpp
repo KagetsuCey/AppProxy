@@ -98,12 +98,22 @@ bool ShouldUseFakeDns(const char* nodeName, int aiFlags) {
     if ((flags & IPC::FLAG_REMOTE_DNS) == 0) return false;
     if (aiFlags & AI_NUMERICHOST) return false;
 
+    std::string host(nodeName);
+    while (!host.empty() && host.back() == '.') {
+        host.pop_back();
+    }
+    if (host.empty()) return false;
+
+    std::string ipCandidate = host;
+    size_t scopePos = ipCandidate.find('%');
+    if (scopePos != std::string::npos) {
+        ipCandidate.resize(scopePos);
+    }
     in_addr v4{};
     in6_addr v6{};
-    if (inet_pton(AF_INET, nodeName, &v4) == 1) return false;
-    if (inet_pton(AF_INET6, nodeName, &v6) == 1) return false;
+    if (inet_pton(AF_INET, ipCandidate.c_str(), &v4) == 1) return false;
+    if (inet_pton(AF_INET6, ipCandidate.c_str(), &v6) == 1) return false;
 
-    std::string host(nodeName);
     if (_stricmp(host.c_str(), "localhost") == 0 ||
         _stricmp(host.c_str(), "localhost.localdomain") == 0 ||
         EndsWithNoCase(host, ".local") ||

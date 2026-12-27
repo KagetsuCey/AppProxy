@@ -185,6 +185,7 @@ public partial class MainViewModel
             IsProxyBatchRunning = false;
             ProxyBatchProgressPercent = 0;
             ProxyBatchProgressText = string.Empty;
+            Interlocked.Exchange(ref _batchStatsRefreshQueued, 0);
         }
         cts.Dispose();
     }
@@ -553,11 +554,18 @@ public partial class MainViewModel
             {
                 if (dispatcher is not null)
                 {
-                    _ = dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                    try
+                    {
+                        _ = dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                        {
+                            Interlocked.Exchange(ref _batchStatsRefreshQueued, 0);
+                            RefreshProxyStatsAndSelection();
+                        });
+                    }
+                    catch
                     {
                         Interlocked.Exchange(ref _batchStatsRefreshQueued, 0);
-                        RefreshProxyStatsAndSelection();
-                    });
+                    }
                 }
                 else
                 {
@@ -1672,6 +1680,7 @@ public partial class MainViewModel
             ? null
             : PreferredOutboundInterface;
         using var gate = new SemaphoreSlim(16, 16);
+        using var singleXrayGate = new SemaphoreSlim(4, 4);
         int completed = 0;
         bool canceled = false;
         var (batchCts, batchGen) = BeginProxyBatch("正在测速", "Testing latency", list.Count);
@@ -1725,15 +1734,31 @@ public partial class MainViewModel
                     {
                         if (!p.IsTesting && !ct.IsCancellationRequested)
                         {
-                            await ProxyTester.TestProxyAsync(
-                                p,
-                                TestProbeHost,
-                                TestProbePort,
-                                ct,
-                                BypassGlobalTun,
-                                preferredNic,
-                                XrayCorePath,
-                                batchSidecar?.GetLocalSocksProfile(p.Id));
+                            ProxyProfile? transportOverride = batchSidecar?.GetLocalSocksProfile(p.Id);
+                            bool needsFallbackXrayGate = p.RequiresXrayCore && transportOverride is null;
+                            if (needsFallbackXrayGate)
+                            {
+                                await singleXrayGate.WaitAsync(ct);
+                            }
+                            try
+                            {
+                                await ProxyTester.TestProxyAsync(
+                                    p,
+                                    TestProbeHost,
+                                    TestProbePort,
+                                    ct,
+                                    BypassGlobalTun,
+                                    preferredNic,
+                                    XrayCorePath,
+                                    transportOverride);
+                            }
+                            finally
+                            {
+                                if (needsFallbackXrayGate)
+                                {
+                                    singleXrayGate.Release();
+                                }
+                            }
                         }
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)

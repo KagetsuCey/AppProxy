@@ -19,6 +19,7 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
     private readonly bool _bypassGlobalTun;
     private readonly string? _preferredOutboundInterface;
     private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _connectionSlots = new(128, 128);
     private readonly byte[] _usernameBytes;
     private readonly byte[] _passwordBytes;
     private int _disposed;
@@ -65,7 +66,22 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
                 continue;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, ct), CancellationToken.None);
+            if (!_connectionSlots.Wait(0))
+            {
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await HandleClientAsync(client, ct);
+                }
+                finally
+                {
+                    _connectionSlots.Release();
+                }
+            }, CancellationToken.None);
         }
     }
 
@@ -212,16 +228,24 @@ public sealed class PhysicalDirectSocksProxy : IDisposable
                     SocketError.HostUnreachable => 0x04,
                     _ => 0x01
                 };
-                await SendReplyAsync(localStream, rep, ct);
+                using var replyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                replyCts.CancelAfter(TimeSpan.FromSeconds(5));
+                await SendReplyAsync(localStream, rep, replyCts.Token);
                 return;
             }
             catch
             {
-                await SendReplyAsync(localStream, 0x01, ct);
+                using var replyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                replyCts.CancelAfter(TimeSpan.FromSeconds(5));
+                await SendReplyAsync(localStream, 0x01, replyCts.Token);
                 return;
             }
 
-            await SendReplyAsync(localStream, 0x00, ct);
+            using (var replyCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                replyCts.CancelAfter(TimeSpan.FromSeconds(5));
+                await SendReplyAsync(localStream, 0x00, replyCts.Token);
+            }
 
             using NetworkStream upstreamStream = upstreamClient.GetStream();
             Task upTask = RelayAsync(localStream, upstreamStream, localClient.Client, upstreamClient.Client, ct);

@@ -235,7 +235,8 @@ public static class ShortcutResolver
         if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) return;
 
         string? resolvedAppExe = Directory.GetDirectories(rootDir, "app-*")
-            .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(d => TryParseAppFolderVersion(Path.GetFileName(d)))
+            .ThenByDescending(d => d, StringComparer.OrdinalIgnoreCase)
             .Select(d =>
             {
                 string fullDir = Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -259,7 +260,12 @@ public static class ShortcutResolver
             }
             else
             {
-                extractedArgs = argsRest;
+                int nextFlagIdx = argsRest.IndexOf(" --processStart", StringComparison.OrdinalIgnoreCase);
+                int nextStartArgsIdx = argsRest.IndexOf(" --process-start-args", StringComparison.OrdinalIgnoreCase);
+                int cutIdx = -1;
+                if (nextFlagIdx >= 0) cutIdx = nextFlagIdx;
+                if (nextStartArgsIdx >= 0 && (cutIdx < 0 || nextStartArgsIdx < cutIdx)) cutIdx = nextStartArgsIdx;
+                extractedArgs = (cutIdx >= 0 ? argsRest[..cutIdx] : argsRest).TrimEnd();
             }
         }
 
@@ -271,6 +277,21 @@ public static class ShortcutResolver
 
         targetExe = resolvedAppExe;
         arguments = extractedArgs;
+    }
+
+    private static Version TryParseAppFolderVersion(string folderName)
+    {
+        if (folderName.StartsWith("app-", StringComparison.OrdinalIgnoreCase))
+        {
+            string verPart = folderName[4..];
+            int dashIdx = verPart.IndexOf('-');
+            if (dashIdx >= 0) verPart = verPart[..dashIdx];
+            if (Version.TryParse(verPart, out Version? v))
+            {
+                return v;
+            }
+        }
+        return new Version(0, 0);
     }
 
     public static string CreateAppDesktopShortcut(

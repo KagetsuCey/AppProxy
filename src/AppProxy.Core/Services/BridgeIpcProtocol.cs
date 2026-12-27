@@ -171,7 +171,7 @@ public sealed class BridgeLaunchRequest
             return string.Join(' ', parts);
         }
 
-        if (rawArgs.Contains("--user-data-dir", StringComparison.OrdinalIgnoreCase))
+        if (ContainsCommandLineFlag(rawArgs, "--user-data-dir"))
         {
             return rawArgs;
         }

@@ -3,6 +3,7 @@
 #include <MinHook.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
@@ -124,18 +125,24 @@ std::wstring QueryNtKeyPath(HKEY hKey) {
     uint8_t stackBuf[1024]{};
     ULONG needed = 0;
     LONG status = fnNtQueryKey(hKey, kKeyNameInformation, stackBuf, sizeof(stackBuf), &needed);
-    if (status == kStatusSuccess) {
+    if (status == kStatusSuccess && needed >= offsetof(NtKeyNameInformation, Name) && needed <= sizeof(stackBuf)) {
         const auto* info = reinterpret_cast<const NtKeyNameInformation*>(stackBuf);
-        return std::wstring(info->Name, info->NameLength / sizeof(wchar_t));
+        const size_t maxNameBytes = needed - offsetof(NtKeyNameInformation, Name);
+        if (info->NameLength <= maxNameBytes) {
+            return std::wstring(info->Name, info->NameLength / sizeof(wchar_t));
+        }
     }
 
     if ((status == kStatusBufferOverflow || status == kStatusBufferTooSmall) &&
         needed > sizeof(NtKeyNameInformation) && needed <= 65536) {
         std::vector<uint8_t> heapBuf(needed);
-        status = fnNtQueryKey(hKey, kKeyNameInformation, heapBuf.data(), needed, &needed);
-        if (status == kStatusSuccess) {
+        status = fnNtQueryKey(hKey, kKeyNameInformation, heapBuf.data(), static_cast<ULONG>(heapBuf.size()), &needed);
+        if (status == kStatusSuccess && needed >= offsetof(NtKeyNameInformation, Name) && needed <= heapBuf.size()) {
             const auto* info = reinterpret_cast<const NtKeyNameInformation*>(heapBuf.data());
-            return std::wstring(info->Name, info->NameLength / sizeof(wchar_t));
+            const size_t maxNameBytes = needed - offsetof(NtKeyNameInformation, Name);
+            if (info->NameLength <= maxNameBytes) {
+                return std::wstring(info->Name, info->NameLength / sizeof(wchar_t));
+            }
         }
     }
 

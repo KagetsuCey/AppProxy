@@ -35,6 +35,15 @@ FnCreateProcessA g_TrueKbCreateProcessA = nullptr;
 FnResumeThread g_TrueKbResumeThread = nullptr;
 thread_local bool t_inCreateProcessHook = false;
 thread_local bool t_inResumeThreadHook = false;
+
+struct ScopedBoolFlag {
+    bool& target;
+    bool prev;
+    explicit ScopedBoolFlag(bool& flag, bool newVal = true) : target(flag), prev(flag) { target = newVal; }
+    ~ScopedBoolFlag() { target = prev; }
+    ScopedBoolFlag(const ScopedBoolFlag&) = delete;
+    ScopedBoolFlag& operator=(const ScopedBoolFlag&) = delete;
+};
 FnLoadLibraryW g_TrueLoadLibraryW = nullptr;
 FnLoadLibraryExW g_TrueLoadLibraryExW = nullptr;
 FnLoadLibraryA g_TrueLoadLibraryA = nullptr;
@@ -175,26 +184,32 @@ public:
             if (entry.Attribute == PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY &&
                 entry.lpValue &&
                 entry.cbSize >= sizeof(DWORD64) &&
-                IsMemoryReadable(entry.lpValue, sizeof(DWORD64))) {
-                const auto* src = static_cast<const DWORD64*>(entry.lpValue);
-                m_strippedPolicy[0] = src[0];
+                IsMemoryReadable(entry.lpValue, entry.cbSize)) {
+                const size_t wordCount = (entry.cbSize + sizeof(DWORD64) - 1) / sizeof(DWORD64);
+                m_strippedPolicy.assign(wordCount, 0);
+                std::memcpy(m_strippedPolicy.data(), entry.lpValue, entry.cbSize);
+
                 constexpr DWORD64 kStripMask0 =
                     PROCESS_CREATION_MITIGATION_POLICY_BLOCK_NON_MICROSOFT_BINARIES_MASK |
                     PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_MASK |
                     PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_MASK;
-                m_strippedPolicy[0] &= ~kStripMask0;
+                constexpr DWORD64 kOffVal0 =
+                    PROCESS_CREATION_MITIGATION_POLICY_BLOCK_NON_MICROSOFT_BINARIES_ALWAYS_OFF |
+                    PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_OFF |
+                    PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_OFF;
+                m_strippedPolicy[0] = (m_strippedPolicy[0] & ~kStripMask0) | kOffVal0;
 
-                if (entry.cbSize >= 2 * sizeof(DWORD64) && IsMemoryReadable(entry.lpValue, 2 * sizeof(DWORD64))) {
-                    m_strippedPolicy[1] = src[1];
+                if (entry.cbSize >= 2 * sizeof(DWORD64)) {
                     constexpr DWORD64 kStripMask1 =
                         PROCESS_CREATION_MITIGATION_POLICY2_LOADER_INTEGRITY_CONTINUITY_MASK |
                         PROCESS_CREATION_MITIGATION_POLICY2_MODULE_TAMPERING_PROTECTION_MASK;
-                    m_strippedPolicy[1] &= ~kStripMask1;
-                    valueSize = 2 * sizeof(DWORD64);
-                } else {
-                    valueSize = sizeof(DWORD64);
+                    constexpr DWORD64 kOffVal1 =
+                        PROCESS_CREATION_MITIGATION_POLICY2_LOADER_INTEGRITY_CONTINUITY_ALWAYS_OFF |
+                        PROCESS_CREATION_MITIGATION_POLICY2_MODULE_TAMPERING_PROTECTION_ALWAYS_OFF;
+                    m_strippedPolicy[1] = (m_strippedPolicy[1] & ~kStripMask1) | kOffVal1;
                 }
-                valuePtr = m_strippedPolicy;
+                valuePtr = m_strippedPolicy.data();
+                valueSize = entry.cbSize;
             }
 
             if (!UpdateProcThreadAttribute(clonedList, 0, entry.Attribute, valuePtr, valueSize, nullptr, nullptr)) {
@@ -245,7 +260,7 @@ private:
     const void* m_origStartupInfo = nullptr;
     std::vector<uint8_t> m_attrBuf;
     LPPROC_THREAD_ATTRIBUTE_LIST m_clonedList = nullptr;
-    DWORD64 m_strippedPolicy[2]{};
+    std::vector<DWORD64> m_strippedPolicy;
     STARTUPINFOEXW m_clonedSiW{};
     STARTUPINFOEXA m_clonedSiA{};
 };
@@ -364,8 +379,7 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
     }
     bool helperCreated = false;
     {
-        bool prevInCreate = t_inCreateProcessHook;
-        t_inCreateProcessHook = true;
+        ScopedBoolFlag inCreate(t_inCreateProcessHook, true);
         helperCreated = fnCreate(
             helperExe.c_str(),
             cmdLine.data(),
@@ -377,13 +391,18 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
             g_config.selfDir.c_str(),
             &si,
             &pi) != FALSE;
-        t_inCreateProcessHook = prevInCreate;
     }
     if (!helperCreated) {
         return false;
     }
 
-    WaitForSingleObject(pi.hProcess, 6000);
+    DWORD waitRes = WaitForSingleObject(pi.hProcess, 6000);
+    if (waitRes == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return false;
+    }
     DWORD exitCode = 1;
     GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
@@ -392,14 +411,10 @@ bool InjectCrossBitnessViaHelper(DWORD pid, DWORD tid, bool childIs64) {
 }
 
 DWORD SafeResumeThread(HANDLE hThread) {
-    bool prev = t_inResumeThreadHook;
-    t_inResumeThreadHook = true;
-    DWORD res = static_cast<DWORD>(-1);
-    if (g_TrueResumeThread) res = g_TrueResumeThread(hThread);
-    else if (g_TrueKbResumeThread) res = g_TrueKbResumeThread(hThread);
-    else res = ::ResumeThread(hThread);
-    t_inResumeThreadHook = prev;
-    return res;
+    ScopedBoolFlag inResume(t_inResumeThreadHook, true);
+    if (g_TrueResumeThread) return g_TrueResumeThread(hThread);
+    if (g_TrueKbResumeThread) return g_TrueKbResumeThread(hThread);
+    return ::ResumeThread(hThread);
 }
 
 bool InjectChildProcess(HANDLE hProcess, HANDLE hThread, DWORD pid, DWORD tid) {
@@ -515,8 +530,10 @@ std::vector<wchar_t> CloneEnvironmentWithAppProxy(LPVOID lpEnvironment, bool isU
         }
         return eq == std::wstring::npos ? kv : kv.substr(0, eq);
     };
-    std::sort(entries.begin(), entries.end(), [&keyOf](const std::wstring& a, const std::wstring& b) {
-        return _wcsicmp(keyOf(a).c_str(), keyOf(b).c_str()) < 0;
+    std::stable_sort(entries.begin(), entries.end(), [&keyOf](const std::wstring& a, const std::wstring& b) {
+        std::wstring ka = keyOf(a);
+        std::wstring kb = keyOf(b);
+        return CompareStringOrdinal(ka.c_str(), -1, kb.c_str(), -1, TRUE) == CSTR_LESS_THAN;
     });
 
     for (const auto& entry : entries) {
@@ -565,8 +582,9 @@ BOOL WINAPI HookedCreateProcessW(
     }
 
     BOOL ok = FALSE;
+    DWORD createErr = 0;
     {
-        t_inCreateProcessHook = true;
+        ScopedBoolFlag inCreate(t_inCreateProcessHook, true);
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, true);
         ok = g_TrueCreateProcessW(
             lpApplicationName,
@@ -579,8 +597,9 @@ BOOL WINAPI HookedCreateProcessW(
             lpCurrentDirectory,
             stripMitigation.EffectiveStartupInfoW(),
             lpProcessInformation);
-        t_inCreateProcessHook = false;
+        if (!ok) createErr = GetLastError();
     }
+    if (!ok) SetLastError(createErr);
 
     if (ok) {
         if (callerSuspended) {
@@ -638,8 +657,9 @@ BOOL WINAPI HookedCreateProcessA(
     }
 
     BOOL ok = FALSE;
+    DWORD createErr = 0;
     {
-        t_inCreateProcessHook = true;
+        ScopedBoolFlag inCreate(t_inCreateProcessHook, true);
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, false);
         ok = g_TrueCreateProcessA(
             lpApplicationName,
@@ -652,8 +672,9 @@ BOOL WINAPI HookedCreateProcessA(
             lpCurrentDirectory,
             stripMitigation.EffectiveStartupInfoA(),
             lpProcessInformation);
-        t_inCreateProcessHook = false;
+        if (!ok) createErr = GetLastError();
     }
+    if (!ok) SetLastError(createErr);
 
     if (ok) {
         if (callerSuspended) {
@@ -713,8 +734,9 @@ BOOL WINAPI HookedCreateProcessAsUserW(
     }
 
     BOOL ok = FALSE;
+    DWORD createErr = 0;
     {
-        t_inCreateProcessHook = true;
+        ScopedBoolFlag inCreate(t_inCreateProcessHook, true);
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, true);
         ok = g_TrueCreateProcessAsUserW(
             hToken,
@@ -728,8 +750,9 @@ BOOL WINAPI HookedCreateProcessAsUserW(
             lpCurrentDirectory,
             stripMitigation.EffectiveStartupInfoW(),
             lpProcessInformation);
-        t_inCreateProcessHook = false;
+        if (!ok) createErr = GetLastError();
     }
+    if (!ok) SetLastError(createErr);
 
     if (ok) {
         if (callerSuspended) {
@@ -779,15 +802,17 @@ BOOL WINAPI HookedKbCreateProcessW(
     }
 
     BOOL ok = FALSE;
+    DWORD createErr = 0;
     {
-        t_inCreateProcessHook = true;
+        ScopedBoolFlag inCreate(t_inCreateProcessHook, true);
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, true);
         ok = g_TrueKbCreateProcessW(
             lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
             bInheritHandles, patchedFlags, effectiveEnv, lpCurrentDirectory,
             stripMitigation.EffectiveStartupInfoW(), lpProcessInformation);
-        t_inCreateProcessHook = false;
+        if (!ok) createErr = GetLastError();
     }
+    if (!ok) SetLastError(createErr);
 
     if (ok) {
         if (callerSuspended) {
@@ -837,15 +862,17 @@ BOOL WINAPI HookedKbCreateProcessA(
     }
 
     BOOL ok = FALSE;
+    DWORD createErr = 0;
     {
-        t_inCreateProcessHook = true;
+        ScopedBoolFlag inCreate(t_inCreateProcessHook, true);
         ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, false);
         ok = g_TrueKbCreateProcessA(
             lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
             bInheritHandles, patchedFlags, effectiveEnv, lpCurrentDirectory,
             stripMitigation.EffectiveStartupInfoA(), lpProcessInformation);
-        t_inCreateProcessHook = false;
+        if (!ok) createErr = GetLastError();
     }
+    if (!ok) SetLastError(createErr);
 
     if (ok) {
         if (callerSuspended) {
@@ -868,23 +895,13 @@ BOOL WINAPI HookedKbCreateProcessA(
 DWORD WINAPI HookedResumeThread(HANDLE hThread) {
     PendingChildInfo child{};
     bool found = false;
+    std::vector<std::pair<HANDLE, DWORD>> candidates;
     {
         std::lock_guard<std::mutex> lock(g_pendingChildrenMutex);
         if (g_pendingChildren.size() > 64) {
-            for (auto pit = g_pendingChildren.begin(); pit != g_pendingChildren.end(); ) {
-                DWORD exitCode = 0;
-                HANDLE hCheck = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pit->second.pid);
-                if (!hCheck) {
-                    pit = g_pendingChildren.erase(pit);
-                    continue;
-                }
-                bool alive = GetExitCodeProcess(hCheck, &exitCode) && exitCode == STILL_ACTIVE;
-                CloseHandle(hCheck);
-                if (!alive) {
-                    pit = g_pendingChildren.erase(pit);
-                } else {
-                    ++pit;
-                }
+            candidates.reserve(g_pendingChildren.size());
+            for (const auto& kv : g_pendingChildren) {
+                candidates.emplace_back(kv.first, kv.second.pid);
             }
         }
         auto it = g_pendingChildren.find(hThread);
@@ -895,9 +912,36 @@ DWORD WINAPI HookedResumeThread(HANDLE hThread) {
         }
     }
 
+    if (!candidates.empty()) {
+        std::vector<std::pair<HANDLE, DWORD>> dead;
+        for (const auto& cand : candidates) {
+            DWORD exitCode = 0;
+            HANDLE hCheck = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, cand.second);
+            if (!hCheck) {
+                dead.push_back(cand);
+                continue;
+            }
+            bool alive = GetExitCodeProcess(hCheck, &exitCode) && exitCode == STILL_ACTIVE;
+            CloseHandle(hCheck);
+            if (!alive) {
+                dead.push_back(cand);
+            }
+        }
+        if (!dead.empty()) {
+            std::lock_guard<std::mutex> lock(g_pendingChildrenMutex);
+            for (const auto& d : dead) {
+                auto pit = g_pendingChildren.find(d.first);
+                if (pit != g_pendingChildren.end() && pit->second.pid == d.second) {
+                    g_pendingChildren.erase(pit);
+                }
+            }
+        }
+    }
+
     if (found && child.pid != 0) {
         DWORD actualTid = GetThreadId(hThread);
-        if (actualTid != 0 && actualTid == child.tid) {
+        DWORD actualPid = GetProcessIdOfThread(hThread);
+        if (actualTid != 0 && actualTid == child.tid && actualPid == child.pid) {
             HANDLE hProc = OpenProcess(
                 PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                     PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
@@ -915,10 +959,8 @@ DWORD WINAPI HookedResumeThread(HANDLE hThread) {
 
 DWORD WINAPI HookedKbResumeThread(HANDLE hThread) {
     if (!t_inResumeThreadHook) {
-        t_inResumeThreadHook = true;
-        DWORD result = HookedResumeThread(hThread);
-        t_inResumeThreadHook = false;
-        return result;
+        ScopedBoolFlag inResume(t_inResumeThreadHook, true);
+        return HookedResumeThread(hThread);
     }
     return g_TrueKbResumeThread ? g_TrueKbResumeThread(hThread) : ::ResumeThread(hThread);
 }

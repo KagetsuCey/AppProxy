@@ -280,7 +280,22 @@ public partial class MainViewModel
     {
         if (IsMonitorPaused)
         {
-            while (_pendingConnectionOps.Count > 4000 && _pendingConnectionOps.TryDequeue(out _)) { }
+            int toTrim = _pendingConnectionOps.Count - 4000;
+            if (toTrim > 0)
+            {
+                var preservedDisconnects = new List<uint>();
+                for (int i = 0; i < toTrim && _pendingConnectionOps.TryDequeue(out var dropped); i++)
+                {
+                    if (dropped.IsDisconnect)
+                    {
+                        preservedDisconnects.Add(dropped.DisconnectBridgePid);
+                    }
+                }
+                foreach (uint pid in preservedDisconnects)
+                {
+                    _pendingConnectionOps.Enqueue(ConnectionQueueItem.ForDisconnect(pid));
+                }
+            }
             while (_pendingEvents.Count > 4000 && _pendingEvents.TryDequeue(out _)) { }
             if (Interlocked.Exchange(ref _bridgeSummaryDirty, 0) != 0)
             {
@@ -336,10 +351,12 @@ public partial class MainViewModel
     [RelayCommand]
     private void ClearConnections()
     {
+        while (_pendingConnectionOps.TryDequeue(out _)) { }
         _connectionIndex.Clear();
         Connections.Clear();
         RefreshTrafficTotals();
         RefreshMonitorEmptyStates();
+        OnPropertyChanged(nameof(ConnectionsTotalDisplayText));
     }
 
     [RelayCommand]

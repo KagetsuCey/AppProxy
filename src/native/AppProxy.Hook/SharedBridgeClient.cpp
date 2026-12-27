@@ -283,17 +283,24 @@ uint32_t SharedBridgeClient::GetLiveFlagsNoConnect() {
     if (cachedSlot >= 0 && static_cast<uint32_t>(cachedSlot) < IPC::kMaxSessions) {
         const auto& s = shared->sessions[cachedSlot];
         if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
-            return AtomicLoadU32(s.flags);
+            uint32_t candidate = AtomicLoadU32(s.flags);
+            if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+                return candidate;
+            }
         }
     }
 
     for (uint32_t i = 0; i < IPC::kMaxSessions; ++i) {
         const auto& s = shared->sessions[i];
         if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
-            g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
-            return AtomicLoadU32(s.flags);
+            uint32_t candidate = AtomicLoadU32(s.flags);
+            if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+                g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
+                return candidate;
+            }
         }
     }
+    g_cachedSessionSlot.store(-1, std::memory_order_relaxed);
     return flags;
 }
 
@@ -307,15 +314,21 @@ uint32_t SharedBridgeClient::GetEffectiveFlags() {
     if (cachedSlot >= 0 && static_cast<uint32_t>(cachedSlot) < IPC::kMaxSessions) {
         const auto& s = shared->sessions[cachedSlot];
         if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
-            return AtomicLoadU32(s.flags);
+            uint32_t candidate = AtomicLoadU32(s.flags);
+            if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+                return candidate;
+            }
         }
     }
 
     for (uint32_t i = 0; i < IPC::kMaxSessions; ++i) {
         const auto& s = shared->sessions[i];
         if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
-            g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
-            return AtomicLoadU32(s.flags);
+            uint32_t candidate = AtomicLoadU32(s.flags);
+            if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+                g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
+                return candidate;
+            }
         }
     }
     g_cachedSessionSlot.store(-1, std::memory_order_relaxed);
