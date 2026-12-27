@@ -36,7 +36,7 @@ echo [2/4] Building Native Hook ^& Injector (x64)...
 "%MSBUILD%" src\native\AppProxy.Injector\AppProxy.Injector.vcxproj /p:Configuration=Release /p:Platform=x64 /m || exit /b 1
 
 echo.
-echo [3/4] Restoring and Building Standalone Bridge ^& C# WPF UI (.NET 8)...
+echo [3/4] Restoring and Building Standalone Bridge ^& C# WPF UI (.NET 10)...
 dotnet build src\AppProxy.Bridge\AppProxy.Bridge.csproj -c Release || exit /b 1
 dotnet build src\AppProxy.UI\AppProxy.UI.csproj -c Release || exit /b 1
 
@@ -46,6 +46,6 @@ dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release || exit /b 1
 
 echo.
 echo Build ^& Test succeeded!
-echo Output UI executable: src\AppProxy.UI\bin\Release\net8.0-windows\AppProxy.UI.exe
-echo Output Bridge executable: src\AppProxy.UI\bin\Release\net8.0-windows\AppProxy.Bridge.exe
+echo Output UI executable: src\AppProxy.UI\bin\Release\net10.0-windows\AppProxy.UI.exe
+echo Output Bridge executable: src\AppProxy.UI\bin\Release\net10.0-windows\AppProxy.Bridge.exe
 endlocal

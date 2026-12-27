@@ -224,10 +224,11 @@ public class SecurityHardeningTests
     public async Task NativeLogPipeReceiver_ReadBoundedLineAsync_ThrowsOnOversizedLine()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        string bridgeDll = Path.Combine(repoRoot, "src", "AppProxy.Bridge", "bin", "Release", "net8.0-windows", "AppProxy.Bridge.dll");
+        string tfm = Path.GetFileName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        string bridgeDll = Path.Combine(repoRoot, "src", "AppProxy.Bridge", "bin", "Release", tfm, "AppProxy.Bridge.dll");
         if (!File.Exists(bridgeDll))
         {
-            bridgeDll = Path.Combine(repoRoot, "src", "AppProxy.Bridge", "bin", "Debug", "net8.0-windows", "AppProxy.Bridge.dll");
+            bridgeDll = Path.Combine(repoRoot, "src", "AppProxy.Bridge", "bin", "Debug", tfm, "AppProxy.Bridge.dll");
         }
         Assert.True(File.Exists(bridgeDll), $"Bridge assembly not found at {bridgeDll}");
 

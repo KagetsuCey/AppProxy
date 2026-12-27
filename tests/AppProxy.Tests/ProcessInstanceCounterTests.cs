@@ -570,13 +570,14 @@ public class ProcessInstanceCounterTests
         string local = Path.Combine(AppContext.BaseDirectory, "AppProxy.Bridge.exe");
         if (File.Exists(local)) return local;
 
+        string tfm = Path.GetFileName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            string releaseCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Release", "net8.0-windows", "AppProxy.Bridge.exe");
+            string releaseCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Release", tfm, "AppProxy.Bridge.exe");
             if (File.Exists(releaseCandidate)) return releaseCandidate;
 
-            string debugCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Debug", "net8.0-windows", "AppProxy.Bridge.exe");
+            string debugCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Debug", tfm, "AppProxy.Bridge.exe");
             if (File.Exists(debugCandidate)) return debugCandidate;
 
             dir = dir.Parent;

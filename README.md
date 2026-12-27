@@ -36,7 +36,7 @@ AppProxy.sln
 │   │   └── shared_layout.json    # C++/C# 共享内存布局与 IPC 命名单一真相源
 │   ├── AppProxy.Core/            # 无 WPF 依赖核心库（模型、隧道、TUN 绕过、Xray Sidecar、共享内存、分组与策略）
 │   ├── AppProxy.Bridge/          # 独立后台桥接进程
-│   └── AppProxy.UI/              # .NET 8 WPF-UI 桌面端（4 个 PageView + 模块化 MainViewModel.*.cs）
+│   └── AppProxy.UI/              # .NET 10 WPF-UI 桌面端（4 个 PageView + 模块化 MainViewModel.*.cs）
 ├── docs/SECURITY_GUIDE.md        # 安全与隐私使用指南
 ├── installer/AppProxy.iss        # Inno Setup 7 安装脚本
 ├── tests/AppProxy.Tests/         # xUnit 单元测试、ABI 契约与 UI/集成回归测试
@@ -66,15 +66,15 @@ AppProxy.sln
 ### 常见问题与升级提示
 
 - **应用秒退或未接管流量**：退出后台已有的未注入单实例进程，或使用浏览器多账户隔离模式启动。
-- **从旧版本升级至 `v1.2.1`**：需预先安装 [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)；旧版不带 `--account-id` 的浏览器快捷方式需在自动迁移至 `account1` 后重新生成；便携版覆盖升级前请先退出所有旧版 UI/Bridge 及已注入应用（共享内存 ABI 为 `v3`）。
+- **从旧版本升级至 `v1.2.1`**：需预先安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)；旧版不带 `--account-id` 的浏览器快捷方式需在自动迁移至 `account1` 后重新生成；便携版覆盖升级前请先退出所有旧版 UI/Bridge 及已注入应用（共享内存 ABI 为 `v3`）。
 - **本机同时开启全局代理/TUN**：确认 `IgnoreSystemProxy` 与 `BypassGlobalTun` 已开启，在监控事件中核查 `system-proxy-isolated` 与 `[Outbound: <物理网卡> (TUN Bypassed)]`。
 - **排查命令行凭据**：`Get-CimInstance Win32_Process -Filter "Name='AppProxy.Bridge.exe'" | Select-Object ProcessId, CommandLine`（UI 启动应仅见 `--launch-stdin`）。
 - **SmartScreen / 杀软提示**：未签名发布包请先核对 `SHA256SUMS.txt` 后放行。
 
 ## 构建与打包
 
-- **运行环境**：Windows 10/11 (x64) + [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)
-- **开发环境**：Visual Studio 2022+（C++ x86/x64 工具链 + .NET 8 SDK）；安装包可选 Inno Setup 7（`ISCC.exe`）。
+- **运行环境**：Windows 10/11 (x64) + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)
+- **开发环境**：Visual Studio 2022+（C++ x86/x64 工具链 + .NET 10 SDK）；安装包可选 Inno Setup 7（`ISCC.exe`）。
 
 ```bat
 scripts\build.bat     :: 生成布局契约、编译原生 x86/x64、Bridge、UI 并跑全部测试
