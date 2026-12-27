@@ -133,11 +133,13 @@ public static class HttpConnectTunnelClient
         }
     }
 
-    private sealed class PrefixedReadStream : Stream
+    internal sealed class PrefixedReadStream : Stream
     {
         private readonly Stream _inner;
         private readonly byte[] _prefix;
         private int _prefixOffset;
+
+        internal Stream InnerStream => _inner;
 
         public PrefixedReadStream(Stream inner, byte[] prefix)
         {

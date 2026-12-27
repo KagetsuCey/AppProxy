@@ -64,11 +64,21 @@ std::wstring DecodeBase64ToWide(const std::wstring& b64W) {
 }
 
 std::wstring GetSelfDirectory() {
-    wchar_t buf[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    std::wstring s(buf);
-    size_t pos = s.find_last_of(L"\\/");
-    return (pos != std::wstring::npos) ? s.substr(0, pos) : L".";
+    size_t cap = 512;
+    while (cap <= 32768) {
+        std::wstring buf(cap, L'\0');
+        DWORD len = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) {
+            return {};
+        }
+        if (len < buf.size() - 1) {
+            buf.resize(len);
+            size_t pos = buf.find_last_of(L"\\/");
+            return (pos != std::wstring::npos) ? buf.substr(0, pos) : std::wstring{};
+        }
+        cap *= 2;
+    }
+    return {};
 }
 
 void PrintJsonSuccess(DWORD pid, const char* arch) {
@@ -397,18 +407,26 @@ int wmain(int argc, wchar_t* argv[]) {
             return 2;
         }
         HANDLE hProc = OpenProcess(
-            PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
-                PROCESS_QUERY_INFORMATION | PROCESS_CREATE_THREAD | SYNCHRONIZE,
+            PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
             FALSE,
             targetPid);
         if (!hProc) {
             PrintJsonError("OpenProcess failed");
             return 1;
         }
-        HANDLE hThread = OpenThread(THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, targetTid);
+        HANDLE hThread = OpenThread(THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION, FALSE, targetTid);
         if (!hThread) {
             CloseHandle(hProc);
             PrintJsonError("OpenThread failed");
+            return 1;
+        }
+
+        DWORD threadOwnerPid = GetProcessIdOfThread(hThread);
+        if (threadOwnerPid == 0 || threadOwnerPid != targetPid) {
+            CloseHandle(hThread);
+            CloseHandle(hProc);
+            PrintJsonError("Target thread does not belong to target PID");
             return 1;
         }
 
@@ -477,6 +495,13 @@ int wmain(int argc, wchar_t* argv[]) {
         constexpr bool selfIs64 = false;
 #endif
         std::wstring selfDir = GetSelfDirectory();
+        if (selfDir.empty() && (dllPath.empty() || targetIs64 != selfIs64)) {
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            PrintJsonError("Failed to resolve injector directory");
+            return 1;
+        }
         const wchar_t* archTag = targetIs64 ? L"x64" : L"x86";
         std::wstring effectiveDll = !dllPath.empty()
                                         ? dllPath

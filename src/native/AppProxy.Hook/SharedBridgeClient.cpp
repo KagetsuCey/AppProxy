@@ -13,6 +13,18 @@ namespace AppProxy::Hook {
 
 namespace {
 
+inline uint8_t AtomicLoadU8(const uint8_t& field) {
+    return std::atomic_ref<const uint8_t>(field).load(std::memory_order_acquire);
+}
+
+inline uint16_t AtomicLoadU16(const uint16_t& field) {
+    return std::atomic_ref<const uint16_t>(field).load(std::memory_order_acquire);
+}
+
+inline uint32_t AtomicLoadU32(const uint32_t& field) {
+    return std::atomic_ref<const uint32_t>(field).load(std::memory_order_acquire);
+}
+
 std::mutex g_shmMutex;
 HANDLE g_hMapFile = nullptr;
 HANDLE g_hNamedMutex = nullptr;
@@ -233,8 +245,8 @@ bool SharedBridgeClient::GetBridgePorts(uint16_t& outPortV4, uint16_t& outPortV6
     if (!EnsureConnected()) return false;
     const IPC::SharedState* shared = g_sharedAtomic.load(std::memory_order_acquire);
     if (!shared) return false;
-    outPortV4 = shared->bridgePortV4;
-    outPortV6 = shared->bridgePortV6;
+    outPortV4 = AtomicLoadU16(shared->bridgePortV4);
+    outPortV6 = AtomicLoadU16(shared->bridgePortV6);
     return outPortV4 != 0 || outPortV6 != 0;
 }
 
@@ -242,9 +254,32 @@ bool SharedBridgeClient::GetBridgeUdpPorts(uint16_t& outUdpPortV4, uint16_t& out
     if (!EnsureConnected()) return false;
     const IPC::SharedState* shared = g_sharedAtomic.load(std::memory_order_acquire);
     if (!shared) return false;
-    outUdpPortV4 = shared->bridgeUdpPortV4;
-    outUdpPortV6 = shared->bridgeUdpPortV6;
+    outUdpPortV4 = AtomicLoadU16(shared->bridgeUdpPortV4);
+    outUdpPortV6 = AtomicLoadU16(shared->bridgeUdpPortV6);
     return outUdpPortV4 != 0 || outUdpPortV6 != 0;
+}
+
+uint32_t SharedBridgeClient::GetLiveFlagsNoConnect() {
+    uint32_t flags = g_config.flags;
+    const IPC::SharedState* shared = g_sharedAtomic.load(std::memory_order_acquire);
+    if (!shared) return flags;
+
+    int cachedSlot = g_cachedSessionSlot.load(std::memory_order_relaxed);
+    if (cachedSlot >= 0 && static_cast<uint32_t>(cachedSlot) < IPC::kMaxSessions) {
+        const auto& s = shared->sessions[cachedSlot];
+        if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+            return AtomicLoadU32(s.flags);
+        }
+    }
+
+    for (uint32_t i = 0; i < IPC::kMaxSessions; ++i) {
+        const auto& s = shared->sessions[i];
+        if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+            g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
+            return AtomicLoadU32(s.flags);
+        }
+    }
+    return flags;
 }
 
 uint32_t SharedBridgeClient::GetEffectiveFlags() {
@@ -256,20 +291,24 @@ uint32_t SharedBridgeClient::GetEffectiveFlags() {
     int cachedSlot = g_cachedSessionSlot.load(std::memory_order_relaxed);
     if (cachedSlot >= 0 && static_cast<uint32_t>(cachedSlot) < IPC::kMaxSessions) {
         const auto& s = shared->sessions[cachedSlot];
-        if (s.active && s.sessionId == g_config.sessionId) {
-            return s.flags;
+        if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
+            return AtomicLoadU32(s.flags);
         }
     }
 
     for (uint32_t i = 0; i < IPC::kMaxSessions; ++i) {
         const auto& s = shared->sessions[i];
-        if (s.active && s.sessionId == g_config.sessionId) {
+        if (AtomicLoadU8(s.active) && AtomicLoadU32(s.sessionId) == g_config.sessionId) {
             g_cachedSessionSlot.store(static_cast<int>(i), std::memory_order_relaxed);
-            return s.flags;
+            return AtomicLoadU32(s.flags);
         }
     }
     g_cachedSessionSlot.store(-1, std::memory_order_relaxed);
     return flags;
+}
+
+uint32_t GetLiveFlagsNoConnect() {
+    return SharedBridgeClient::GetLiveFlagsNoConnect();
 }
 
 uint32_t SharedBridgeClient::AllocateOrGetFakeIp(const char* domain) {

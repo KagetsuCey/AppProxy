@@ -14,6 +14,7 @@ internal sealed class NativeLogPipeReceiver
 {
     internal const int MaxLogLineBytes = 16 * 1024;
     private const int MaxConcurrentClients = 32;
+    private static readonly TimeSpan ClientReadIdleTimeout = TimeSpan.FromMinutes(5);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -142,8 +143,10 @@ internal sealed class NativeLogPipeReceiver
                     string? line;
                     try
                     {
+                        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        idleCts.CancelAfter(ClientReadIdleTimeout);
                         (line, chunkOffset, chunkLen) = await ReadBoundedLineAsync(
-                            pipe, lineBuffer, chunk, chunkOffset, chunkLen, MaxLogLineBytes, ct);
+                            pipe, lineBuffer, chunk, chunkOffset, chunkLen, MaxLogLineBytes, idleCts.Token);
                     }
                     catch
                     {
@@ -260,13 +263,12 @@ internal sealed class NativeLogPipeReceiver
             }
             if (end > start && uint.TryParse(message.AsSpan(start, end - start), out uint childPid) && childPid > 4)
             {
-                // Verify the claimed child PID is actually descended from the connecting pipe client when known.
-                if (pipeClientPid != 0 && ProcessInspectionHelper.TryGetParentPid(childPid, out uint actualParentPid))
+                // Fail closed: only track claimed child PIDs verified to descend from the connecting pipe client.
+                if (pipeClientPid == 0 ||
+                    !ProcessInspectionHelper.TryGetParentPid(childPid, out uint actualParentPid) ||
+                    actualParentPid != pipeClientPid)
                 {
-                    if (actualParentPid != pipeClientPid)
-                    {
-                        return;
-                    }
+                    return;
                 }
                 _trackChildPid(childPid);
             }

@@ -2,7 +2,9 @@
 #include "SharedBridgeClient.h"
 #include <MinHook.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -81,7 +83,7 @@ struct RawProcThreadAttributeList {
     RawProcThreadAttributeEntry Entries[1];
 };
 
-bool IsMemoryWritable(const void* ptr, size_t bytes) {
+bool IsMemoryReadable(const void* ptr, size_t bytes) {
     if (!ptr || bytes == 0) return false;
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(ptr, &mbi, sizeof(mbi)) == 0) return false;
@@ -95,69 +97,157 @@ bool IsMemoryWritable(const void* ptr, size_t bytes) {
     }
 
     DWORD prot = mbi.Protect & 0xFF;
-    return prot == PAGE_READWRITE ||
+    return prot == PAGE_READONLY ||
+           prot == PAGE_READWRITE ||
            prot == PAGE_WRITECOPY ||
+           prot == PAGE_EXECUTE_READ ||
            prot == PAGE_EXECUTE_READWRITE ||
            prot == PAGE_EXECUTE_WRITECOPY;
 }
 
 class ScopedStripChildMitigationPolicy {
 public:
-    ScopedStripChildMitigationPolicy(DWORD creationFlags, const void* startupInfo) {
+    ScopedStripChildMitigationPolicy(DWORD creationFlags, const void* startupInfo, bool isUnicode = true)
+        : m_isUnicode(isUnicode), m_origStartupInfo(startupInfo) {
         if ((creationFlags & EXTENDED_STARTUPINFO_PRESENT) == 0 || !startupInfo) {
             return;
         }
-        const auto* siEx = static_cast<const STARTUPINFOEXW*>(startupInfo);
-        if (siEx->StartupInfo.cb < sizeof(STARTUPINFOEXW) || !siEx->lpAttributeList) {
+        const DWORD minCb = isUnicode
+            ? static_cast<DWORD>(sizeof(STARTUPINFOEXW))
+            : static_cast<DWORD>(sizeof(STARTUPINFOEXA));
+        if (!IsMemoryReadable(startupInfo, minCb)) {
             return;
         }
 
-        const auto* attrList = reinterpret_cast<const RawProcThreadAttributeList*>(siEx->lpAttributeList);
+        const auto* siExW = static_cast<const STARTUPINFOEXW*>(startupInfo);
+        if (siExW->StartupInfo.cb < minCb || !siExW->lpAttributeList) {
+            return;
+        }
+
+        if (!IsMemoryReadable(siExW->lpAttributeList, sizeof(RawProcThreadAttributeList))) {
+            return;
+        }
+        const auto* attrList = reinterpret_cast<const RawProcThreadAttributeList*>(siExW->lpAttributeList);
         if (attrList->Count == 0 || attrList->Count > attrList->Size || attrList->Count > 64) {
             return;
         }
 
+        const size_t totalHeaderBytes =
+            offsetof(RawProcThreadAttributeList, Entries) +
+            static_cast<size_t>(attrList->Count) * sizeof(RawProcThreadAttributeEntry);
+        if (!IsMemoryReadable(attrList, totalHeaderBytes)) {
+            return;
+        }
+
+        bool hasMitigationAttr = false;
         for (ULONG i = 0; i < attrList->Count; ++i) {
             const auto& entry = attrList->Entries[i];
-            if (entry.Attribute != PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY || !entry.lpValue) {
-                continue;
+            if (entry.Attribute == PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY &&
+                entry.lpValue &&
+                entry.cbSize >= sizeof(DWORD64)) {
+                hasMitigationAttr = true;
+                break;
             }
-            if (entry.cbSize >= sizeof(DWORD64) && IsMemoryWritable(entry.lpValue, sizeof(DWORD64))) {
-                auto* p0 = static_cast<DWORD64*>(entry.lpValue);
-                m_ptr0 = p0;
-                m_orig0 = *p0;
+        }
+        if (!hasMitigationAttr) {
+            return;
+        }
+
+        SIZE_T attrSize = 0;
+        InitializeProcThreadAttributeList(nullptr, attrList->Count, 0, &attrSize);
+        if (attrSize == 0) {
+            return;
+        }
+
+        m_attrBuf.assign(attrSize, 0);
+        auto* clonedList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(m_attrBuf.data());
+        if (!InitializeProcThreadAttributeList(clonedList, attrList->Count, 0, &attrSize)) {
+            m_attrBuf.clear();
+            return;
+        }
+
+        bool allOk = true;
+        for (ULONG i = 0; i < attrList->Count; ++i) {
+            const auto& entry = attrList->Entries[i];
+            PVOID valuePtr = entry.lpValue;
+            SIZE_T valueSize = entry.cbSize;
+
+            if (entry.Attribute == PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY &&
+                entry.lpValue &&
+                entry.cbSize >= sizeof(DWORD64) &&
+                IsMemoryReadable(entry.lpValue, sizeof(DWORD64))) {
+                const auto* src = static_cast<const DWORD64*>(entry.lpValue);
+                m_strippedPolicy[0] = src[0];
                 constexpr DWORD64 kStripMask0 =
                     PROCESS_CREATION_MITIGATION_POLICY_BLOCK_NON_MICROSOFT_BINARIES_MASK |
                     PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_MASK |
                     PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_MASK;
-                *p0 &= ~kStripMask0;
+                m_strippedPolicy[0] &= ~kStripMask0;
+
+                if (entry.cbSize >= 2 * sizeof(DWORD64) && IsMemoryReadable(entry.lpValue, 2 * sizeof(DWORD64))) {
+                    m_strippedPolicy[1] = src[1];
+                    constexpr DWORD64 kStripMask1 =
+                        PROCESS_CREATION_MITIGATION_POLICY2_LOADER_INTEGRITY_CONTINUITY_MASK |
+                        PROCESS_CREATION_MITIGATION_POLICY2_MODULE_TAMPERING_PROTECTION_MASK;
+                    m_strippedPolicy[1] &= ~kStripMask1;
+                    valueSize = 2 * sizeof(DWORD64);
+                } else {
+                    valueSize = sizeof(DWORD64);
+                }
+                valuePtr = m_strippedPolicy;
             }
-            if (entry.cbSize >= 2 * sizeof(DWORD64) && IsMemoryWritable(entry.lpValue, 2 * sizeof(DWORD64))) {
-                auto* p1 = static_cast<DWORD64*>(entry.lpValue) + 1;
-                m_ptr1 = p1;
-                m_orig1 = *p1;
-                constexpr DWORD64 kStripMask1 =
-                    PROCESS_CREATION_MITIGATION_POLICY2_LOADER_INTEGRITY_CONTINUITY_MASK |
-                    PROCESS_CREATION_MITIGATION_POLICY2_MODULE_TAMPERING_PROTECTION_MASK;
-                *p1 &= ~kStripMask1;
+
+            if (!UpdateProcThreadAttribute(clonedList, 0, entry.Attribute, valuePtr, valueSize, nullptr, nullptr)) {
+                allOk = false;
+                break;
             }
-            break;
+        }
+
+        if (!allOk) {
+            DeleteProcThreadAttributeList(clonedList);
+            m_attrBuf.clear();
+            return;
+        }
+
+        m_clonedList = clonedList;
+        if (m_isUnicode) {
+            m_clonedSiW = *siExW;
+            m_clonedSiW.lpAttributeList = m_clonedList;
+        } else {
+            m_clonedSiA = *static_cast<const STARTUPINFOEXA*>(startupInfo);
+            m_clonedSiA.lpAttributeList = m_clonedList;
         }
     }
 
     ~ScopedStripChildMitigationPolicy() {
-        if (m_ptr0) *m_ptr0 = m_orig0;
-        if (m_ptr1) *m_ptr1 = m_orig1;
+        if (m_clonedList) {
+            DeleteProcThreadAttributeList(m_clonedList);
+        }
+    }
+
+    LPSTARTUPINFOW EffectiveStartupInfoW() const {
+        return m_clonedList
+            ? const_cast<LPSTARTUPINFOW>(&m_clonedSiW.StartupInfo)
+            : const_cast<LPSTARTUPINFOW>(static_cast<const STARTUPINFOW*>(m_origStartupInfo));
+    }
+
+    LPSTARTUPINFOA EffectiveStartupInfoA() const {
+        return m_clonedList
+            ? const_cast<LPSTARTUPINFOA>(&m_clonedSiA.StartupInfo)
+            : const_cast<LPSTARTUPINFOA>(static_cast<const STARTUPINFOA*>(m_origStartupInfo));
     }
 
     ScopedStripChildMitigationPolicy(const ScopedStripChildMitigationPolicy&) = delete;
     ScopedStripChildMitigationPolicy& operator=(const ScopedStripChildMitigationPolicy&) = delete;
 
 private:
-    DWORD64* m_ptr0 = nullptr;
-    DWORD64* m_ptr1 = nullptr;
-    DWORD64 m_orig0 = 0;
-    DWORD64 m_orig1 = 0;
+    bool m_isUnicode = true;
+    const void* m_origStartupInfo = nullptr;
+    std::vector<uint8_t> m_attrBuf;
+    LPPROC_THREAD_ATTRIBUTE_LIST m_clonedList = nullptr;
+    DWORD64 m_strippedPolicy[2]{};
+    STARTUPINFOEXW m_clonedSiW{};
+    STARTUPINFOEXA m_clonedSiA{};
 };
 
 using FnNtQueryInformationProcess = LONG(NTAPI*)(HANDLE, UINT, PVOID, ULONG, PULONG);
@@ -377,15 +467,15 @@ std::vector<wchar_t> CloneEnvironmentWithAppProxy(LPVOID lpEnvironment, bool isU
         return false;
     };
 
+    std::vector<std::wstring> entries;
     if (isUnicode) {
         const wchar_t* p = static_cast<const wchar_t*>(lpEnvironment);
         while (*p != L'\0') {
             std::wstring entry(p);
             if (!startsWithKey(entry)) {
-                result.insert(result.end(), entry.begin(), entry.end());
-                result.push_back(L'\0');
+                entries.push_back(std::move(entry));
             }
-            p += entry.size() + 1;
+            p += std::wcslen(p) + 1;
         }
     } else {
         const char* p = static_cast<const char*>(lpEnvironment);
@@ -398,8 +488,7 @@ std::vector<wchar_t> CloneEnvironmentWithAppProxy(LPVOID lpEnvironment, bool isU
                 MultiByteToWideChar(CP_ACP, 0, entryA.c_str(), static_cast<int>(entryA.size()), entryW.data(), wlen);
             }
             if (!entryW.empty() && !startsWithKey(entryW)) {
-                result.insert(result.end(), entryW.begin(), entryW.end());
-                result.push_back(L'\0');
+                entries.push_back(std::move(entryW));
             }
             p += entryA.size() + 1;
         }
@@ -407,20 +496,33 @@ std::vector<wchar_t> CloneEnvironmentWithAppProxy(LPVOID lpEnvironment, bool isU
 
     wchar_t buf[128]{};
     swprintf_s(buf, L"APPPROXY_BRIDGE_PID=%u", g_config.bridgePid);
-    result.insert(result.end(), buf, buf + std::wcslen(buf) + 1);
+    entries.emplace_back(buf);
 
     swprintf_s(buf, L"APPPROXY_SESSION_ID=%u", g_config.sessionId);
-    result.insert(result.end(), buf, buf + std::wcslen(buf) + 1);
+    entries.emplace_back(buf);
 
     swprintf_s(buf, L"APPPROXY_FLAGS=%u", SharedBridgeClient::GetEffectiveFlags());
-    result.insert(result.end(), buf, buf + std::wcslen(buf) + 1);
+    entries.emplace_back(buf);
 
     if (!g_config.selfDir.empty()) {
-        std::wstring dirEntry = L"APPPROXY_SELF_DIR=" + g_config.selfDir;
-        result.insert(result.end(), dirEntry.begin(), dirEntry.end());
-        result.push_back(L'\0');
+        entries.emplace_back(L"APPPROXY_SELF_DIR=" + g_config.selfDir);
     }
 
+    auto keyOf = [](const std::wstring& kv) {
+        size_t eq = kv.find(L'=');
+        if (eq == 0) {
+            eq = kv.find(L'=', 1);
+        }
+        return eq == std::wstring::npos ? kv : kv.substr(0, eq);
+    };
+    std::sort(entries.begin(), entries.end(), [&keyOf](const std::wstring& a, const std::wstring& b) {
+        return _wcsicmp(keyOf(a).c_str(), keyOf(b).c_str()) < 0;
+    });
+
+    for (const auto& entry : entries) {
+        result.insert(result.end(), entry.begin(), entry.end());
+        result.push_back(L'\0');
+    }
     result.push_back(L'\0');
     return result;
 }
@@ -465,7 +567,7 @@ BOOL WINAPI HookedCreateProcessW(
     BOOL ok = FALSE;
     {
         t_inCreateProcessHook = true;
-        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, true);
         ok = g_TrueCreateProcessW(
             lpApplicationName,
             lpCommandLine,
@@ -475,7 +577,7 @@ BOOL WINAPI HookedCreateProcessW(
             patchedFlags,
             effectiveEnv,
             lpCurrentDirectory,
-            lpStartupInfo,
+            stripMitigation.EffectiveStartupInfoW(),
             lpProcessInformation);
         t_inCreateProcessHook = false;
     }
@@ -538,7 +640,7 @@ BOOL WINAPI HookedCreateProcessA(
     BOOL ok = FALSE;
     {
         t_inCreateProcessHook = true;
-        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, false);
         ok = g_TrueCreateProcessA(
             lpApplicationName,
             lpCommandLine,
@@ -548,7 +650,7 @@ BOOL WINAPI HookedCreateProcessA(
             patchedFlags,
             effectiveEnv,
             lpCurrentDirectory,
-            lpStartupInfo,
+            stripMitigation.EffectiveStartupInfoA(),
             lpProcessInformation);
         t_inCreateProcessHook = false;
     }
@@ -613,7 +715,7 @@ BOOL WINAPI HookedCreateProcessAsUserW(
     BOOL ok = FALSE;
     {
         t_inCreateProcessHook = true;
-        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, true);
         ok = g_TrueCreateProcessAsUserW(
             hToken,
             lpApplicationName,
@@ -624,7 +726,7 @@ BOOL WINAPI HookedCreateProcessAsUserW(
             patchedFlags,
             effectiveEnv,
             lpCurrentDirectory,
-            lpStartupInfo,
+            stripMitigation.EffectiveStartupInfoW(),
             lpProcessInformation);
         t_inCreateProcessHook = false;
     }
@@ -679,11 +781,11 @@ BOOL WINAPI HookedKbCreateProcessW(
     BOOL ok = FALSE;
     {
         t_inCreateProcessHook = true;
-        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, true);
         ok = g_TrueKbCreateProcessW(
             lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
             bInheritHandles, patchedFlags, effectiveEnv, lpCurrentDirectory,
-            lpStartupInfo, lpProcessInformation);
+            stripMitigation.EffectiveStartupInfoW(), lpProcessInformation);
         t_inCreateProcessHook = false;
     }
 
@@ -737,11 +839,11 @@ BOOL WINAPI HookedKbCreateProcessA(
     BOOL ok = FALSE;
     {
         t_inCreateProcessHook = true;
-        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo);
+        ScopedStripChildMitigationPolicy stripMitigation(patchedFlags, lpStartupInfo, false);
         ok = g_TrueKbCreateProcessA(
             lpApplicationName, lpCommandLine, lpProcessAttributes, lpThreadAttributes,
             bInheritHandles, patchedFlags, effectiveEnv, lpCurrentDirectory,
-            lpStartupInfo, lpProcessInformation);
+            stripMitigation.EffectiveStartupInfoA(), lpProcessInformation);
         t_inCreateProcessHook = false;
     }
 
@@ -797,8 +899,8 @@ DWORD WINAPI HookedResumeThread(HANDLE hThread) {
         DWORD actualTid = GetThreadId(hThread);
         if (actualTid != 0 && actualTid == child.tid) {
             HANDLE hProc = OpenProcess(
-                PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
-                    PROCESS_QUERY_INFORMATION | PROCESS_CREATE_THREAD | SYNCHRONIZE,
+                PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                    PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
                 FALSE,
                 child.pid);
             if (hProc) {

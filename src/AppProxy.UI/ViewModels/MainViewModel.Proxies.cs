@@ -950,23 +950,29 @@ public partial class MainViewModel
 
     private async Task ResetExitIpCopiedAfterDelayAsync(ProxyProfile proxy, int version)
     {
-        await Task.Delay(1800);
-        void ResetIfCurrent()
+        try
         {
-            if (_exitIpCopyVersions.TryGetValue(proxy.Id, out int current) && current == version)
+            await Task.Delay(1800);
+            void ResetIfCurrent()
             {
-                proxy.IsExitIpCopied = false;
+                if (_exitIpCopyVersions.TryGetValue(proxy.Id, out int current) && current == version)
+                {
+                    proxy.IsExitIpCopied = false;
+                }
+            }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                await dispatcher.InvokeAsync(ResetIfCurrent);
+            }
+            else
+            {
+                ResetIfCurrent();
             }
         }
-
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is not null && !dispatcher.CheckAccess())
+        catch
         {
-            await dispatcher.InvokeAsync(ResetIfCurrent);
-        }
-        else
-        {
-            ResetIfCurrent();
         }
     }
 

@@ -69,8 +69,10 @@ inline uint64_t GetUnixTimeMs() {
     return (uli.QuadPart - kEpochDiff) / 10000ULL;
 }
 
+uint32_t GetLiveFlagsNoConnect();
+
 inline bool ShouldIgnoreSystemProxy() {
-    return (g_config.flags & IPC::FLAG_IGNORE_SYSTEM_PROXY) != 0;
+    return (GetLiveFlagsNoConnect() & IPC::FLAG_IGNORE_SYSTEM_PROXY) != 0;
 }
 
 // Hook installers declared across compilation units

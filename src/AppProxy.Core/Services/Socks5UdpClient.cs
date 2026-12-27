@@ -186,7 +186,7 @@ public sealed class Socks5UdpAssociation : IDisposable
             }
             if (relayIp.IsIPv4MappedToIPv6) relayIp = relayIp.MapToIPv4();
             if (relayIp.Equals(IPAddress.Any) || relayIp.Equals(IPAddress.IPv6Any) ||
-                (IPAddress.IsLoopback(relayIp) && !IPAddress.IsLoopback(remoteIp)))
+                (!LocalProxyBridge.IsLanOrLoopback(remoteIp) && LocalProxyBridge.IsLanOrLoopback(relayIp)))
             {
                 relayIp = remoteIp;
             }
@@ -198,7 +198,16 @@ public sealed class Socks5UdpAssociation : IDisposable
             {
                 OutboundSocketConnector.ApplyUnicastInterface(udp, relay.AddressFamily, outbound);
             }
-            udp.Bind(new IPEndPoint(relay.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any, 0));
+            IPAddress? tcpLocalIp = (tcp.Client.LocalEndPoint as IPEndPoint)?.Address;
+            if (tcpLocalIp?.IsIPv4MappedToIPv6 == true) tcpLocalIp = tcpLocalIp.MapToIPv4();
+            IPAddress bindIp = tcpLocalIp is not null &&
+                               tcpLocalIp.AddressFamily == relay.AddressFamily &&
+                               !IPAddress.IsLoopback(tcpLocalIp) &&
+                               !tcpLocalIp.Equals(IPAddress.Any) &&
+                               !tcpLocalIp.Equals(IPAddress.IPv6Any)
+                ? tcpLocalIp
+                : (relay.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any);
+            udp.Bind(new IPEndPoint(bindIp, 0));
             await udp.ConnectAsync(relay, ct);
             return new Socks5UdpAssociation(tcp, stream, udp, relay);
         }

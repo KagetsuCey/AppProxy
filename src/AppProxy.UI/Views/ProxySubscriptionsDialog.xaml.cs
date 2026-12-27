@@ -13,6 +13,8 @@ public partial class ProxySubscriptionsDialog : FluentWindow
 {
     private readonly MainViewModel _viewModel;
     private ProxySubscription? _editing;
+    private bool _isBusy;
+    private bool _isClosed;
 
     public ProxySubscriptionsDialog(MainViewModel viewModel)
     {
@@ -24,7 +26,11 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         FetchProxyCombo.SelectedValue = Guid.Empty;
         SubscriptionsListView.ItemsSource = _viewModel.Subscriptions;
         _viewModel.Subscriptions.CollectionChanged += OnSubscriptionsChanged;
-        Closed += (_, _) => _viewModel.Subscriptions.CollectionChanged -= OnSubscriptionsChanged;
+        Closed += (_, _) =>
+        {
+            _isClosed = true;
+            _viewModel.Subscriptions.CollectionChanged -= OnSubscriptionsChanged;
+        };
         UpdateEmptyState();
     }
 
@@ -53,6 +59,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
 
     private async void OnSubmitSubscriptionClick(object sender, RoutedEventArgs e)
     {
+        if (_isBusy || _isClosed) return;
         string url = UrlBox.Text.Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("http" or "https"))
         {
@@ -72,54 +79,78 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         target.AutoGroupNodes = autoGroup;
         target.FetchProxyId = fetchProxyId;
 
+        _isBusy = true;
         SetBusy(true, AppLocalization.T($"正在拉取订阅 {uri.Host}...", $"Fetching subscription from {uri.Host}..."));
         try
         {
             var (ok, summary) = await _viewModel.AddOrUpdateAndFetchSubscriptionAsync(target);
+            if (_isClosed) return;
             ShowFeedback(summary, isError: !ok);
             if (ok)
             {
                 ResetForm();
             }
         }
+        catch (Exception ex)
+        {
+            if (!_isClosed) ShowFeedback(ex.Message, isError: true);
+        }
         finally
         {
-            SetBusy(false);
+            _isBusy = false;
+            if (!_isClosed) SetBusy(false);
         }
     }
 
     private async void OnRefreshSubscriptionClick(object sender, RoutedEventArgs e)
     {
+        if (_isBusy || _isClosed) return;
         if ((sender as FrameworkElement)?.DataContext is not ProxySubscription sub) return;
 
+        _isBusy = true;
         SetBusy(true, AppLocalization.T($"正在更新订阅「{sub.Name}」...", $"Updating subscription \"{sub.Name}\"..."));
         try
         {
             var (ok, summary) = await _viewModel.AddOrUpdateAndFetchSubscriptionAsync(sub);
+            if (_isClosed) return;
             ShowFeedback(summary, isError: !ok);
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed) ShowFeedback(ex.Message, isError: true);
         }
         finally
         {
-            SetBusy(false);
+            _isBusy = false;
+            if (!_isClosed) SetBusy(false);
         }
     }
 
     private async void OnRefreshAllClick(object sender, RoutedEventArgs e)
     {
+        if (_isBusy || _isClosed) return;
+        _isBusy = true;
         SetBusy(true, AppLocalization.T("正在更新全部订阅...", "Updating all subscriptions..."));
         try
         {
             string summary = await _viewModel.RefreshAllSubscriptionsAsync();
+            if (_isClosed) return;
             ShowFeedback(summary, isError: summary.Contains("失败") || summary.Contains("failed", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed) ShowFeedback(ex.Message, isError: true);
         }
         finally
         {
-            SetBusy(false);
+            _isBusy = false;
+            if (!_isClosed) SetBusy(false);
         }
     }
 
     private void OnEditSubscriptionClick(object sender, RoutedEventArgs e)
     {
+        if (_isBusy) return;
         if ((sender as FrameworkElement)?.DataContext is not ProxySubscription sub) return;
         _editing = sub;
         FormHeaderText.Text = AppLocalization.T($"编辑订阅：{sub.Name}", $"Edit Subscription: {sub.Name}");
@@ -137,6 +168,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
 
     private void OnDeleteSubscriptionClick(object sender, RoutedEventArgs e)
     {
+        if (_isBusy) return;
         if ((sender as FrameworkElement)?.DataContext is not ProxySubscription sub) return;
         System.Windows.MessageBoxResult result = System.Windows.MessageBox.Show(
             this,

@@ -241,7 +241,7 @@ public sealed class AppLauncherService : IDisposable
             ".",
             pipeName,
             PipeDirection.In,
-            PipeOptions.Asynchronous);
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         try
         {
@@ -252,13 +252,18 @@ public sealed class AppLauncherService : IDisposable
             return;
         }
 
-        using var reader = new StreamReader(client, Encoding.UTF8);
+        const int MaxUiPipeLineBytes = 256 * 1024;
+        using var lineBuffer = new MemoryStream(1024);
+        byte[] chunk = new byte[4096];
+        int chunkOffset = 0;
+        int chunkLen = 0;
         while (!ct.IsCancellationRequested && client.IsConnected)
         {
             string? line;
             try
             {
-                line = await reader.ReadLineAsync(ct);
+                (line, chunkOffset, chunkLen) = await ReadBoundedUiLineAsync(
+                    client, lineBuffer, chunk, chunkOffset, chunkLen, MaxUiPipeLineBytes, ct);
             }
             catch
             {
@@ -299,6 +304,58 @@ public sealed class AppLauncherService : IDisposable
             catch
             {
             }
+        }
+    }
+
+    internal static async Task<(string? Line, int Offset, int Length)> ReadBoundedUiLineAsync(
+        Stream stream,
+        MemoryStream lineBuffer,
+        byte[] chunk,
+        int chunkOffset,
+        int chunkLen,
+        int maxLineBytes,
+        CancellationToken ct)
+    {
+        lineBuffer.SetLength(0);
+        while (true)
+        {
+            if (chunkOffset >= chunkLen)
+            {
+                chunkOffset = 0;
+                chunkLen = await stream.ReadAsync(chunk, ct);
+                if (chunkLen <= 0)
+                {
+                    if (lineBuffer.Length == 0)
+                    {
+                        return (null, 0, 0);
+                    }
+                    return (Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length).TrimEnd('\r'), 0, 0);
+                }
+            }
+
+            int newlineIdx = Array.IndexOf(chunk, (byte)'\n', chunkOffset, chunkLen - chunkOffset);
+            if (newlineIdx >= 0)
+            {
+                int segmentLen = newlineIdx - chunkOffset;
+                if (lineBuffer.Length + segmentLen > maxLineBytes)
+                {
+                    throw new InvalidDataException($"UI bridge pipe line exceeded {maxLineBytes} bytes.");
+                }
+                if (segmentLen > 0)
+                {
+                    lineBuffer.Write(chunk, chunkOffset, segmentLen);
+                }
+                string result = Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length).TrimEnd('\r');
+                return (result, newlineIdx + 1, chunkLen);
+            }
+
+            int remaining = chunkLen - chunkOffset;
+            if (lineBuffer.Length + remaining > maxLineBytes)
+            {
+                throw new InvalidDataException($"UI bridge pipe line exceeded {maxLineBytes} bytes.");
+            }
+            lineBuffer.Write(chunk, chunkOffset, remaining);
+            chunkOffset = chunkLen;
         }
     }
 

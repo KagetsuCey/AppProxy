@@ -73,29 +73,44 @@ public static class ProxyTester
                 preferredOutboundInterface,
                 timeoutCts.Token);
 
-            Stream stream = tcp.GetStream();
-            if (transportProxy.Protocol == ProxyProtocol.Socks5)
+            Stream? ownedTunnelStream = null;
+            try
             {
-                await Socks5TunnelClient.ConnectAsync(stream, transportProxy, probeHost, probePort, null, timeoutCts.Token);
-            }
-            else
-            {
-                stream = await HttpConnectTunnelClient.ConnectAsync(stream, transportProxy, probeHost, probePort, timeoutCts.Token);
-            }
+                Stream stream = tcp.GetStream();
+                if (transportProxy.Protocol == ProxyProtocol.Socks5)
+                {
+                    await Socks5TunnelClient.ConnectAsync(stream, transportProxy, probeHost, probePort, null, timeoutCts.Token);
+                }
+                else
+                {
+                    stream = await HttpConnectTunnelClient.ConnectAsync(stream, transportProxy, probeHost, probePort, timeoutCts.Token);
+                    if (!ReferenceEquals(stream, tcp.GetStream()))
+                    {
+                        ownedTunnelStream = stream;
+                    }
+                }
 
-            if (requireEndToEndProbe)
-            {
-                await SendEndToEndProbeAsync(stream, probeHost, probePort, timeoutCts.Token);
+                if (requireEndToEndProbe)
+                {
+                    await SendEndToEndProbeAsync(stream, probeHost, probePort, timeoutCts.Token);
+                }
+                sw.Stop();
             }
-            sw.Stop();
-
-            if (stream != tcp.GetStream())
+            finally
             {
-                await stream.DisposeAsync();
+                if (ownedTunnelStream is not null)
+                {
+                    await ownedTunnelStream.DisposeAsync();
+                }
             }
 
             proxy.LastLatencyMs = Math.Max(1, (int)sw.ElapsedMilliseconds);
             proxy.LastTestStatus = "OK";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            proxy.LastLatencyMs = null;
+            proxy.LastTestStatus = "Canceled";
         }
         catch (OperationCanceledException)
         {

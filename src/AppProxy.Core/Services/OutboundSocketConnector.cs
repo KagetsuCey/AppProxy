@@ -61,6 +61,8 @@ public static class OutboundSocketConnector
         string? preferredInterface,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+
         if (!bypassGlobalTun || IsLoopbackHostOrIp(host, preResolvedIp))
         {
             return await ConnectDefaultAsync(host, port, preResolvedIp, ct);
@@ -81,7 +83,7 @@ public static class OutboundSocketConnector
         {
             foreach (OutboundInterfaceInfo candidate in candidates)
             {
-                if (ct.IsCancellationRequested) break;
+                ct.ThrowIfCancellationRequested();
                 if (!triedInterfaceIds.Add(candidate.Id)) continue;
 
                 try
@@ -93,7 +95,7 @@ public static class OutboundSocketConnector
                     bool attemptedAnyIp = false;
                     foreach (IPAddress ip in targetIps)
                     {
-                        if (ct.IsCancellationRequested) break;
+                        ct.ThrowIfCancellationRequested();
                         if (ip.AddressFamily == AddressFamily.InterNetwork && !candidate.HasUsableIPv4) continue;
                         if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !candidate.HasUsableIPv6) continue;
 
@@ -162,6 +164,8 @@ public static class OutboundSocketConnector
                 candidates = PhysicalNetworkSelector.ResolveOutboundCandidates(preferredInterface);
             }
         }
+
+        ct.ThrowIfCancellationRequested();
 
         // If no global TUN adapter is active, allow OS default route fallback;
         // if TUN IS active, surface the physical error instead of silently looping back into TUN.

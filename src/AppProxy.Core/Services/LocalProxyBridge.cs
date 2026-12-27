@@ -240,7 +240,23 @@ public sealed class LocalProxyBridge : IDisposable
             record.UpdateState("Closed");
             ConnectionUpdated?.Invoke(record);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            if (record is not null)
+            {
+                record.UpdateState("Error", error: "Connection timed out");
+                ConnectionUpdated?.Invoke(record);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (record is not null)
+            {
+                record.UpdateState("Closed");
+                ConnectionUpdated?.Invoke(record);
+            }
+        }
+        catch (Exception ex)
         {
             if (record is not null)
             {
@@ -279,11 +295,14 @@ public sealed class LocalProxyBridge : IDisposable
                 onBytes(read);
             }
 
-            if (destination is NetworkStream)
+            Stream effectiveDest = destination is HttpConnectTunnelClient.PrefixedReadStream prs
+                ? prs.InnerStream
+                : destination;
+            if (effectiveDest is NetworkStream)
             {
                 try { destSocket.Shutdown(SocketShutdown.Send); } catch { }
             }
-            else if (destination is SslStream ssl)
+            else if (effectiveDest is SslStream ssl)
             {
                 try { await ssl.ShutdownAsync(); } catch { }
             }

@@ -122,6 +122,13 @@ public static class AppPaths
         return dataDir;
     }
 
+    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     public static string SanitizeDirectoryName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "DefaultApp";
@@ -132,6 +139,14 @@ public static class AppPaths
             sb.Append(Array.IndexOf(invalid, c) >= 0 ? '_' : c);
         }
         string cleaned = sb.ToString().Trim('.', ' ');
-        return string.IsNullOrEmpty(cleaned) ? "DefaultApp" : cleaned;
+        if (string.IsNullOrEmpty(cleaned)) return "DefaultApp";
+
+        int dotIdx = cleaned.IndexOf('.');
+        string stem = dotIdx >= 0 ? cleaned[..dotIdx] : cleaned;
+        if (ReservedWindowsNames.Contains(stem))
+        {
+            cleaned = "_" + cleaned;
+        }
+        return cleaned;
     }
 }

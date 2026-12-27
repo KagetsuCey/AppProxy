@@ -61,9 +61,9 @@ public static class ProxyExitIpDetector
         string lang = AppLocalization.IsEnglish ? "en" : "zh-CN";
         return
         [
-            new("ip-api", "ip-api.com", 80, false, $"/json/?fields=status,country,countryCode,regionName,city,isp,query&lang={lang}"),
             new("ipwho", "ipwho.is", 443, true, "/"),
-            new("ipinfo", "ipinfo.io", 443, true, "/json")
+            new("ipinfo", "ipinfo.io", 443, true, "/json"),
+            new("ip-api", "ip-api.com", 80, false, $"/json/?fields=status,country,countryCode,regionName,city,isp,query&lang={lang}")
         ];
     }
 
@@ -400,7 +400,7 @@ public static class ProxyExitIpDetector
         return bodySpan.ToArray();
     }
 
-    private static byte[] DecodeChunkedBody(ReadOnlySpan<byte> data)
+    internal static byte[] DecodeChunkedBody(ReadOnlySpan<byte> data)
     {
         using var ms = new MemoryStream();
         int offset = 0;
@@ -414,9 +414,17 @@ public static class ProxyExitIpDetector
                 break;
             }
             offset += crlf + 2;
-            if (offset + chunkSize > data.Length) break;
+            if (chunkSize > data.Length - offset) break;
             ms.Write(data.Slice(offset, chunkSize));
-            offset += chunkSize + 2;
+            offset += chunkSize;
+            if (offset + 2 <= data.Length && data[offset] == '\r' && data[offset + 1] == '\n')
+            {
+                offset += 2;
+            }
+            else
+            {
+                break;
+            }
         }
         return ms.ToArray();
     }

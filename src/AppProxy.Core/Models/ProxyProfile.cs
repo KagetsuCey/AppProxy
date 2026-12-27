@@ -431,7 +431,8 @@ public partial class ProxyProfile : ObservableObject
                 };
             }
 
-            return string.Equals(LastTestStatus, "Untested", StringComparison.OrdinalIgnoreCase)
+            return string.Equals(LastTestStatus, "Untested", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(LastTestStatus, "Canceled", StringComparison.OrdinalIgnoreCase)
                 ? "Untested"
                 : "Bad";
         }

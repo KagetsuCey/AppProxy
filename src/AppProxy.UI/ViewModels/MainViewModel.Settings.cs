@@ -12,6 +12,7 @@ namespace AppProxy.UI.ViewModels;
 public partial class MainViewModel
 {
     private CancellationTokenSource? _xrayDownloadCts;
+    private long _xrayRefreshGeneration;
 
     [ObservableProperty]
     private bool _bypassGlobalTun = true;
@@ -272,66 +273,74 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task RefreshXrayCoreStatusAsync()
     {
-        string defaultPath = AppPaths.GetDefaultXrayExePath();
-        string? resolved = XrayCoreManager.ResolveXrayPath(XrayCorePath);
-        if (resolved is null)
+        long gen = Interlocked.Increment(ref _xrayRefreshGeneration);
+        try
         {
-            IsXrayCoreAvailable = false;
-            if (string.IsNullOrWhiteSpace(XrayCorePath))
+            string defaultPath = AppPaths.GetDefaultXrayExePath();
+            string? resolved = XrayCoreManager.ResolveXrayPath(XrayCorePath);
+            if (resolved is null)
             {
-                XrayCoreState = "Unconfigured";
-                XrayCoreVersionShort = AppLocalization.T("未配置", "Not Set");
-                XrayCoreBadgeText = AppLocalization.T("未配置", "Not Set");
-                XrayCoreHeadline = AppLocalization.T(
-                    "未配置 Xray-core 内核（当前仅开放原生 SOCKS5 / HTTP / HTTPS）",
-                    "Xray-core not configured (native SOCKS5 / HTTP / HTTPS only)");
-                XrayCoreDetailText = AppLocalization.T(
-                    $"默认内核路径: {defaultPath}（点击上方「一键下载」或浏览指定 xray.exe 后可解锁 VLESS / REALITY / Trojan / VMess / Shadowsocks）",
-                    $"Default path: {defaultPath} (download or browse xray.exe to unlock VLESS / Trojan / VMess / Shadowsocks)");
-                XrayCoreStatusText = XrayCoreHeadline;
+                IsXrayCoreAvailable = false;
+                if (string.IsNullOrWhiteSpace(XrayCorePath))
+                {
+                    XrayCoreState = "Unconfigured";
+                    XrayCoreVersionShort = AppLocalization.T("未配置", "Not Set");
+                    XrayCoreBadgeText = AppLocalization.T("未配置", "Not Set");
+                    XrayCoreHeadline = AppLocalization.T(
+                        "未配置 Xray-core 内核（当前仅开放原生 SOCKS5 / HTTP / HTTPS）",
+                        "Xray-core not configured (native SOCKS5 / HTTP / HTTPS only)");
+                    XrayCoreDetailText = AppLocalization.T(
+                        $"默认内核路径: {defaultPath}（点击上方「一键下载」或浏览指定 xray.exe 后可解锁 VLESS / REALITY / Trojan / VMess / Shadowsocks）",
+                        $"Default path: {defaultPath} (download or browse xray.exe to unlock VLESS / Trojan / VMess / Shadowsocks)");
+                    XrayCoreStatusText = XrayCoreHeadline;
+                }
+                else
+                {
+                    XrayCoreState = "Error";
+                    XrayCoreVersionShort = AppLocalization.T("路径无效", "Invalid");
+                    XrayCoreBadgeText = AppLocalization.T("路径无效", "Invalid");
+                    XrayCoreHeadline = AppLocalization.T(
+                        "指定的 xray.exe 路径不存在（当前仅开放原生 SOCKS5 / HTTP / HTTPS）",
+                        "Specified xray.exe path does not exist (native SOCKS5 / HTTP / HTTPS only)");
+                    XrayCoreDetailText = AppLocalization.T($"当前配置路径: {XrayCorePath}", $"Configured path: {XrayCorePath}");
+                    XrayCoreStatusText = XrayCoreHeadline;
+                }
+                RefreshXrayDownloadProxyChoices();
+                return;
+            }
+
+            string? version = await XrayCoreManager.DetectVersionAsync(resolved);
+            if (gen != Interlocked.Read(ref _xrayRefreshGeneration)) return;
+            if (!string.IsNullOrWhiteSpace(version))
+            {
+                string shortVer = ExtractShortXrayVersion(version);
+                IsXrayCoreAvailable = true;
+                XrayCoreState = "Ready";
+                XrayCoreVersionShort = string.IsNullOrEmpty(shortVer) ? AppLocalization.T("已就绪", "Ready") : shortVer;
+                XrayCoreBadgeText = string.IsNullOrEmpty(shortVer)
+                    ? AppLocalization.T("✓ 已就绪", "✓ Ready")
+                    : AppLocalization.T($"✓ 已就绪 · {shortVer}", $"✓ Ready · {shortVer}");
+                XrayCoreHeadline = AppLocalization.T($"Xray-core 内核已就绪 · {version}", $"Xray-core ready · {version}");
+                XrayCoreDetailText = AppLocalization.T($"路径: {resolved}", $"Path: {resolved}");
+                XrayCoreStatusText = AppLocalization.T($"已就绪 · {version} ({resolved})", $"Ready · {version} ({resolved})");
             }
             else
             {
+                IsXrayCoreAvailable = false;
                 XrayCoreState = "Error";
-                XrayCoreVersionShort = AppLocalization.T("路径无效", "Invalid");
-                XrayCoreBadgeText = AppLocalization.T("路径无效", "Invalid");
+                XrayCoreVersionShort = AppLocalization.T("运行异常", "Error");
+                XrayCoreBadgeText = AppLocalization.T("校验失败", "Failed");
                 XrayCoreHeadline = AppLocalization.T(
-                    "指定的 xray.exe 路径不存在（当前仅开放原生 SOCKS5 / HTTP / HTTPS）",
-                    "Specified xray.exe path does not exist (native SOCKS5 / HTTP / HTTPS only)");
-                XrayCoreDetailText = AppLocalization.T($"当前配置路径: {XrayCorePath}", $"Configured path: {XrayCorePath}");
+                    "无法识别或执行 xray.exe（请检查文件完整性）",
+                    "Failed to execute or identify xray.exe (check file integrity)");
+                XrayCoreDetailText = AppLocalization.T($"目标路径: {resolved}", $"Target path: {resolved}");
                 XrayCoreStatusText = XrayCoreHeadline;
             }
             RefreshXrayDownloadProxyChoices();
-            return;
         }
-
-        string? version = await XrayCoreManager.DetectVersionAsync(resolved);
-        if (!string.IsNullOrWhiteSpace(version))
+        catch
         {
-            string shortVer = ExtractShortXrayVersion(version);
-            IsXrayCoreAvailable = true;
-            XrayCoreState = "Ready";
-            XrayCoreVersionShort = string.IsNullOrEmpty(shortVer) ? AppLocalization.T("已就绪", "Ready") : shortVer;
-            XrayCoreBadgeText = string.IsNullOrEmpty(shortVer)
-                ? AppLocalization.T("✓ 已就绪", "✓ Ready")
-                : AppLocalization.T($"✓ 已就绪 · {shortVer}", $"✓ Ready · {shortVer}");
-            XrayCoreHeadline = AppLocalization.T($"Xray-core 内核已就绪 · {version}", $"Xray-core ready · {version}");
-            XrayCoreDetailText = AppLocalization.T($"路径: {resolved}", $"Path: {resolved}");
-            XrayCoreStatusText = AppLocalization.T($"已就绪 · {version} ({resolved})", $"Ready · {version} ({resolved})");
         }
-        else
-        {
-            IsXrayCoreAvailable = false;
-            XrayCoreState = "Error";
-            XrayCoreVersionShort = AppLocalization.T("运行异常", "Error");
-            XrayCoreBadgeText = AppLocalization.T("校验失败", "Failed");
-            XrayCoreHeadline = AppLocalization.T(
-                "无法识别或执行 xray.exe（请检查文件完整性）",
-                "Failed to execute or identify xray.exe (check file integrity)");
-            XrayCoreDetailText = AppLocalization.T($"目标路径: {resolved}", $"Target path: {resolved}");
-            XrayCoreStatusText = XrayCoreHeadline;
-        }
-        RefreshXrayDownloadProxyChoices();
     }
 
     [RelayCommand]

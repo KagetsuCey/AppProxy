@@ -1,5 +1,7 @@
 using System.IO;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -132,6 +134,7 @@ public sealed class ConfigService
             try
             {
                 File.WriteAllText(tempPath, json);
+                TryRestrictFileToCurrentUser(tempPath);
                 File.Move(tempPath, _configPath, overwrite: true);
             }
             finally
@@ -141,6 +144,29 @@ public sealed class ConfigService
 
             return true;
         });
+    }
+
+    private static void TryRestrictFileToCurrentUser(string path)
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            SecurityIdentifier? currentUser = identity.User;
+            if (currentUser is null) return;
+
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.AddAccessRule(new FileSystemAccessRule(
+                currentUser,
+                FileSystemRights.FullControl,
+                AccessControlType.Allow));
+            new FileInfo(path).SetAccessControl(security);
+        }
+        catch
+        {
+            // Best-effort hardening: never break saves on non-NTFS volumes or restricted environments.
+        }
     }
 
     private static AppConfig CreateDefaultConfig() => new()

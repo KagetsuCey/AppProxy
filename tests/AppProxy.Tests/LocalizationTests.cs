@@ -275,7 +275,7 @@ public class LocalizationTests
                 Assert.Equal("No accounts", sampleBrowserApp.BoundProxyName);
                 Assert.Equal("TCP Only", sampleProxy.UdpBadgeText);
                 Assert.Equal("Xray-core not configured", sampleProxy.ExitDetectError);
-                Assert.Contains("lang=en", ProxyExitIpDetector.GetDefaultEndpoints()[0].Path);
+                Assert.Contains(ProxyExitIpDetector.GetDefaultEndpoints(), e => e.Source == "ip-api" && e.Path.Contains("lang=en"));
                 var nonBrowserApp = new AppProfile { Name = "Tool", ExePath = @"C:\Tools\tool.exe" };
                 Assert.Equal("en-US", BridgeLaunchRequest.FromAppProfile(nonBrowserApp, null, sampleProxy, true, null, null).Language);
 
@@ -288,7 +288,7 @@ public class LocalizationTests
                 Assert.Equal("1 个账户", sampleBrowserApp.BoundProxyName);
                 Assert.Equal("仅 TCP", sampleProxy.UdpBadgeText);
                 Assert.Equal("未配置 Xray-core", sampleProxy.ExitDetectError);
-                Assert.Contains("lang=zh-CN", ProxyExitIpDetector.GetDefaultEndpoints()[0].Path);
+                Assert.Contains(ProxyExitIpDetector.GetDefaultEndpoints(), e => e.Source == "ip-api" && e.Path.Contains("lang=zh-CN"));
             }
             finally
             {
