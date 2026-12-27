@@ -86,15 +86,20 @@ public static class ProxySubscriptionService
             }
 
             http = transportProxy is not null
-                ? XrayCoreManager.CreateProxyHttpClient(transportProxy, effectiveBypass, preferredOutboundInterface, allowAutoRedirect: false)
-                : (!isLoopback && bypassGlobalTun
-                    ? XrayCoreManager.CreateDirectHttpClient(bypassGlobalTun, preferredOutboundInterface, allowAutoRedirect: false)
-                    : new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }));
+                ? XrayCoreManager.CreateProxyHttpClient(transportProxy, effectiveBypass, preferredOutboundInterface, allowAutoRedirect: false, useCookies: false)
+                : isLoopback
+                    ? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+                    : XrayCoreManager.CreateDirectHttpClient(
+                        bypassGlobalTun,
+                        preferredOutboundInterface,
+                        allowAutoRedirect: false,
+                        useCookies: false,
+                        ipValidator: ip => !IsPrivateOrLoopbackAddress(ip));
             http.Timeout = FetchTimeout;
             http.DefaultRequestHeaders.UserAgent.Clear();
             http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("v2rayN", "7.0"));
 
-            using HttpResponseMessage response = await GetWithValidatedRedirectsAsync(http, uri, allowPrivateTargets: isLoopback, ct);
+            using HttpResponseMessage response = await GetWithValidatedRedirectsAsync(http, uri, initialIsPrivate: isLoopback, ct);
             response.EnsureSuccessStatusCode();
 
             long? contentLength = response.Content.Headers.ContentLength;
@@ -158,10 +163,11 @@ public static class ProxySubscriptionService
 
     private static async Task<HttpResponseMessage> GetWithValidatedRedirectsAsync(
         HttpClient http,
-        Uri currentUri,
-        bool allowPrivateTargets,
+        Uri initialUri,
+        bool initialIsPrivate,
         CancellationToken ct)
     {
+        Uri currentUri = initialUri;
         for (int hop = 0; hop <= MaxRedirects; hop++)
         {
             HttpResponseMessage response = await http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -189,15 +195,64 @@ public static class ProxySubscriptionService
                 throw new InvalidDataException(AppLocalization.T($"拒绝重定向到不支持的协议: {nextUri.Scheme}", $"Refusing redirect to unsupported scheme: {nextUri.Scheme}"));
             }
 
-            if (!allowPrivateTargets && IsLoopbackOrPrivateHost(nextUri.Host))
+            if (string.Equals(currentUri.Scheme, "https", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(nextUri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException(AppLocalization.T($"拒绝将订阅重定向到内网或本地地址: {nextUri.Host}", $"Refusing subscription redirect to local/private host: {nextUri.Host}"));
+                throw new InvalidDataException(AppLocalization.T("拒绝将 HTTPS 订阅降级重定向到 HTTP。", "Refusing HTTPS-to-HTTP downgrade redirect for subscription."));
+            }
+
+            bool nextIsPrivate = IsLoopbackOrPrivateHost(nextUri.Host);
+            if (nextIsPrivate)
+            {
+                bool sameInitialHost = initialIsPrivate &&
+                    string.Equals(nextUri.Host.Trim().TrimEnd('.').Trim('[', ']'),
+                                  initialUri.Host.Trim().TrimEnd('.').Trim('[', ']'),
+                                  StringComparison.OrdinalIgnoreCase);
+                if (!sameInitialHost)
+                {
+                    throw new InvalidDataException(AppLocalization.T($"拒绝将订阅重定向到内网或本地地址: {nextUri.Host}", $"Refusing subscription redirect to local/private host: {nextUri.Host}"));
+                }
             }
 
             currentUri = nextUri;
         }
 
         throw new InvalidDataException(AppLocalization.T("订阅重定向次数超过上限。", "Subscription exceeded maximum redirect count."));
+    }
+
+    internal static bool IsPrivateOrLoopbackAddress(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip))
+        {
+            return true;
+        }
+
+        byte[] b = ip.GetAddressBytes();
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return b[0] == 0 ||
+                   b[0] == 10 ||
+                   b[0] == 127 ||
+                   (b[0] == 172 && b[1] is >= 16 and <= 31) ||
+                   (b[0] == 192 && b[1] == 168) ||
+                   (b[0] == 169 && b[1] == 254) ||
+                   (b[0] == 100 && b[1] is >= 64 and <= 127) ||
+                   b[0] >= 224;
+        }
+
+        // Reject IPv4-compatible IPv6 (::a.b.c.d), link-local, site-local, multicast, and ULA (fc00::/7)
+        bool isIpv4Compatible = b.Length == 16 &&
+            b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 &&
+            b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 &&
+            b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 &&
+            (b[12] | b[13] | b[14] | b[15]) != 0;
+
+        return ip.IsIPv6LinkLocal ||
+               ip.IsIPv6SiteLocal ||
+               ip.IsIPv6Multicast ||
+               (b[0] & 0xFE) == 0xFC ||
+               isIpv4Compatible;
     }
 
     internal static bool IsLoopbackOrPrivateHost(string? host)
@@ -210,28 +265,7 @@ public static class ProxySubscriptionService
             return true;
         }
 
-        if (!IPAddress.TryParse(normalized, out IPAddress? ip))
-        {
-            return false;
-        }
-
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip) || IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip))
-        {
-            return true;
-        }
-
-        byte[] b = ip.GetAddressBytes();
-        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-        {
-            return b[0] == 10 ||
-                   (b[0] == 172 && b[1] is >= 16 and <= 31) ||
-                   (b[0] == 192 && b[1] == 168) ||
-                   (b[0] == 169 && b[1] == 254) ||
-                   (b[0] == 100 && b[1] is >= 64 and <= 127);
-        }
-
-        return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || (b[0] & 0xFE) == 0xFC;
+        return IPAddress.TryParse(normalized, out IPAddress? ip) && IsPrivateOrLoopbackAddress(ip);
     }
 
     internal static SubscriptionMetadata ParseHeaders(HttpResponseMessage response)

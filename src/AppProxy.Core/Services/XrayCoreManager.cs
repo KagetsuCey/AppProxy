@@ -159,10 +159,10 @@ public static class XrayCoreManager
             }
 
             http = transportProxy is not null
-                ? CreateProxyHttpClient(transportProxy, effectiveBypassTun, preferredOutboundInterface)
+                ? CreateProxyHttpClient(transportProxy, effectiveBypassTun, preferredOutboundInterface, allowAutoRedirect: false, useCookies: false)
                 : (!isLoopbackApi && bypassGlobalTun
-                    ? CreateDirectHttpClient(bypassGlobalTun, preferredOutboundInterface)
-                    : new HttpClient());
+                    ? CreateDirectHttpClient(bypassGlobalTun, preferredOutboundInterface, allowAutoRedirect: false, useCookies: false)
+                    : new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }));
             http.Timeout = TimeSpan.FromMinutes(5);
             http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AppProxy", "1.0"));
             http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
@@ -171,7 +171,7 @@ public static class XrayCoreManager
                 AppLocalization.T($"正在{viaProxyZh}获取 Xray-core 最新版本信息...", $"Fetching latest Xray-core release{viaProxyEn}..."),
                 0,
                 null));
-            string releaseJson = await http.GetStringAsync(releaseApiUrl, ct);
+            string releaseJson = await ReadBoundedStringAsync(http, releaseApiUrl, MaxReleaseJsonBytes, isLoopbackApi, allowApiHost: true, ct);
             (string versionTag, string downloadUrl, string? dgstUrl) = ParseReleaseAsset(releaseJson, assetName);
             ValidateDownloadUrl(downloadUrl, isLoopbackApi);
             if (!string.IsNullOrWhiteSpace(dgstUrl))
@@ -183,13 +183,9 @@ public static class XrayCoreManager
                 $"正在{viaProxyZh}下载 {assetName} ({versionTag})...",
                 $"Downloading {assetName} ({versionTag}){viaProxyEn}...");
 
-            using (HttpResponseMessage resp = await http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+            using (HttpResponseMessage resp = await GetWithValidatedRedirectsAsync(http, downloadUrl, isLoopbackApi, allowApiHost: false, ct))
             {
                 resp.EnsureSuccessStatusCode();
-                if (resp.RequestMessage?.RequestUri is { } finalUri)
-                {
-                    ValidateDownloadUrl(finalUri.AbsoluteUri, isLoopbackApi);
-                }
 
                 long? totalBytes = resp.Content.Headers.ContentLength;
                 if (totalBytes.HasValue && totalBytes.Value > MaxZipDownloadBytes)
@@ -228,7 +224,7 @@ public static class XrayCoreManager
                     AppLocalization.T("正在校验 Xray-core 压缩包 SHA-256...", "Verifying Xray-core archive SHA-256..."),
                     0,
                     null));
-                string dgstText = await ReadBoundedDgstAsync(http, dgstUrl, isLoopbackApi, ct);
+                string dgstText = await ReadBoundedStringAsync(http, dgstUrl, MaxDgstDownloadBytes, isLoopbackApi, allowApiHost: false, ct);
                 string? expectedSha256 = ParseSha256FromDgst(dgstText);
                 if (string.IsNullOrEmpty(expectedSha256))
                 {
@@ -314,7 +310,7 @@ public static class XrayCoreManager
         (uri.IsLoopback ||
          (IPAddress.TryParse(uri.Host, out IPAddress? ip) && IPAddress.IsLoopback(ip)));
 
-    private static void ValidateDownloadUrl(string url, bool allowLoopbackHttp)
+    private static void ValidateDownloadUrl(string url, bool allowLoopbackHttp, bool allowApiHost = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
@@ -338,7 +334,8 @@ public static class XrayCoreManager
         string host = uri.Host;
         bool trustedHost =
             string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+            host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+            (allowApiHost && string.Equals(host, "api.github.com", StringComparison.OrdinalIgnoreCase));
         if (!trustedHost)
         {
             throw new InvalidDataException(AppLocalization.T($"拒绝来自非信任域名的下载资源: {host}", $"Refusing download from untrusted host: {host}"));
@@ -438,32 +435,81 @@ public static class XrayCoreManager
             $"Could not find {assetName} in the GitHub Release assets."));
     }
 
+    private const long MaxReleaseJsonBytes = 2 * 1024 * 1024;
     private const long MaxDgstDownloadBytes = 64 * 1024;
+    private const int MaxDownloadRedirects = 5;
 
-    private static async Task<string> ReadBoundedDgstAsync(HttpClient http, string dgstUrl, bool isLoopbackApi, CancellationToken ct)
+    private static async Task<HttpResponseMessage> GetWithValidatedRedirectsAsync(
+        HttpClient http,
+        string initialUrl,
+        bool isLoopbackApi,
+        bool allowApiHost,
+        CancellationToken ct)
     {
-        using HttpResponseMessage resp = await http.GetAsync(dgstUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
-        if (resp.RequestMessage?.RequestUri is { } finalUri)
+        ValidateDownloadUrl(initialUrl, isLoopbackApi, allowApiHost);
+        var currentUri = new Uri(initialUrl, UriKind.Absolute);
+
+        for (int hop = 0; hop <= MaxDownloadRedirects; hop++)
         {
-            ValidateDownloadUrl(finalUri.AbsoluteUri, isLoopbackApi);
+            HttpResponseMessage resp = await http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct);
+            int status = (int)resp.StatusCode;
+            if (status is not (301 or 302 or 303 or 307 or 308))
+            {
+                return resp;
+            }
+
+            Uri? location = resp.Headers.Location;
+            resp.Dispose();
+            if (location is null)
+            {
+                throw new InvalidDataException(AppLocalization.T("下载重定向响应缺少 Location 头。", "Download redirect is missing Location header."));
+            }
+
+            if (hop == MaxDownloadRedirects)
+            {
+                throw new InvalidDataException(AppLocalization.T("下载重定向次数超过上限。", "Download exceeded maximum redirect count."));
+            }
+
+            Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+            if (string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(AppLocalization.T("拒绝将 HTTPS 下载降级重定向到 HTTP。", "Refusing HTTPS-to-HTTP downgrade redirect during download."));
+            }
+
+            ValidateDownloadUrl(nextUri.AbsoluteUri, isLoopbackApi, allowApiHost);
+            currentUri = nextUri;
         }
 
-        if (resp.Content.Headers.ContentLength is > MaxDgstDownloadBytes)
+        throw new InvalidDataException(AppLocalization.T("下载重定向次数超过上限。", "Download exceeded maximum redirect count."));
+    }
+
+    private static async Task<string> ReadBoundedStringAsync(
+        HttpClient http,
+        string url,
+        long maxBytes,
+        bool isLoopbackApi,
+        bool allowApiHost,
+        CancellationToken ct)
+    {
+        using HttpResponseMessage resp = await GetWithValidatedRedirectsAsync(http, url, isLoopbackApi, allowApiHost, ct);
+        resp.EnsureSuccessStatusCode();
+
+        if (resp.Content.Headers.ContentLength is long cl && cl > maxBytes)
         {
-            throw new InvalidDataException(AppLocalization.T("校验文件体积超出安全上限。", "Checksum file exceeds safety size limit."));
+            throw new InvalidDataException(AppLocalization.T("响应体积超出安全上限。", "Response exceeds safety size limit."));
         }
 
         await using Stream stream = await resp.Content.ReadAsStreamAsync(ct);
         using var ms = new MemoryStream();
-        byte[] buf = new byte[4096];
+        byte[] buf = new byte[8192];
         while (true)
         {
             int read = await stream.ReadAsync(buf.AsMemory(0, buf.Length), ct);
             if (read <= 0) break;
-            if (ms.Length + read > MaxDgstDownloadBytes)
+            if (ms.Length + read > maxBytes)
             {
-                throw new InvalidDataException(AppLocalization.T("校验文件体积超出安全上限。", "Checksum file exceeds safety size limit."));
+                throw new InvalidDataException(AppLocalization.T("响应体积超出安全上限。", "Response exceeds safety size limit."));
             }
             ms.Write(buf, 0, read);
         }
@@ -471,18 +517,62 @@ public static class XrayCoreManager
         return Encoding.UTF8.GetString(ms.ToArray());
     }
 
-    internal static HttpClient CreateDirectHttpClient(bool bypassGlobalTun, string? preferredOutboundInterface, bool allowAutoRedirect = true)
+    internal static HttpClient CreateDirectHttpClient(
+        bool bypassGlobalTun,
+        string? preferredOutboundInterface,
+        bool allowAutoRedirect = true,
+        bool useCookies = true,
+        Func<IPAddress, bool>? ipValidator = null)
     {
         var handler = new SocketsHttpHandler
         {
             UseProxy = false,
             AllowAutoRedirect = allowAutoRedirect,
+            UseCookies = useCookies,
             ConnectCallback = async (context, token) =>
             {
+                string host = context.DnsEndPoint.Host;
+                int port = context.DnsEndPoint.Port;
+                IPAddress? vettedIp = null;
+
+                if (ipValidator is not null)
+                {
+                    if (IPAddress.TryParse(host, out IPAddress? literal))
+                    {
+                        if (!ipValidator(literal))
+                        {
+                            throw new InvalidDataException(AppLocalization.T($"拒绝连接到内网或本地地址: {host}", $"Refusing connection to local/private host: {host}"));
+                        }
+                        vettedIp = literal;
+                    }
+                    else
+                    {
+                        IPAddress[] resolved;
+                        OutboundInterfaceInfo? outbound = bypassGlobalTun
+                            ? PhysicalNetworkSelector.ResolveBestOutboundInterface(preferredOutboundInterface)
+                            : null;
+                        resolved = outbound is not null
+                            ? await PhysicalDnsResolver.ResolveAsync(host, outbound, token)
+                            : await Dns.GetHostAddressesAsync(host, token);
+                        if (resolved.Length == 0)
+                        {
+                            throw new SocketException((int)SocketError.HostNotFound);
+                        }
+                        foreach (IPAddress candidateIp in resolved)
+                        {
+                            if (!ipValidator(candidateIp))
+                            {
+                                throw new InvalidDataException(AppLocalization.T($"域名 {host} 解析到受限地址 {candidateIp}，已拒绝连接。", $"Host {host} resolved to disallowed address {candidateIp}; connection refused."));
+                            }
+                        }
+                        vettedIp = resolved[0];
+                    }
+                }
+
                 TcpClient client = await OutboundSocketConnector.ConnectAsync(
-                    context.DnsEndPoint.Host,
-                    context.DnsEndPoint.Port,
-                    null,
+                    host,
+                    port,
+                    vettedIp,
                     bypassGlobalTun,
                     preferredOutboundInterface,
                     token);
@@ -502,12 +592,17 @@ public static class XrayCoreManager
     }
 
     internal static HttpClient CreateProxyHttpClient(
-        ProxyProfile transportProxy, bool bypassGlobalTun, string? preferredOutboundInterface, bool allowAutoRedirect = true)
+        ProxyProfile transportProxy,
+        bool bypassGlobalTun,
+        string? preferredOutboundInterface,
+        bool allowAutoRedirect = true,
+        bool useCookies = true)
     {
         var handler = new SocketsHttpHandler
         {
             UseProxy = false,
             AllowAutoRedirect = allowAutoRedirect,
+            UseCookies = useCookies,
             ConnectCallback = async (context, token) =>
             {
                 TcpClient client = await OutboundSocketConnector.ConnectAsync(transportProxy.Host,

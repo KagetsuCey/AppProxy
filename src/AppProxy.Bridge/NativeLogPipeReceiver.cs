@@ -14,11 +14,44 @@ internal sealed class NativeLogPipeReceiver
 {
     internal const int MaxLogLineBytes = 16 * 1024;
     private const int MaxConcurrentClients = 32;
-    private static readonly TimeSpan ClientReadIdleTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ClientLivenessPollInterval = TimeSpan.FromSeconds(60);
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint STILL_ACTIVE = 259;
+    private const int ERROR_ACCESS_DENIED = 5;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle Pipe, out uint ClientProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    private static bool IsProcessAlive(uint pid)
+    {
+        if (pid == 0) return false;
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero)
+        {
+            return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED;
+        }
+        try
+        {
+            return GetExitCodeProcess(handle, out uint exitCode) && exitCode == STILL_ACTIVE;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
 
     private sealed class PipeLogPayload
     {
@@ -143,10 +176,19 @@ internal sealed class NativeLogPipeReceiver
                     string? line;
                     try
                     {
-                        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        idleCts.CancelAfter(ClientReadIdleTimeout);
+                        using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        pollCts.CancelAfter(ClientLivenessPollInterval);
                         (line, chunkOffset, chunkLen) = await ReadBoundedLineAsync(
-                            pipe, lineBuffer, chunk, chunkOffset, chunkLen, MaxLogLineBytes, idleCts.Token);
+                            pipe, lineBuffer, chunk, chunkOffset, chunkLen, MaxLogLineBytes, pollCts.Token);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        // Keep silent, healthy processes connected; drop stalled partial lines or dead clients.
+                        if (lineBuffer.Length > 0 || clientPid == 0 || !IsProcessAlive(clientPid))
+                        {
+                            break;
+                        }
+                        continue;
                     }
                     catch
                     {

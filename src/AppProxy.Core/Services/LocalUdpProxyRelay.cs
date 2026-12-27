@@ -11,6 +11,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
 {
     private const int DatagramBufferSize = 65536;
     private const int ReceiversPerSocket = 4;
+    internal const int MaxActiveFlows = 512;
 
     private readonly SharedMemoryService _shm;
     private readonly Func<uint, SessionContext?> _sessionLookup;
@@ -144,18 +145,35 @@ public sealed class LocalUdpProxyRelay : IDisposable
     {
         ushort localPort = (ushort)client.Port;
         var key = (ipFamily, localPort);
-        if (!_flows.TryGetValue(key, out UdpFlowEntry? fastEntry) || !fastEntry.Association.IsAlive)
+        if (_flows.TryGetValue(key, out UdpFlowEntry? fastEntry) && fastEntry.Association.IsAlive)
         {
-            if (!_pendingOpenSlots.Wait(0))
+            FlowGate gate = RentGate(key);
+            if (gate.Semaphore.Wait(0))
             {
-                return;
+                bool needsOpen;
+                try
+                {
+                    needsOpen = await ForwardUnderHeldGateAsync(socket, key, client, payload, allowOpen: false, ct);
+                }
+                finally
+                {
+                    gate.Semaphore.Release();
+                    ReturnGate(key, gate);
+                }
+                if (!needsOpen) return;
             }
-            byte[] payloadCopy = payload.ToArray();
-            TrackReceiveLoop(OpenAndForwardBackgroundAsync(socket, ipFamily, client, payloadCopy, ct));
-            return;
+            else
+            {
+                ReturnGate(key, gate);
+            }
         }
 
-        await ForwardWithGateAsync(socket, key, client, payload, allowOpen: true, ct);
+        if (!_pendingOpenSlots.Wait(0))
+        {
+            return;
+        }
+        byte[] payloadCopy = payload.ToArray();
+        TrackReceiveLoop(OpenAndForwardBackgroundAsync(socket, ipFamily, client, payloadCopy, ct));
     }
 
     private async Task OpenAndForwardBackgroundAsync(
@@ -190,44 +208,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
             await gate.Semaphore.WaitAsync(ct);
             try
             {
-                ct.ThrowIfCancellationRequested();
-                NatLookupResult? nat = _shm.LookupNatAndResolveTarget(key.LocalPort, key.IpFamily, NativeNatProtocol.Udp);
-                if (nat is null) return;
-
-                SessionContext? session = _sessionLookup(nat.SessionId);
-                if (session?.Proxy is not { Protocol: ProxyProtocol.Socks5 } proxy) return;
-                if (session.BypassLan && nat.TargetType != NativeTargetAddrType.FakeIp &&
-                    nat.TargetIp is not null && LocalProxyBridge.IsLanOrLoopback(nat.TargetIp))
-                {
-                    return;
-                }
-
-                if (_flows.TryGetValue(key, out UdpFlowEntry? entry) &&
-                    (!entry.Association.IsAlive || entry.SessionId != nat.SessionId || entry.Record.Pid != nat.Pid))
-                {
-                    CloseFlow(key, entry);
-                    entry = null;
-                }
-
-                if (entry is null)
-                {
-                    if (!allowOpen) return;
-                    entry = await OpenFlowAsync(key, socket, client, nat, session, proxy, ct);
-                }
-                if (entry is null) return;
-
-                Interlocked.Exchange(ref entry.LastActivityTicks, Stopwatch.GetTimestamp());
-                try
-                {
-                    await entry.Association.SendAsync(nat.TargetHost, nat.TargetPort, nat.TargetIp, payload, ct);
-                }
-                catch (Exception ex)
-                {
-                    CloseFlow(key, entry, ct.IsCancellationRequested || !entry.Association.IsAlive ? null : ex.Message);
-                    return;
-                }
-
-                entry.Record.AddBytesUp(payload.Length);
+                await ForwardUnderHeldGateAsync(socket, key, client, payload, allowOpen, ct);
             }
             finally
             {
@@ -238,6 +219,51 @@ public sealed class LocalUdpProxyRelay : IDisposable
         {
             ReturnGate(key, gate);
         }
+    }
+
+    private async Task<bool> ForwardUnderHeldGateAsync(
+        Socket socket, (byte IpFamily, ushort LocalPort) key, IPEndPoint client,
+        ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        NatLookupResult? nat = _shm.LookupNatAndResolveTarget(key.LocalPort, key.IpFamily, NativeNatProtocol.Udp);
+        if (nat is null) return false;
+
+        SessionContext? session = _sessionLookup(nat.SessionId);
+        if (session?.Proxy is not { Protocol: ProxyProtocol.Socks5 } proxy) return false;
+        if (session.BypassLan && nat.TargetType != NativeTargetAddrType.FakeIp &&
+            nat.TargetIp is not null && LocalProxyBridge.IsLanOrLoopback(nat.TargetIp))
+        {
+            return false;
+        }
+
+        if (_flows.TryGetValue(key, out UdpFlowEntry? entry) &&
+            (!entry.Association.IsAlive || entry.SessionId != nat.SessionId || entry.Record.Pid != nat.Pid))
+        {
+            CloseFlow(key, entry);
+            entry = null;
+        }
+
+        if (entry is null)
+        {
+            if (!allowOpen) return true;
+            entry = await OpenFlowAsync(key, socket, client, nat, session, proxy, ct);
+        }
+        if (entry is null) return false;
+
+        Interlocked.Exchange(ref entry.LastActivityTicks, Stopwatch.GetTimestamp());
+        try
+        {
+            await entry.Association.SendAsync(nat.TargetHost, nat.TargetPort, nat.TargetIp, payload, ct);
+        }
+        catch (Exception ex)
+        {
+            CloseFlow(key, entry, ct.IsCancellationRequested || !entry.Association.IsAlive ? null : ex.Message);
+            return false;
+        }
+
+        entry.Record.AddBytesUp(payload.Length);
+        return false;
     }
 
     private async Task<UdpFlowEntry?> OpenFlowAsync(
@@ -281,10 +307,35 @@ public sealed class LocalUdpProxyRelay : IDisposable
             _onUpdated(record);
 
             entry = new UdpFlowEntry(association, client, nat.SessionId, record);
+            ((byte IpFamily, ushort LocalPort) Key, UdpFlowEntry Entry)? evicted = null;
             lock (_flowLock)
             {
                 if (_disposed) throw new OperationCanceledException(ct);
+                if (_flows.Count >= MaxActiveFlows && !_flows.ContainsKey(key))
+                {
+                    long oldestTicks = long.MaxValue;
+                    (byte IpFamily, ushort LocalPort) oldestKey = default;
+                    UdpFlowEntry? oldestEntry = null;
+                    foreach (var kv in _flows)
+                    {
+                        long ticks = Interlocked.Read(ref kv.Value.LastActivityTicks);
+                        if (ticks < oldestTicks)
+                        {
+                            oldestTicks = ticks;
+                            oldestKey = kv.Key;
+                            oldestEntry = kv.Value;
+                        }
+                    }
+                    if (oldestEntry is not null)
+                    {
+                        evicted = (oldestKey, oldestEntry);
+                    }
+                }
                 _flows[key] = entry;
+            }
+            if (evicted is not null)
+            {
+                CloseFlow(evicted.Value.Key, evicted.Value.Entry, error: "Flow evicted (limit reached)");
             }
         }
         catch (Exception ex)

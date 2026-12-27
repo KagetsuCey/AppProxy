@@ -25,12 +25,15 @@ struct RedirectedSocketInfo {
 struct PendingUdpRecvFrom {
     SOCKET socket;
     sockaddr* from;
-    int* fromLen;
+    int* fromLen;        // nullable (nullptr for WSARecvMsg where WSAMSG may live on stack)
+    int maxFromLen;      // fallback buffer capacity when fromLen == nullptr
     uint64_t createdTick;
+    uint64_t generation;
 };
 
 constexpr size_t kMaxPendingUdpRecvFrom = 1024;
 constexpr uint64_t kPendingUdpRecvFromStaleMs = 30000ULL;
+std::atomic<uint64_t> g_nextPendingRecvGen{1};
 std::mutex g_sockMapMutex;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_redirectedSockets;
 std::unordered_map<SOCKET, RedirectedSocketInfo> g_udpPeerMap;
@@ -477,6 +480,31 @@ RedirectResult TryPrepareRedirect(
     return RedirectResult::Redirected;
 }
 
+bool IsNonFatalConnectError(int err) {
+    return err == WSAEWOULDBLOCK ||
+           err == WSA_IO_PENDING ||
+           err == ERROR_IO_PENDING ||
+           err == WSAEALREADY ||
+           err == WSAEISCONN;
+}
+
+bool IsOverlappedSafeToTouchOnSyncReturn(LPWSAOVERLAPPED lpOverlapped) {
+    // On Windows, if a socket is bound to an IOCP, a completion packet is posted unless
+    // bit 0 of hEvent is set (or lpOverlapped is null). Only rewrite synchronously when
+    // lpOverlapped == nullptr or bit 0 of hEvent is set.
+    return !lpOverlapped || ((reinterpret_cast<ULONG_PTR>(lpOverlapped->hEvent) & 1u) != 0);
+}
+
+void RestoreOrEraseUdpPeer(SOCKET s, bool hadPrev, const RedirectedSocketInfo& prev) {
+    std::lock_guard<std::mutex> lock(g_sockMapMutex);
+    g_redirectedSockets.erase(s);
+    if (hadPrev) {
+        g_udpPeerMap[s] = prev;
+    } else {
+        g_udpPeerMap.erase(s);
+    }
+}
+
 RedirectResult TryPrepareUdpRedirect(
     SOCKET s,
     const sockaddr* name,
@@ -484,7 +512,10 @@ RedirectResult TryPrepareUdpRedirect(
     sockaddr_storage& outBridgeAddr,
     int& outBridgeLen,
     bool saveConnectedPeer,
-    bool skipSockTypeCheck = false) {
+    bool skipSockTypeCheck = false,
+    bool* outHadPrevUdpPeer = nullptr,
+    RedirectedSocketInfo* outPrevUdpPeer = nullptr) {
+    if (outHadPrevUdpPeer) *outHadPrevUdpPeer = false;
     if (!name || namelen < static_cast<int>(sizeof(name->sa_family)) ||
         g_config.bridgePid == 0 ||
         !ShouldProxyUdpTarget(name, namelen, SharedBridgeClient::GetEffectiveFlags()) ||
@@ -538,6 +569,11 @@ RedirectResult TryPrepareUdpRedirect(
     info.lastNatRegisterTick = effectiveNatTick;
 
     std::lock_guard<std::mutex> lock(g_sockMapMutex);
+    auto existingIt = g_udpPeerMap.find(s);
+    if (existingIt != g_udpPeerMap.end()) {
+        if (outHadPrevUdpPeer) *outHadPrevUdpPeer = true;
+        if (outPrevUdpPeer) *outPrevUdpPeer = existingIt->second;
+    }
     g_udpPeerMap[s] = info;
     if (saveConnectedPeer) {
         g_redirectedSockets[s] = info;
@@ -545,32 +581,41 @@ RedirectResult TryPrepareUdpRedirect(
     return RedirectResult::Redirected;
 }
 
-void RewriteUdpFromIfBridge(SOCKET s, sockaddr* from, int* fromlen) {
-    if (!from || !fromlen || *fromlen < static_cast<int>(sizeof(from->sa_family))) return;
+void RewriteUdpFromIfBridge(SOCKET s, sockaddr* from, int* fromlen, int fallbackFromLen = 0) {
+    const int availableLen = fromlen ? *fromlen : fallbackFromLen;
+    if (!from || availableLen < static_cast<int>(sizeof(from->sa_family))) return;
 
+    const int savedErr = WSAGetLastError();
     uint16_t udpV4 = 0;
     uint16_t udpV6 = 0;
-    if (!SharedBridgeClient::GetBridgeUdpPorts(udpV4, udpV6)) return;
+    if (!SharedBridgeClient::GetBridgeUdpPorts(udpV4, udpV6)) {
+        if (WSAGetLastError() != savedErr) WSASetLastError(savedErr);
+        return;
+    }
 
     bool fromBridge = false;
-    if (from->sa_family == AF_INET && *fromlen >= static_cast<int>(sizeof(sockaddr_in))) {
+    if (from->sa_family == AF_INET && availableLen >= static_cast<int>(sizeof(sockaddr_in))) {
         const auto* from4 = reinterpret_cast<const sockaddr_in*>(from);
         fromBridge = udpV4 != 0 && from4->sin_port == htons(udpV4) &&
                      from4->sin_addr.s_addr == htonl(INADDR_LOOPBACK);
-    } else if (from->sa_family == AF_INET6 && *fromlen >= static_cast<int>(sizeof(sockaddr_in6))) {
+    } else if (from->sa_family == AF_INET6 && availableLen >= static_cast<int>(sizeof(sockaddr_in6))) {
         const auto* from6 = reinterpret_cast<const sockaddr_in6*>(from);
         fromBridge = (udpV6 != 0 && from6->sin6_port == htons(udpV6) &&
                       IN6_IS_ADDR_LOOPBACK(&from6->sin6_addr)) ||
                      (udpV4 != 0 && from6->sin6_port == htons(udpV4) &&
                       std::memcmp(from6->sin6_addr.s6_addr, kV4MappedLoopback, sizeof(kV4MappedLoopback)) == 0);
     }
-    if (!fromBridge) return;
-
-    std::lock_guard<std::mutex> lock(g_sockMapMutex);
-    const auto peer = g_udpPeerMap.find(s);
-    if (peer == g_udpPeerMap.end() || *fromlen < peer->second.origLen) return;
-    std::memcpy(from, &peer->second.origAddr, static_cast<size_t>(peer->second.origLen));
-    *fromlen = peer->second.origLen;
+    if (fromBridge) {
+        std::lock_guard<std::mutex> lock(g_sockMapMutex);
+        const auto peer = g_udpPeerMap.find(s);
+        if (peer != g_udpPeerMap.end() && availableLen >= peer->second.origLen) {
+            std::memcpy(from, &peer->second.origAddr, static_cast<size_t>(peer->second.origLen));
+            if (fromlen) {
+                *fromlen = peer->second.origLen;
+            }
+        }
+    }
+    if (WSAGetLastError() != savedErr) WSASetLastError(savedErr);
 }
 
 int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
@@ -578,13 +623,19 @@ int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
     int bridgeLen = 0;
     const int sockType = GetSocketType(s);
     if (sockType == SOCK_DGRAM) {
-        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true, true);
+        if (name && namelen >= static_cast<int>(sizeof(name->sa_family)) && name->sa_family == AF_UNSPEC) {
+            EraseRedirectedSocket(s, true);
+            return g_TrueConnect(s, name, namelen);
+        }
+        bool hadPrevPeer = false;
+        RedirectedSocketInfo prevPeer{};
+        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true, true, &hadPrevPeer, &prevPeer);
         if (res == RedirectResult::Redirected) {
             int ret = g_TrueConnect(s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
             if (ret == SOCKET_ERROR) {
                 int err = WSAGetLastError();
-                if (err != WSAEWOULDBLOCK && err != WSA_IO_PENDING) {
-                    EraseRedirectedSocket(s, true);
+                if (!IsNonFatalConnectError(err)) {
+                    RestoreOrEraseUdpPeer(s, hadPrevPeer, prevPeer);
                 }
                 WSASetLastError(err);
             }
@@ -611,7 +662,7 @@ int WSAAPI HookedConnect(SOCKET s, const struct sockaddr* name, int namelen) {
         int ret = g_TrueConnect(s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen);
         if (ret == SOCKET_ERROR) {
             int err = WSAGetLastError();
-            if (err != WSAEWOULDBLOCK && err != WSA_IO_PENDING) {
+            if (!IsNonFatalConnectError(err)) {
                 EraseRedirectedSocket(s, false);
             }
             WSASetLastError(err);
@@ -637,15 +688,21 @@ int WSAAPI HookedWSAConnect(
     int bridgeLen = 0;
     const int sockType = GetSocketType(s);
     if (sockType == SOCK_DGRAM) {
-        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true, true);
+        if (name && namelen >= static_cast<int>(sizeof(name->sa_family)) && name->sa_family == AF_UNSPEC) {
+            EraseRedirectedSocket(s, true);
+            return g_TrueWSAConnect(s, name, namelen, lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
+        }
+        bool hadPrevPeer = false;
+        RedirectedSocketInfo prevPeer{};
+        RedirectResult res = TryPrepareUdpRedirect(s, name, namelen, bridgeAddr, bridgeLen, true, true, &hadPrevPeer, &prevPeer);
         if (res == RedirectResult::Redirected) {
             int ret = g_TrueWSAConnect(
                 s, reinterpret_cast<const sockaddr*>(&bridgeAddr), bridgeLen,
                 lpCallerData, lpCalleeData, lpSQOS, lpGQOS);
             if (ret == SOCKET_ERROR) {
                 int err = WSAGetLastError();
-                if (err != WSAEWOULDBLOCK && err != WSA_IO_PENDING) {
-                    EraseRedirectedSocket(s, true);
+                if (!IsNonFatalConnectError(err)) {
+                    RestoreOrEraseUdpPeer(s, hadPrevPeer, prevPeer);
                 }
                 WSASetLastError(err);
             }
@@ -679,7 +736,7 @@ int WSAAPI HookedWSAConnect(
             lpGQOS);
         if (ret == SOCKET_ERROR) {
             int err = WSAGetLastError();
-            if (err != WSAEWOULDBLOCK && err != WSA_IO_PENDING) {
+            if (!IsNonFatalConnectError(err)) {
                 EraseRedirectedSocket(s, false);
             }
             WSASetLastError(err);
@@ -721,7 +778,7 @@ BOOL PASCAL HookedConnectEx(
             lpOverlapped);
         if (!ok) {
             DWORD err = WSAGetLastError();
-            if (err != ERROR_IO_PENDING && err != WSA_IO_PENDING) {
+            if (!IsNonFatalConnectError(static_cast<int>(err))) {
                 EraseRedirectedSocket(s, false);
             }
             WSASetLastError(static_cast<int>(err));
@@ -787,8 +844,10 @@ int PASCAL HookedWSARecvMsg(
     }
 
     bool registered = false;
+    uint64_t gen = 0;
     if (lpOverlapped && !lpCompletionRoutine && lpMsg && lpMsg->name && lpMsg->namelen > 0) {
         const uint64_t nowTick = GetTickCount64();
+        gen = g_nextPendingRecvGen.fetch_add(1, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_sockMapMutex);
         if (g_pendingUdpRecvFrom.size() >= kMaxPendingUdpRecvFrom) {
             for (auto it = g_pendingUdpRecvFrom.begin(); it != g_pendingUdpRecvFrom.end(); ) {
@@ -800,7 +859,8 @@ int PASCAL HookedWSARecvMsg(
             }
         }
         if (g_pendingUdpRecvFrom.size() < kMaxPendingUdpRecvFrom) {
-            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpMsg->name, &lpMsg->namelen, nowTick};
+            // Never store &lpMsg->namelen: WSAMSG is frequently stack-allocated and dies before async completion.
+            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpMsg->name, nullptr, lpMsg->namelen, nowTick, gen};
             registered = true;
         }
     }
@@ -810,24 +870,20 @@ int PASCAL HookedWSARecvMsg(
         if (registered) {
             std::lock_guard<std::mutex> lock(g_sockMapMutex);
             auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
-            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s) {
+            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s && it->second.generation == gen) {
                 g_pendingUdpRecvFrom.erase(it);
             }
         }
         if (lpMsg && lpMsg->name && lpMsg->namelen > 0 &&
-            (!lpOverlapped || lpOverlapped->hEvent != nullptr)) {
-            const int lastErr = WSAGetLastError();
+            IsOverlappedSafeToTouchOnSyncReturn(lpOverlapped)) {
             RewriteUdpFromIfBridge(s, lpMsg->name, &lpMsg->namelen);
-            if (WSAGetLastError() != lastErr) {
-                WSASetLastError(lastErr);
-            }
         }
     } else if (ret == SOCKET_ERROR) {
         const DWORD err = WSAGetLastError();
         if (err != WSA_IO_PENDING && registered) {
             std::lock_guard<std::mutex> lock(g_sockMapMutex);
             auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
-            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s) {
+            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s && it->second.generation == gen) {
                 g_pendingUdpRecvFrom.erase(it);
             }
         }
@@ -1081,8 +1137,10 @@ int WSAAPI HookedWSARecvFrom(
     LPWSAOVERLAPPED lpOverlapped,
     LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine) {
     bool registered = false;
+    uint64_t gen = 0;
     if (lpOverlapped && !lpCompletionRoutine && lpFrom && lpFromlen) {
         const uint64_t nowTick = GetTickCount64();
+        gen = g_nextPendingRecvGen.fetch_add(1, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_sockMapMutex);
         if (g_pendingUdpRecvFrom.size() >= kMaxPendingUdpRecvFrom) {
             for (auto it = g_pendingUdpRecvFrom.begin(); it != g_pendingUdpRecvFrom.end(); ) {
@@ -1094,7 +1152,7 @@ int WSAAPI HookedWSARecvFrom(
             }
         }
         if (g_pendingUdpRecvFrom.size() < kMaxPendingUdpRecvFrom) {
-            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpFrom, lpFromlen, nowTick};
+            g_pendingUdpRecvFrom[lpOverlapped] = {s, lpFrom, lpFromlen, *lpFromlen, nowTick, gen};
             registered = true;
         }
     }
@@ -1106,13 +1164,11 @@ int WSAAPI HookedWSARecvFrom(
         if (registered) {
             std::lock_guard<std::mutex> lock(g_sockMapMutex);
             auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
-            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s) {
+            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s && it->second.generation == gen) {
                 g_pendingUdpRecvFrom.erase(it);
             }
         }
-        // Only touch caller buffers when completion is NOT dispatched to an IOCP worker thread
-        // (an IOCP worker may dequeue and free lpFrom/lpFromlen concurrently before we return).
-        if (!lpOverlapped || lpOverlapped->hEvent != nullptr) {
+        if (IsOverlappedSafeToTouchOnSyncReturn(lpOverlapped)) {
             RewriteUdpFromIfBridge(s, lpFrom, lpFromlen);
         }
     } else if (ret == SOCKET_ERROR) {
@@ -1120,7 +1176,7 @@ int WSAAPI HookedWSARecvFrom(
         if (err != WSA_IO_PENDING && registered) {
             std::lock_guard<std::mutex> lock(g_sockMapMutex);
             auto it = g_pendingUdpRecvFrom.find(lpOverlapped);
-            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s) {
+            if (it != g_pendingUdpRecvFrom.end() && it->second.socket == s && it->second.generation == gen) {
                 g_pendingUdpRecvFrom.erase(it);
             }
         }
@@ -1157,7 +1213,7 @@ BOOL WSAAPI HookedWSAGetOverlappedResult(
     }
 
     if (shouldRewrite) {
-        RewriteUdpFromIfBridge(pending.socket, pending.from, pending.fromLen);
+        RewriteUdpFromIfBridge(pending.socket, pending.from, pending.fromLen, pending.maxFromLen);
     } else if (!ok) {
         WSASetLastError(err);
     }

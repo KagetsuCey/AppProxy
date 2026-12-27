@@ -54,6 +54,18 @@ std::string NormalizeDomain(const char* domain) {
     return out;
 }
 
+void RequeueUnsentBatch(std::deque<std::string>& batch, size_t startIndex) {
+    if (startIndex >= batch.size()) return;
+    constexpr size_t kMaxQueuedLogs = 1024;
+    std::lock_guard<std::mutex> lock(g_logQueueMutex);
+    for (size_t i = batch.size(); i > startIndex; --i) {
+        g_logQueue.push_front(std::move(batch[i - 1]));
+    }
+    while (g_logQueue.size() > kMaxQueuedLogs) {
+        g_logQueue.pop_front();
+    }
+}
+
 DWORD WINAPI LogWorkerProc(LPVOID) {
     wchar_t pipeName[128]{};
     swprintf_s(pipeName, L"\\\\.\\pipe\\%s%u", IPC::kNativeLogPipePrefixW, g_config.bridgePid);
@@ -114,6 +126,7 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
         }
 
         if (hPipe == INVALID_HANDLE_VALUE) {
+            RequeueUnsentBatch(batch, 0);
             if (!g_shuttingDown.load(std::memory_order_acquire)) {
                 if (g_logEvent) {
                     WaitForSingleObject(g_logEvent, 150);
@@ -124,11 +137,13 @@ DWORD WINAPI LogWorkerProc(LPVOID) {
             continue;
         }
 
-        for (const auto& line : batch) {
+        for (size_t i = 0; i < batch.size(); ++i) {
+            const auto& line = batch[i];
             DWORD written = 0;
             if (!WriteFile(hPipe, line.data(), static_cast<DWORD>(line.size()), &written, nullptr)) {
                 CloseHandle(hPipe);
                 hPipe = INVALID_HANDLE_VALUE;
+                RequeueUnsentBatch(batch, i);
                 break;
             }
         }
