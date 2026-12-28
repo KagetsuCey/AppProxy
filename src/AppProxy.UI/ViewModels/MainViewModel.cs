@@ -20,15 +20,157 @@ public sealed record LanguageChoice(string Code, string DisplayName);
 public sealed partial class ProxyChoiceItem : ObservableObject
 {
     public Guid Id { get; }
+    public Guid? NullableId => Id == Guid.Empty ? null : Id;
+    public bool IsDirect => Id == Guid.Empty;
+    public ProxyProfile? Proxy { get; private set; }
 
     [ObservableProperty]
     private string _displayName = string.Empty;
 
-    public ProxyChoiceItem(Guid id, string displayName)
+    [ObservableProperty]
+    private string _nodeName = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGroupName))]
+    private string _groupName = string.Empty;
+
+    public bool HasGroupName => !string.IsNullOrEmpty(GroupName);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProtocol))]
+    private string _protocolDisplay = string.Empty;
+
+    public bool HasProtocol => !string.IsNullOrEmpty(ProtocolDisplay);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSecurityBadge))]
+    private string _securityBadgeText = string.Empty;
+
+    public bool HasSecurityBadge => !string.IsNullOrEmpty(SecurityBadgeText);
+
+    [ObservableProperty]
+    private string _subtitleText = string.Empty;
+
+    [ObservableProperty]
+    private int? _lastLatencyMs;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLatencyBadge))]
+    private string _latencyDisplay = string.Empty;
+
+    public bool HasLatencyBadge => !string.IsNullOrEmpty(LatencyDisplay);
+
+    [ObservableProperty]
+    private string _latencyLevel = "Untested";
+
+    public string SearchText { get; private set; } = string.Empty;
+
+    public ProxyChoiceItem(Guid id, string displayName, ProxyProfile? proxy = null)
     {
         Id = id;
         _displayName = displayName;
+        Proxy = proxy;
+        RefreshFromProxy();
     }
+
+    public static ProxyChoiceItem CreateDirect(string displayName) =>
+        new(Guid.Empty, displayName, proxy: null);
+
+    public static ProxyChoiceItem CreateForProxy(ProxyProfile proxy, string? customDisplayName = null)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        string fallback = string.IsNullOrWhiteSpace(proxy.Name) ? proxy.EndpointDisplay : proxy.Name;
+        return new ProxyChoiceItem(proxy.Id, customDisplayName ?? fallback, proxy);
+    }
+
+    public void UpdateFrom(string displayName, ProxyProfile? proxy)
+    {
+        DisplayName = displayName;
+        Proxy = proxy;
+        RefreshFromProxy();
+    }
+
+    public void RefreshFromProxy()
+    {
+        if (IsDirect || Proxy is null)
+        {
+            NodeName = DisplayName;
+            GroupName = string.Empty;
+            ProtocolDisplay = string.Empty;
+            SecurityBadgeText = string.Empty;
+            SubtitleText = IsDirect
+                ? AppLocalization.T("不经过代理，直接连接目标", "Connect directly without a proxy")
+                : string.Empty;
+            LastLatencyMs = null;
+            LatencyDisplay = string.Empty;
+            LatencyLevel = "Untested";
+            SearchText = IsDirect
+                ? $"{DisplayName} direct 直连"
+                : DisplayName;
+            return;
+        }
+
+        ProxyProfile p = Proxy;
+        string name = string.IsNullOrWhiteSpace(p.Name) ? p.EndpointDisplay : p.Name.Trim();
+        string group = p.GroupName?.Trim() ?? string.Empty;
+        string proto = p.ProtocolDisplay ?? string.Empty;
+        string sec = p.SecurityBadgeText ?? string.Empty;
+        string endpoint = p.EndpointDisplay ?? string.Empty;
+
+        var subtitleParts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(endpoint))
+        {
+            subtitleParts.Add(endpoint);
+        }
+
+        string cc = p.ExitCountryCode?.Trim() ?? string.Empty;
+        string loc = p.ExitLocation?.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(cc))
+        {
+            subtitleParts.Add(cc);
+        }
+        if (!string.IsNullOrEmpty(loc) && !string.Equals(loc, cc, StringComparison.OrdinalIgnoreCase))
+        {
+            subtitleParts.Add(loc);
+        }
+
+        string latencyLevel = p.LatencyLevel ?? "Untested";
+        string latencyDisplay = p.IsTesting
+            ? "Testing..."
+            : p.LastLatencyMs.HasValue
+                ? $"{p.LastLatencyMs.Value} ms"
+                : (!string.Equals(p.LastTestStatus, "Untested", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(p.LastTestStatus, "Canceled", StringComparison.OrdinalIgnoreCase) &&
+                   !string.IsNullOrWhiteSpace(p.LastTestStatus))
+                    ? p.LastTestStatus
+                    : string.Empty;
+
+        NodeName = name;
+        GroupName = group;
+        ProtocolDisplay = proto;
+        SecurityBadgeText = sec;
+        SubtitleText = string.Join(" · ", subtitleParts);
+        LastLatencyMs = p.LastLatencyMs;
+        LatencyLevel = latencyLevel;
+        LatencyDisplay = latencyDisplay;
+
+        SearchText = string.Join(
+            ' ',
+            new[]
+            {
+                DisplayName,
+                name,
+                group,
+                proto,
+                sec,
+                endpoint,
+                cc,
+                loc,
+                p.ExitIp?.Trim() ?? string.Empty
+            }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    }
+
+    public override string ToString() => DisplayName;
 }
 
 public sealed partial class ProxyGroupFilterItem(string key, string displayName) : ObservableObject

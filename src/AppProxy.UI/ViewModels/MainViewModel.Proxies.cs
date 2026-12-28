@@ -431,9 +431,9 @@ public partial class MainViewModel
         IsRefreshingProxyChoices = true;
         try
         {
-            var desired = new List<(Guid Id, string DisplayName)>(Proxies.Count + 1)
+            var desired = new List<(Guid Id, string DisplayName, ProxyProfile? Proxy)>(Proxies.Count + 1)
             {
-                (Guid.Empty, AppLocalization.T("直连 (Direct)", "Direct"))
+                (Guid.Empty, AppLocalization.T("直连 (Direct)", "Direct"), null)
             };
             var desiredIds = new HashSet<Guid> { Guid.Empty };
 
@@ -441,7 +441,7 @@ public partial class MainViewModel
             {
                 if (desiredIds.Add(proxy.Id))
                 {
-                    desired.Add((proxy.Id, proxy.Name));
+                    desired.Add((proxy.Id, proxy.Name, proxy));
                 }
             }
 
@@ -459,9 +459,9 @@ public partial class MainViewModel
     {
         bool allowVless = IsXrayCoreAvailable ||
             (_isInitializing && XrayCoreManager.ResolveXrayPath(XrayCorePath) is not null);
-        var desired = new List<(Guid Id, string DisplayName)>(Proxies.Count + 1)
+        var desired = new List<(Guid Id, string DisplayName, ProxyProfile? Proxy)>(Proxies.Count + 1)
         {
-            (Guid.Empty, AppLocalization.T("直连 / 系统默认", "Direct / System Default"))
+            (Guid.Empty, AppLocalization.T("直连 / 系统默认", "Direct / System Default"), null)
         };
         var desiredIds = new HashSet<Guid> { Guid.Empty };
 
@@ -470,7 +470,7 @@ public partial class MainViewModel
             if ((proxy.RequiresXrayCore && !allowVless) || !desiredIds.Add(proxy.Id)) continue;
 
             string name = string.IsNullOrWhiteSpace(proxy.Name) ? proxy.EndpointDisplay : proxy.Name;
-            desired.Add((proxy.Id, $"{name} ({proxy.ProtocolDisplay})"));
+            desired.Add((proxy.Id, $"{name} ({proxy.ProtocolDisplay})", proxy));
         }
 
         if (!desiredIds.Contains(XrayDownloadProxyId))
@@ -483,7 +483,7 @@ public partial class MainViewModel
 
     private static void SyncProxyChoices(
         ObservableCollection<ProxyChoiceItem> choices,
-        List<(Guid Id, string DisplayName)> desired,
+        List<(Guid Id, string DisplayName, ProxyProfile? Proxy)> desired,
         HashSet<Guid> desiredIds)
     {
         for (int i = choices.Count - 1; i >= 0; i--)
@@ -496,7 +496,7 @@ public partial class MainViewModel
 
         for (int targetIdx = 0; targetIdx < desired.Count; targetIdx++)
         {
-            (Guid id, string displayName) = desired[targetIdx];
+            (Guid id, string displayName, ProxyProfile? proxy) = desired[targetIdx];
             int currentIdx = targetIdx;
             while (currentIdx < choices.Count && choices[currentIdx].Id != id)
             {
@@ -505,7 +505,7 @@ public partial class MainViewModel
 
             if (currentIdx == choices.Count)
             {
-                choices.Insert(targetIdx, new ProxyChoiceItem(id, displayName));
+                choices.Insert(targetIdx, new ProxyChoiceItem(id, displayName, proxy));
                 continue;
             }
 
@@ -514,7 +514,7 @@ public partial class MainViewModel
                 choices.Move(currentIdx, targetIdx);
             }
 
-            choices[targetIdx].DisplayName = displayName;
+            choices[targetIdx].UpdateFrom(displayName, proxy);
         }
     }
 

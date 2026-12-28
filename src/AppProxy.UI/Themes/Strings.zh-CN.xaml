@@ -416,4 +416,11 @@
     <sys:String x:Key="Str_DlgApp_RuntimePolicyHeader">进程与运行策略</sys:String>
     <sys:String x:Key="Str_Settings_ApplyProbe">应用</sys:String>
 
+    <!-- Searchable Proxy Picker -->
+    <sys:String x:Key="Str_ProxyPicker_SearchPlaceholder">搜索节点、分组、协议、地址或地区...</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_SortLatencyTip">按延迟从低到高排序</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_EmptyTitle">未找到匹配的代理节点</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_ClearFilter">清除筛选</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_QuickDirect">切回直连</sys:String>
+
 </ResourceDictionary>

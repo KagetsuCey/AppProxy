@@ -58,6 +58,8 @@ public static class ThemeTokenHelper
             SetBrush(res, "DataGridRowHoverBrush", "#10FFFFFF");
             SetBrush(res, "DataGridRowSelectedBrush", "#243B82F6");
             SetBrush(res, "InputSurfaceBgBrush", "#18000000");
+            SetBrush(res, "PopupSurfaceBgBrush", "#FF232429");
+            SetBrush(res, "PopupSurfaceBorderBrush", "#36FFFFFF");
             SetBrush(res, "BrandBadgeStartBrush", "#2563EB");
             SetBrush(res, "BrandBadgeEndBrush", "#7C3AED");
         }
@@ -109,6 +111,8 @@ public static class ThemeTokenHelper
             SetBrush(res, "DataGridRowHoverBrush", "#09000000");
             SetBrush(res, "DataGridRowSelectedBrush", "#182563EB");
             SetBrush(res, "InputSurfaceBgBrush", "#07000000");
+            SetBrush(res, "PopupSurfaceBgBrush", "#FFFFFFFF");
+            SetBrush(res, "PopupSurfaceBorderBrush", "#24000000");
             SetBrush(res, "BrandBadgeStartBrush", "#2563EB");
             SetBrush(res, "BrandBadgeEndBrush", "#6366F1");
         }

@@ -368,7 +368,7 @@
                                       SelectedValue="{Binding XrayDownloadProxyId, Mode=TwoWay}"
                                       ToolTip="{DynamicResource Str_Settings_DownloadProxyTip}">
                                 <ComboBox.Style>
-                                    <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                    <Style TargetType="ComboBox" BasedOn="{StaticResource SearchableProxyComboBoxStyle}">
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
                                                 <Setter Property="IsEnabled" Value="False" />

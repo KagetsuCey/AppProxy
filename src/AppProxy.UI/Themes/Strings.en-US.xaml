@@ -416,4 +416,11 @@
     <sys:String x:Key="Str_DlgApp_RuntimePolicyHeader">Process &amp; Runtime Policy</sys:String>
     <sys:String x:Key="Str_Settings_ApplyProbe">Apply</sys:String>
 
+    <!-- Searchable Proxy Picker -->
+    <sys:String x:Key="Str_ProxyPicker_SearchPlaceholder">Search node, group, protocol, host, region...</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_SortLatencyTip">Sort by lowest latency</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_EmptyTitle">No matching proxy nodes</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_ClearFilter">Clear filter</sys:String>
+    <sys:String x:Key="Str_ProxyPicker_QuickDirect">Direct</sys:String>
+
 </ResourceDictionary>

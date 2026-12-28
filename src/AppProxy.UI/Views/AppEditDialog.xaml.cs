@@ -3,6 +3,7 @@ using System.Windows;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using AppProxy.UI.Services;
+using AppProxy.UI.ViewModels;
 using Microsoft.Win32;
 using Wpf.Ui.Controls;
 
@@ -10,7 +11,6 @@ namespace AppProxy.UI.Views;
 
 public partial class AppEditDialog : FluentWindow
 {
-    private sealed record ProxyChoice(Guid? Id, string DisplayName);
     private readonly bool _isEditMode;
     private readonly Dictionary<Guid, ProxyProfile> _proxiesById;
     private bool _isInitializing = true;
@@ -28,12 +28,12 @@ public partial class AppEditDialog : FluentWindow
         ResultApp = existing?.Clone() ?? new AppProfile();
         _isolateToggledByUser = _isEditMode;
 
-        var choices = new List<ProxyChoice> { new(null, AppLocalization.T("直连 (Direct - 不走代理)", "Direct (No Proxy)")) };
+        var choices = new List<ProxyChoiceItem> { ProxyChoiceItem.CreateDirect(AppLocalization.T("直连 (Direct - 不走代理)", "Direct (No Proxy)")) };
         _proxiesById = new Dictionary<Guid, ProxyProfile>();
         foreach (var proxy in proxies)
         {
             _proxiesById.TryAdd(proxy.Id, proxy);
-            choices.Add(new ProxyChoice(proxy.Id, $"{proxy.Name} ({proxy.ProtocolDisplay} {proxy.EndpointDisplay})"));
+            choices.Add(ProxyChoiceItem.CreateForProxy(proxy, $"{proxy.Name} ({proxy.ProtocolDisplay} {proxy.EndpointDisplay})"));
         }
         ProxyCombo.ItemsSource = choices;
 
@@ -101,7 +101,7 @@ public partial class AppEditDialog : FluentWindow
     }
 
     private ProxyProfile? GetSelectedProxy() =>
-        (ProxyCombo.SelectedItem as ProxyChoice)?.Id is Guid id && _proxiesById.TryGetValue(id, out var proxy)
+        (ProxyCombo.SelectedItem as ProxyChoiceItem)?.NullableId is Guid id && _proxiesById.TryGetValue(id, out var proxy)
             ? proxy
             : null;
 
@@ -314,7 +314,7 @@ public partial class AppEditDialog : FluentWindow
         ResultApp.ExePath = exePath;
         ResultApp.Arguments = ArgsBox.Text.Trim();
         ResultApp.WorkingDirectory = WorkDirBox.Text.Trim();
-        ResultApp.ProxyProfileId = isBrowser ? null : (ProxyCombo.SelectedItem as ProxyChoice)?.Id;
+        ResultApp.ProxyProfileId = isBrowser ? null : (ProxyCombo.SelectedItem as ProxyChoiceItem)?.NullableId;
         ResultApp.RemoteDns = RemoteDnsToggle.IsChecked == true;
         ResultApp.BypassLan = BypassLanToggle.IsChecked == true;
         ResultApp.InjectChildren = InjectChildrenToggle.IsChecked == true;

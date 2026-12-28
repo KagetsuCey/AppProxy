@@ -64,7 +64,10 @@
                                     TextChanged="OnNameTextChanged" />
 
                         <TextBlock Text="{DynamicResource Str_DlgAcc_ProxyNode}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ComboBox x:Name="ProxyCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Id" />
+                        <ComboBox x:Name="ProxyCombo"
+                                  Style="{StaticResource SearchableProxyComboBoxStyle}"
+                                  DisplayMemberPath="DisplayName"
+                                  SelectedValuePath="Id" />
                     </StackPanel>
                 </Border>
 

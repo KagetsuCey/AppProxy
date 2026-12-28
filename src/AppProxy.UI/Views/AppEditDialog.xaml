@@ -119,8 +119,12 @@
 
                         <StackPanel x:Name="AppProxySection">
                             <TextBlock Text="{DynamicResource Str_DlgApp_ProxyNode}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                            <ComboBox x:Name="ProxyCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Id"
-                                      Margin="0,0,0,14" SelectionChanged="OnProxySelectionChanged" />
+                            <ComboBox x:Name="ProxyCombo"
+                                      Style="{StaticResource SearchableProxyComboBoxStyle}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="NullableId"
+                                      Margin="0,0,0,14"
+                                      SelectionChanged="OnProxySelectionChanged" />
                             <Border x:Name="ProxySecurityBanner"
                                     CornerRadius="8"
                                     Padding="11,8"

@@ -2,14 +2,13 @@ using System.Windows;
 using System.Windows.Controls;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using AppProxy.UI.ViewModels;
 using Wpf.Ui.Controls;
 
 namespace AppProxy.UI.Views;
 
 public partial class BrowserAccountEditDialog : FluentWindow
 {
-    private sealed record ProxyChoice(Guid Id, string DisplayName);
-
     private readonly AppProfile _ownerApp;
     private readonly bool _isEditMode;
     private bool _folderEditedManually;
@@ -40,8 +39,8 @@ public partial class BrowserAccountEditDialog : FluentWindow
             ? AppLocalization.T($"{appTitle} · 编辑账户", $"{appTitle} · Edit Account")
             : AppLocalization.T($"{appTitle} · 添加独立账户", $"{appTitle} · Add Isolated Account");
 
-        var choices = new List<ProxyChoice> { new(Guid.Empty, AppLocalization.T("直连 (Direct - 不走代理)", "Direct (No Proxy)")) };
-        choices.AddRange(proxies.Select(p => new ProxyChoice(p.Id, $"{p.Name} ({p.ProtocolDisplay} {p.EndpointDisplay})")));
+        var choices = new List<ProxyChoiceItem> { ProxyChoiceItem.CreateDirect(AppLocalization.T("直连 (Direct - 不走代理)", "Direct (No Proxy)")) };
+        choices.AddRange(proxies.Select(p => ProxyChoiceItem.CreateForProxy(p, $"{p.Name} ({p.ProtocolDisplay} {p.EndpointDisplay})")));
         ProxyCombo.ItemsSource = choices;
 
         Guid targetProxyId = ResultAccount.ProxyProfileId ?? Guid.Empty;
@@ -155,7 +154,7 @@ public partial class BrowserAccountEditDialog : FluentWindow
 
         ResultAccount.Name = accountName;
         ResultAccount.ProfileFolderName = folderName;
-        Guid selectedId = (ProxyCombo.SelectedItem as ProxyChoice)?.Id ?? Guid.Empty;
+        Guid selectedId = (ProxyCombo.SelectedItem as ProxyChoiceItem)?.Id ?? Guid.Empty;
         ResultAccount.ProxyProfileId = selectedId == Guid.Empty ? null : selectedId;
         ResultAccount.ExtraArguments = ExtraArgsBox.Text.Trim();
         ResultAccount.Notes = NotesBox.Text.Trim();

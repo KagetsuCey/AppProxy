@@ -84,6 +84,7 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                         <ComboBox Width="156"
                                   Margin="0,0,8,0"
+                                  Style="{StaticResource SearchableProxyComboBoxStyle}"
                                   ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                                   DisplayMemberPath="DisplayName"
                                   SelectedValuePath="Id"
@@ -404,7 +405,7 @@
                                       SelectionChanged="OnQuickProxyChanged"
                                       ToolTip="{DynamicResource Str_Apps_QuickProxyTip}">
                                 <ComboBox.Style>
-                                    <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                                    <Style TargetType="ComboBox" BasedOn="{StaticResource SearchableProxyComboBoxStyle}">
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding RequiresBrowserAccount}" Value="True">
@@ -710,6 +711,7 @@
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                             <ComboBox x:Name="CompactProxySelector" Width="148" Margin="0,0,6,0"
                                       VerticalAlignment="Center"
+                                      Style="{StaticResource SearchableProxyComboBoxStyle}"
                                       ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                                       DisplayMemberPath="DisplayName" SelectedValuePath="Id"
                                       SelectedValue="{Binding ProxySelectionId, Mode=TwoWay}"
