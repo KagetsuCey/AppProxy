@@ -186,6 +186,11 @@ public partial class MainViewModel
             ProxyBatchProgressPercent = 0;
             ProxyBatchProgressText = string.Empty;
             Interlocked.Exchange(ref _batchStatsRefreshQueued, 0);
+            if (_pendingConfigReloadAfterBatch)
+            {
+                _pendingConfigReloadAfterBatch = false;
+                ReloadExternalConfigChanges();
+            }
         }
         cts.Dispose();
     }

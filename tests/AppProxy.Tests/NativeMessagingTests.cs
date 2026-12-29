@@ -391,6 +391,139 @@ public class NativeMessagingTests
     }
 
     [Fact]
+    public async Task NativeMessagingHostRunner_SiteRules_EvaluateSetAndRemoveImmediatelyAffectRouting()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmSite_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfgSvc = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            var proxy = new ProxyProfile { Name = "Node1", Protocol = ProxyProtocol.Socks5, Host = "198.51.100.1", Port = 1080 };
+            cfgSvc.Save(new AppConfig { Proxies = [proxy], BypassGlobalTun = false });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+            await host.HandleMessageJsonAsync($$"""
+                {"id":"0","type":"setRoute","routeKey":"default","enabled":true,"proxyId":"{{proxy.Id:D}}","bypassCn":false,"bypassLan":true}
+                """);
+
+            string evalJson = await host.HandleMessageJsonAsync("""{"id":"1","type":"evaluateHost","host":"sub.example.com"}""");
+            using (JsonDocument doc = JsonDocument.Parse(evalJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                JsonElement data = doc.RootElement.GetProperty("data");
+                Assert.Equal("DomainSuffix", data.GetProperty("suggestedType").GetString());
+                Assert.Equal("example.com", data.GetProperty("suggestedPattern").GetString());
+                Assert.True(!data.TryGetProperty("matchedRule", out JsonElement mr) || mr.ValueKind == JsonValueKind.Null);
+            }
+
+            string evalCn = await host.HandleMessageJsonAsync("""{"id":"1b","type":"evaluateHost","host":"a.b.example.com.cn"}""");
+            using (JsonDocument doc = JsonDocument.Parse(evalCn))
+            {
+                Assert.Equal("example.com.cn", doc.RootElement.GetProperty("data").GetProperty("suggestedPattern").GetString());
+            }
+
+            string setRejectJson = await host.HandleMessageJsonAsync("""
+                {"id":"2","type":"setSiteRule","pattern":"example.com","ruleType":"DomainSuffix","action":"Reject","host":"sub.example.com"}
+                """);
+            string ruleId;
+            using (JsonDocument doc = JsonDocument.Parse(setRejectJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                JsonElement data = doc.RootElement.GetProperty("data");
+                ruleId = data.GetProperty("rule").GetProperty("id").GetString()!;
+                Assert.Equal("Reject", data.GetProperty("evaluation").GetProperty("action").GetString());
+                Assert.Equal("Rule", data.GetProperty("evaluation").GetProperty("reason").GetString());
+                Assert.Equal(1, data.GetProperty("routingRuleCount").GetInt32());
+            }
+
+            // Updating same rule replaces action instead of duplicating
+            string setDirectJson = await host.HandleMessageJsonAsync("""
+                {"id":"3","type":"setSiteRule","pattern":"example.com","ruleType":"DomainSuffix","action":"Direct","host":"sub.example.com"}
+                """);
+            using (JsonDocument doc = JsonDocument.Parse(setDirectJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Equal("Direct", doc.RootElement.GetProperty("data").GetProperty("evaluation").GetProperty("action").GetString());
+                Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("routingRuleCount").GetInt32());
+            }
+
+            AppConfig saved = cfgSvc.Load();
+            Assert.Single(saved.RoutingRules);
+            Assert.Equal(RoutingAction.Direct, saved.RoutingRules[0].Action);
+
+            string removeJson = await host.HandleMessageJsonAsync($$"""
+                {"id":"4","type":"removeSiteRule","ruleId":"{{ruleId}}","host":"sub.example.com"}
+                """);
+            using (JsonDocument doc = JsonDocument.Parse(removeJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("data").GetProperty("removed").GetBoolean());
+                JsonElement evalEl = doc.RootElement.GetProperty("data").GetProperty("evaluation");
+                Assert.True(!evalEl.TryGetProperty("matchedRule", out JsonElement mr) || mr.ValueKind == JsonValueKind.Null);
+                Assert.Equal(0, doc.RootElement.GetProperty("data").GetProperty("routingRuleCount").GetInt32());
+            }
+
+            Assert.Empty(cfgSvc.Load().RoutingRules);
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public Task MainViewModel_ConfigHotReload_SyncsExternalChangesAndIgnoresSelfSave() =>
+        WpfTestHost.WithViewModelAsync((vm, cfgSvc) =>
+        {
+            vm.SaveConfiguration();
+            Assert.False(vm.ReloadExternalConfigChanges());
+
+            vm.StartConfigWatcher();
+
+            // Simulate external write (e.g. from Native Messaging Host)
+            var externalCfg = cfgSvc.Load();
+            externalCfg.Proxies.Add(new ProxyProfile
+            {
+                Name = "ExternalNode",
+                Protocol = ProxyProtocol.Socks5,
+                Host = "203.0.113.5",
+                Port = 1080
+            });
+            externalCfg.Subscriptions.Add(new ProxySubscription
+            {
+                Name = "ExternalSub",
+                Url = "https://example.com/sub"
+            });
+            externalCfg.RoutingRules.Add(new RoutingRule
+            {
+                Type = RoutingRuleType.DomainSuffix,
+                Pattern = "hot-reload.example",
+                Action = RoutingAction.Direct
+            });
+            var externalWriter = new ConfigService(cfgSvc.ConfigPath);
+            externalWriter.Save(externalCfg);
+
+            // Pump WPF dispatcher synchronously while waiting up to 3s for FileSystemWatcher + 250ms debounce
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline &&
+                   (!vm.Proxies.Any(p => p.Name == "ExternalNode") ||
+                    !vm.Subscriptions.Any(s => s.Name == "ExternalSub") ||
+                    !vm.RoutingRules.Any(r => r.Pattern == "hot-reload.example")))
+            {
+                Thread.Sleep(50);
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Background,
+                    new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+            }
+
+            Assert.Contains(vm.Proxies, p => p.Name == "ExternalNode");
+            Assert.Contains(vm.Subscriptions, s => s.Name == "ExternalSub");
+            Assert.Contains(vm.RoutingRules, r => r.Pattern == "hot-reload.example");
+        }, seedEmptyConfig: true, prefix: "AppProxy_HotReload_");
+
+    [Fact]
     public void NativeMessagingRegistryService_RegisterAutoRepairsMovedPortableDirAndUnregisterRespectsOwnership()
     {
         string dirA = Path.Combine(Path.GetTempPath(), $"AppProxy_NmDirA_{Guid.NewGuid():N}");

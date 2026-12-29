@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -218,6 +220,9 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 "reloadConfig" => await ReloadConfigAsync(),
                 "getSubscriptions" => GetSubscriptionsPayload(),
                 "refreshSubscriptions" => await RefreshSubscriptionsAsync(root, ct),
+                "evaluateHost" => await EvaluateHostAsync(root, ct),
+                "setSiteRule" => await SetSiteRuleAsync(root, ct),
+                "removeSiteRule" => await RemoveSiteRuleAsync(root, ct),
                 "setRoute" => await SetRouteAsync(root),
                 "clearContainerRoute" => await ClearContainerRouteAsync(root),
                 "testProxy" => await TestProxyAsync(root, ct),
@@ -807,6 +812,279 @@ public sealed class NativeMessagingHostRunner : IDisposable
         finally
         {
             Interlocked.Exchange(ref _refreshingSubscriptions, 0);
+        }
+    }
+
+    private static readonly HashSet<string> TwoLabelPublicSuffixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "com.cn", "org.cn", "net.cn", "gov.cn", "edu.cn", "ac.cn",
+        "co.uk", "org.uk", "ac.uk",
+        "co.jp", "ne.jp", "or.jp",
+        "com.hk", "com.tw", "com.au", "com.sg", "com.br"
+    };
+
+    private static (RoutingRuleType Type, string Pattern) SuggestSiteRule(string rawHost)
+    {
+        string host = (rawHost ?? string.Empty).Trim().Trim('[', ']').TrimEnd('.').ToLowerInvariant();
+        if (IPAddress.TryParse(host, out IPAddress? ip))
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            string cidr = ip.AddressFamily == AddressFamily.InterNetworkV6 ? $"{ip}/128" : $"{ip}/32";
+            return (RoutingRuleType.IpCidr, cidr);
+        }
+
+        string[] parts = host.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length <= 2)
+        {
+            return (RoutingRuleType.DomainSuffix, host);
+        }
+
+        string lastTwo = $"{parts[^2]}.{parts[^1]}";
+        if (TwoLabelPublicSuffixes.Contains(lastTwo) && parts.Length >= 3)
+        {
+            return (RoutingRuleType.DomainSuffix, $"{parts[^3]}.{lastTwo}");
+        }
+        return (RoutingRuleType.DomainSuffix, lastTwo);
+    }
+
+    private static RoutingRule? FindFirstMatchingRule(IReadOnlyList<RoutingRule>? rules, string normalizedHost, IPAddress? ip)
+    {
+        if (rules is null || rules.Count == 0) return null;
+        string? domain = ip is null && !string.IsNullOrEmpty(normalizedHost) ? normalizedHost : null;
+
+        foreach (RoutingRule rule in rules)
+        {
+            if (rule is null || !rule.Enabled) continue;
+            if (!RoutingRule.ValidatePattern(rule.Type, rule.Pattern, out string normPattern, out _)) continue;
+
+            bool matched = rule.Type switch
+            {
+                RoutingRuleType.DomainExact => domain is not null && string.Equals(domain, normPattern, StringComparison.OrdinalIgnoreCase),
+                RoutingRuleType.DomainSuffix => domain is not null &&
+                    (string.Equals(domain, normPattern, StringComparison.OrdinalIgnoreCase) ||
+                     (domain.Length > normPattern.Length &&
+                      domain[domain.Length - normPattern.Length - 1] == '.' &&
+                      domain.EndsWith(normPattern, StringComparison.OrdinalIgnoreCase))),
+                RoutingRuleType.DomainKeyword => domain is not null && domain.Contains(normPattern, StringComparison.OrdinalIgnoreCase),
+                RoutingRuleType.IpCidr => ip is not null && IPNetwork.TryParse(normPattern, out IPNetwork net) && net.Contains(ip),
+                _ => false
+            };
+
+            if (matched) return rule;
+        }
+        return null;
+    }
+
+    private object EvaluateHostForRoute(AppConfig cfg, NativeRouteState routeState, string rawHost)
+    {
+        string normalizedHost = (rawHost ?? string.Empty).Trim().Trim('[', ']').TrimEnd('.').ToLowerInvariant();
+        IPAddress? ip = IPAddress.TryParse(normalizedHost, out IPAddress? parsedIp)
+            ? (parsedIp.IsIPv4MappedToIPv6 ? parsedIp.MapToIPv4() : parsedIp)
+            : null;
+        var (suggestedType, suggestedPattern) = SuggestSiteRule(normalizedHost);
+
+        bool bypassCn = routeState.Enabled && routeState.BypassCn;
+        bool hasProxy = routeState.Enabled && routeState.ProxyId.HasValue;
+        TrafficRouter router = TrafficRouter.Create(
+            routeState.BypassLan,
+            bypassCn,
+            routeState.Enabled ? cfg.RoutingRules : null,
+            _baseDir);
+        RouteDecision decision = router.Evaluate(normalizedHost, ip, isFakeIpDomain: false, hasProxy: hasProxy);
+        RoutingRule? matched = FindFirstMatchingRule(cfg.RoutingRules, normalizedHost, ip);
+
+        return new
+        {
+            host = normalizedHost,
+            suggestedType = suggestedType.ToString(),
+            suggestedPattern,
+            action = decision.Action.ToString(),
+            reason = decision.Reason,
+            matchedRule = matched is null
+                ? null
+                : new
+                {
+                    id = matched.Id.ToString("D"),
+                    type = matched.Type.ToString(),
+                    pattern = matched.Pattern,
+                    action = matched.Action.ToString(),
+                    comment = matched.Comment ?? string.Empty
+                }
+        };
+    }
+
+    private NativeRouteState GetRouteStateSnapshot(string? routeKey)
+    {
+        string key = string.IsNullOrWhiteSpace(routeKey) ? BrowserProxyServer.DefaultRouteKey : routeKey.Trim();
+        return _routeStates.TryGetValue(key, out NativeRouteState? st)
+            ? st
+            : _routeStates[BrowserProxyServer.DefaultRouteKey];
+    }
+
+    private async Task<object> EvaluateHostAsync(JsonElement root, CancellationToken ct)
+    {
+        string rawHost = TryGetString(root, "host") ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(rawHost))
+        {
+            throw new InvalidOperationException("host is required.");
+        }
+
+        string? routeKey = TryGetString(root, "routeKey");
+        await _stateLock.WaitAsync(ct);
+        try
+        {
+            AppConfig latest = _configService.Load();
+            _config = latest;
+            return EvaluateHostForRoute(latest, GetRouteStateSnapshot(routeKey), rawHost);
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    private async Task<object> SetSiteRuleAsync(JsonElement root, CancellationToken ct)
+    {
+        string rawPattern = TryGetString(root, "pattern") ?? string.Empty;
+        string rawAction = TryGetString(root, "action") ?? string.Empty;
+        string? rawType = TryGetString(root, "ruleType");
+        string comment = TryGetString(root, "comment") ?? "Browser Extension";
+        string evalHost = TryGetString(root, "host") ?? rawPattern;
+        string? routeKey = TryGetString(root, "routeKey");
+
+        if (!Enum.TryParse(rawAction, ignoreCase: true, out RoutingAction action))
+        {
+            throw new InvalidOperationException($"Invalid routing action: {rawAction}");
+        }
+
+        RoutingRuleType ruleType = !string.IsNullOrWhiteSpace(rawType) &&
+                                   Enum.TryParse(rawType, ignoreCase: true, out RoutingRuleType parsedType)
+            ? parsedType
+            : SuggestSiteRule(rawPattern).Type;
+
+        if (!RoutingRule.ValidatePattern(ruleType, rawPattern, out string normalized, out string validationError))
+        {
+            throw new InvalidOperationException(validationError);
+        }
+
+        await _stateLock.WaitAsync(ct);
+        try
+        {
+            AppConfig latest = _configService.Load();
+            latest.RoutingRules ??= [];
+
+            RoutingRule? existing = latest.RoutingRules.FirstOrDefault(r =>
+                r.Type == ruleType &&
+                string.Equals(r.Pattern, normalized, StringComparison.OrdinalIgnoreCase));
+
+            RoutingRule targetRule;
+            if (existing is not null)
+            {
+                existing.Action = action;
+                existing.Enabled = true;
+                if (string.IsNullOrWhiteSpace(existing.Comment))
+                {
+                    existing.Comment = comment;
+                }
+                latest.RoutingRules.Remove(existing);
+                latest.RoutingRules.Insert(0, existing);
+                targetRule = existing;
+            }
+            else
+            {
+                targetRule = new RoutingRule
+                {
+                    Enabled = true,
+                    Type = ruleType,
+                    Pattern = normalized,
+                    Action = action,
+                    Comment = comment
+                };
+                latest.RoutingRules.Insert(0, targetRule);
+            }
+
+            _configService.Save(latest);
+            _config = latest;
+            foreach (var key in _routeStates.Keys.ToList())
+            {
+                _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));
+            }
+
+            return new
+            {
+                rule = new
+                {
+                    id = targetRule.Id.ToString("D"),
+                    type = targetRule.Type.ToString(),
+                    pattern = targetRule.Pattern,
+                    action = targetRule.Action.ToString(),
+                    comment = targetRule.Comment
+                },
+                evaluation = EvaluateHostForRoute(latest, GetRouteStateSnapshot(routeKey), evalHost),
+                routingRuleCount = latest.RoutingRules.Count(r => r.Enabled)
+            };
+        }
+        finally
+        {
+            _stateLock.Release();
+        }
+    }
+
+    private async Task<object> RemoveSiteRuleAsync(JsonElement root, CancellationToken ct)
+    {
+        Guid? ruleId = TryParseGuid(TryGetString(root, "ruleId"));
+        string? rawPattern = TryGetString(root, "pattern");
+        string? rawType = TryGetString(root, "ruleType");
+        string evalHost = TryGetString(root, "host") ?? rawPattern ?? string.Empty;
+        string? routeKey = TryGetString(root, "routeKey");
+
+        await _stateLock.WaitAsync(ct);
+        try
+        {
+            AppConfig latest = _configService.Load();
+            latest.RoutingRules ??= [];
+
+            int removedCount = 0;
+            if (ruleId.HasValue)
+            {
+                removedCount = latest.RoutingRules.RemoveAll(r => r.Id == ruleId.Value);
+            }
+            else if (!string.IsNullOrWhiteSpace(rawPattern))
+            {
+                RoutingRuleType ruleType = !string.IsNullOrWhiteSpace(rawType) &&
+                                           Enum.TryParse(rawType, ignoreCase: true, out RoutingRuleType parsedType)
+                    ? parsedType
+                    : SuggestSiteRule(rawPattern).Type;
+                if (RoutingRule.ValidatePattern(ruleType, rawPattern, out string normalized, out _))
+                {
+                    removedCount = latest.RoutingRules.RemoveAll(r =>
+                        r.Type == ruleType &&
+                        string.Equals(r.Pattern, normalized, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            if (removedCount > 0)
+            {
+                _configService.Save(latest);
+                _config = latest;
+                foreach (var key in _routeStates.Keys.ToList())
+                {
+                    _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));
+                }
+            }
+
+            return new
+            {
+                removed = removedCount > 0,
+                evaluation = !string.IsNullOrWhiteSpace(evalHost)
+                    ? EvaluateHostForRoute(latest, GetRouteStateSnapshot(routeKey), evalHost)
+                    : null,
+                routingRuleCount = latest.RoutingRules.Count(r => r.Enabled)
+            };
+        }
+        finally
+        {
+            _stateLock.Release();
         }
     }
 

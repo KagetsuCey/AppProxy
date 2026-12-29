@@ -30,6 +30,11 @@ const I18N = {
     subsUpdated: (d) => d.failed > 0
       ? `订阅: 成功 ${d.succeeded}/失败 ${d.failed} (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`
       : `订阅已更新 (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`,
+    siteDirect: "直连",
+    siteProxy: "代理",
+    siteReject: "阻断",
+    siteReset: "清除规则",
+    siteDecision: (a, r) => a === "Reject" ? "阻断" : (a === "Direct" ? (r === "CN" ? "直连(CN)" : r === "Rule" ? "直连(规则)" : r === "LAN" ? "直连(LAN)" : "直连") : (r === "Rule" ? "代理(规则)" : "代理")),
     statsLine: (st) => `活跃 ${st.activeConnections} · 代理 ${st.proxyCount} · 直连 ${st.directCount} · 阻断 ${st.rejectedCount}`,
     needXray: "需 Xray"
   },
@@ -64,6 +69,11 @@ const I18N = {
     subsUpdated: (d) => d.failed > 0
       ? `Subs: ${d.succeeded} ok / ${d.failed} fail (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`
       : `Subs updated (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`,
+    siteDirect: "Direct",
+    siteProxy: "Proxy",
+    siteReject: "Reject",
+    siteReset: "Clear",
+    siteDecision: (a, r) => a === "Reject" ? "Reject" : (a === "Direct" ? (r === "CN" ? "Direct (CN)" : r === "Rule" ? "Direct (Rule)" : r === "LAN" ? "Direct (LAN)" : "Direct") : (r === "Rule" ? "Proxy (Rule)" : "Proxy")),
     statsLine: (st) => `Active ${st.activeConnections} · Proxy ${st.proxyCount} · Direct ${st.directCount} · Reject ${st.rejectedCount}`,
     needXray: "Needs Xray"
   }
@@ -77,7 +87,9 @@ let state = {
   activeScope: "default",
   selectedGroup: "__all__",
   search: "",
-  statsOpen: false
+  statsOpen: false,
+  activeHost: "",
+  siteEval: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -126,6 +138,78 @@ function applyStaticLabels() {
   $("searchInput").placeholder = s.search;
   $("updateRulesBtn").textContent = s.updateRules;
   $("langBtn").textContent = state.lang === "zh" ? "EN" : "中";
+  $("siteDirectBtn").textContent = s.siteDirect;
+  $("siteProxyBtn").textContent = s.siteProxy;
+  $("siteRejectBtn").textContent = s.siteReject;
+  $("siteClearBtn").textContent = s.siteReset;
+}
+
+async function getActiveTabHost() {
+  try {
+    const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+    const raw = tabs?.[0]?.url || "";
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (!h || h === "localhost" || h === "127.0.0.1" || h === "::1") return "";
+    return h;
+  } catch {
+    return "";
+  }
+}
+
+function renderSiteRuleCard() {
+  const card = $("siteRuleCard");
+  if (!state.activeHost || !state.siteEval) {
+    card.classList.add("hidden");
+    return;
+  }
+  const ev = state.siteEval;
+  const s = t();
+  card.classList.remove("hidden");
+  $("siteHostText").textContent = ev.host || state.activeHost;
+  $("sitePatternHint").textContent = ev.matchedRule
+    ? `${ev.matchedRule.type === "DomainSuffix" ? "*." : ""}${ev.matchedRule.pattern}`
+    : `${ev.suggestedType === "DomainSuffix" ? "*." : ""}${ev.suggestedPattern}`;
+
+  const badge = $("siteDecisionBadge");
+  badge.textContent = s.siteDecision(ev.action, ev.reason);
+  badge.className = `badge${ev.action === "Reject" ? " err" : (ev.action === "Direct" ? " ok" : "")}`;
+
+  const matchedAction = ev.matchedRule?.action || "";
+  $("siteDirectBtn").classList.toggle("active", matchedAction === "Direct");
+  $("siteProxyBtn").classList.toggle("active", matchedAction === "Proxy");
+  $("siteRejectBtn").classList.toggle("active", matchedAction === "Reject");
+  $("siteClearBtn").classList.toggle("hidden", !ev.matchedRule);
+}
+
+async function refreshActiveSiteEvaluation() {
+  if (!state.activeHost) {
+    state.activeHost = await getActiveTabHost();
+  }
+  if (!state.activeHost) {
+    state.siteEval = null;
+    renderSiteRuleCard();
+    return;
+  }
+  const res = await sendMsg({ cmd: "evaluateHost", host: state.activeHost, routeKey: state.activeScope });
+  if (res.ok && res.data) {
+    state.siteEval = res.data;
+    renderSiteRuleCard();
+  }
+}
+
+async function applySiteRule(action) {
+  if (!state.siteEval) return;
+  const pattern = state.siteEval.matchedRule?.pattern || state.siteEval.suggestedPattern;
+  const ruleType = state.siteEval.matchedRule?.type || state.siteEval.suggestedType;
+  const res = await sendMsg({ cmd: "setSiteRule", pattern, ruleType, action, host: state.activeHost, routeKey: state.activeScope });
+  if (res.ok && res.data?.evaluation) {
+    state.siteEval = res.data.evaluation;
+    renderSiteRuleCard();
+  } else if (!res.ok) {
+    $("footerMeta").textContent = res.error || "Rule update failed";
+  }
 }
 
 function renderContainers() {
@@ -391,6 +475,7 @@ async function loadState() {
   $("mainContent").classList.remove("hidden");
   setStatus("ready", t().ready);
   renderAll();
+  await refreshActiveSiteEvaluation();
 }
 
 async function updateScopePrefs(partial) {
@@ -398,6 +483,9 @@ async function updateScopePrefs(partial) {
   if (res.ok) {
     state.prefs = res.prefs;
     renderAll();
+    if ("enabled" in partial || "proxyId" in partial || "bypassCn" in partial) {
+      await refreshActiveSiteEvaluation();
+    }
   } else {
     setStatus("error", res.error || "Error");
   }
@@ -424,6 +512,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("containerSelect").addEventListener("change", (e) => {
     state.activeScope = e.target.value || "default";
     renderAll();
+    void refreshActiveSiteEvaluation();
   });
   $("resetContainerBtn").addEventListener("click", async () => {
     const res = await sendMsg({ cmd: "clearContainerRoute", routeKey: state.activeScope });
@@ -488,6 +577,22 @@ document.addEventListener("DOMContentLoaded", () => {
       const subCount = state.hostState?.subscriptions?.length || 0;
       if (subCount > 0) btn.textContent = t().updateSubs(subCount);
       $("footerMeta").textContent = res.error || "Update failed";
+    }
+  });
+  $("siteDirectBtn").addEventListener("click", () => applySiteRule("Direct"));
+  $("siteProxyBtn").addEventListener("click", () => applySiteRule("Proxy"));
+  $("siteRejectBtn").addEventListener("click", () => applySiteRule("Reject"));
+  $("siteClearBtn").addEventListener("click", async () => {
+    if (!state.siteEval?.matchedRule) return;
+    const res = await sendMsg({
+      cmd: "removeSiteRule",
+      ruleId: state.siteEval.matchedRule.id,
+      host: state.activeHost,
+      routeKey: state.activeScope
+    });
+    if (res.ok && res.data?.evaluation) {
+      state.siteEval = res.data.evaluation;
+      renderSiteRuleCard();
     }
   });
 

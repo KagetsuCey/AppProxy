@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Data;
@@ -186,6 +187,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly ConfigService _configService;
     private readonly AppLauncherService _launcher;
     private readonly DispatcherTimer _uiFlushTimer;
+    private FileSystemWatcher? _configWatcher;
+    private DispatcherTimer? _configReloadDebounceTimer;
+    private string? _lastKnownConfigHash;
+    private bool _pendingConfigReloadAfterBatch;
     private AppConfig _config;
     private bool _isInitializing = true;
 
@@ -395,6 +400,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
         RefreshNativeHostStatus();
+        _lastKnownConfigHash = _configService.TryComputeFileHash();
+        if (startBridgeDiscovery)
+        {
+            StartConfigWatcher();
+        }
         _isInitializing = false;
         _ = RefreshXrayCoreStatusAsync();
 
@@ -621,6 +631,164 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.RulesDownloadProxyId = RulesDownloadProxyId == Guid.Empty ? null : RulesDownloadProxyId;
         _config.RoutingRules = RoutingRules.ToList();
         _configService.Save(_config);
+        _lastKnownConfigHash = _configService.TryComputeFileHash();
+    }
+
+    internal void StartConfigWatcher()
+    {
+        if (_configWatcher is not null) return;
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(_configService.ConfigPath));
+        string fileName = Path.GetFileName(_configService.ConfigPath);
+        if (string.IsNullOrWhiteSpace(dir) || string.IsNullOrWhiteSpace(fileName)) return;
+
+        try
+        {
+            Directory.CreateDirectory(dir);
+            _configReloadDebounceTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            _configReloadDebounceTimer.Tick += (_, _) =>
+            {
+                _configReloadDebounceTimer.Stop();
+                ReloadExternalConfigChanges();
+            };
+
+            var watcher = new FileSystemWatcher(dir)
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                IncludeSubdirectories = false,
+                EnableRaisingEvents = false
+            };
+
+            void ScheduleIfMatch(string? fullPath)
+            {
+                if (string.IsNullOrWhiteSpace(fullPath)) return;
+                if (!string.Equals(Path.GetFileName(fullPath), fileName, StringComparison.OrdinalIgnoreCase)) return;
+
+                Dispatcher? dispatcher = Application.Current?.Dispatcher ?? _configReloadDebounceTimer?.Dispatcher;
+                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+                dispatcher.BeginInvoke(() =>
+                {
+                    if (_configReloadDebounceTimer is null) return;
+                    _configReloadDebounceTimer.Stop();
+                    _configReloadDebounceTimer.Start();
+                });
+            }
+
+            watcher.Changed += (_, e) => ScheduleIfMatch(e.FullPath);
+            watcher.Created += (_, e) => ScheduleIfMatch(e.FullPath);
+            watcher.Renamed += (_, e) => ScheduleIfMatch(e.FullPath);
+            watcher.EnableRaisingEvents = true;
+            _configWatcher = watcher;
+        }
+        catch
+        {
+            _configWatcher?.Dispose();
+            _configWatcher = null;
+        }
+    }
+
+    internal bool ReloadExternalConfigChanges()
+    {
+        string? currentHash = _configService.TryComputeFileHash();
+        if (string.IsNullOrEmpty(currentHash) ||
+            string.Equals(currentHash, _lastKnownConfigHash, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (IsProxyBatchRunning)
+        {
+            _pendingConfigReloadAfterBatch = true;
+            return false;
+        }
+
+        AppConfig fresh;
+        try
+        {
+            fresh = _configService.Load();
+        }
+        catch
+        {
+            return false;
+        }
+
+        _lastKnownConfigHash = currentHash;
+        bool prevInit = _isInitializing;
+        _isInitializing = true;
+        _suppressProxyCollectionRefresh = true;
+        try
+        {
+            var freshProxies = fresh.Proxies ?? [];
+            var freshById = freshProxies.ToDictionary(p => p.Id);
+
+            for (int i = Proxies.Count - 1; i >= 0; i--)
+            {
+                if (!freshById.ContainsKey(Proxies[i].Id))
+                {
+                    Proxies.RemoveAt(i);
+                }
+            }
+
+            var existingById = Proxies.ToDictionary(p => p.Id);
+            foreach (ProxyProfile incoming in freshProxies)
+            {
+                if (existingById.TryGetValue(incoming.Id, out ProxyProfile? existing))
+                {
+                    existing.Name = incoming.Name;
+                    existing.GroupName = incoming.GroupName;
+                    existing.Protocol = incoming.Protocol;
+                    existing.Host = incoming.Host;
+                    existing.Port = incoming.Port;
+                    existing.Username = incoming.Username;
+                    existing.Password = incoming.Password;
+                    existing.Vless = incoming.Vless?.Clone();
+                    existing.Trojan = incoming.Trojan?.Clone();
+                    existing.Vmess = incoming.Vmess?.Clone();
+                    existing.Shadowsocks = incoming.Shadowsocks?.Clone();
+                    existing.SubscriptionId = incoming.SubscriptionId;
+                }
+                else
+                {
+                    Proxies.Add(incoming);
+                }
+            }
+
+            Subscriptions.Clear();
+            foreach (ProxySubscription sub in fresh.Subscriptions ?? [])
+            {
+                Subscriptions.Add(sub);
+            }
+
+            RoutingRules.Clear();
+            foreach (RoutingRule rule in fresh.RoutingRules ?? [])
+            {
+                RoutingRules.Add(rule);
+            }
+
+            _config.Proxies = freshProxies;
+            _config.Subscriptions = fresh.Subscriptions ?? [];
+            _config.RoutingRules = fresh.RoutingRules ?? [];
+            _config.CnRulesLastUpdatedUtc = fresh.CnRulesLastUpdatedUtc;
+        }
+        finally
+        {
+            _suppressProxyCollectionRefresh = false;
+            _isInitializing = prevInit;
+        }
+
+        foreach (AppProfile app in Apps)
+        {
+            SyncAppBoundProxyName(app);
+        }
+        RefreshProxyChoices();
+        RefreshProxyViewAfterCollectionChange();
+        RefreshCnRulesStatus();
+        StatusMessage = AppLocalization.T(
+            "已自动同步外部配置变更（节点 / 订阅 / 分流规则）",
+            "Auto-synced external config changes (nodes / subscriptions / rules)");
+        return true;
     }
 
     internal static string ResolveAppVersionDisplay()
@@ -655,6 +823,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (ProxyProfile proxy in _observedProxies) proxy.PropertyChanged -= OnProxyItemPropertyChanged;
         _observedProxies.Clear();
         _uiFlushTimer.Stop();
+        _configReloadDebounceTimer?.Stop();
+        _configReloadDebounceTimer = null;
+        if (_configWatcher is not null)
+        {
+            _configWatcher.EnableRaisingEvents = false;
+            _configWatcher.Dispose();
+            _configWatcher = null;
+        }
         _launcher.Dispose();
     }
 }

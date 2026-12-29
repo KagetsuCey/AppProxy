@@ -473,3 +473,87 @@ body {
   padding: 22px 10px;
   font-size: 11.5px;
 }
+
+.site-card {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.site-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.site-info {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.site-host {
+  font-weight: 600;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.site-pattern {
+  font-size: 10px;
+  color: var(--muted);
+  font-family: Consolas, monospace;
+  white-space: nowrap;
+}
+
+.site-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.site-btn {
+  flex: 1;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.site-btn:hover {
+  background: var(--card-hover);
+}
+
+.site-btn.direct.active {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.site-btn.proxy.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.site-btn.reject.active {
+  background: var(--err-bg);
+  border-color: var(--err);
+  color: var(--err);
+  font-weight: 600;
+}
+
+.site-btn.clear {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  color: var(--muted);
+}

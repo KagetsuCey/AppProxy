@@ -146,6 +146,36 @@ public sealed class ConfigService
         });
     }
 
+    public string? TryComputeFileHash()
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(_configPath))
+                {
+                    return null;
+                }
+
+                using var fs = new FileStream(
+                    _configPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                return Convert.ToHexString(SHA256.HashData(fs));
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                Thread.Sleep(25);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static void TryRestrictFileToCurrentUser(string path)
     {
         try

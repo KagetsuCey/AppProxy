@@ -453,6 +453,33 @@ browser.runtime.onMessage.addListener((msg) => {
           return { ok: true, data };
         }
 
+        case "evaluateHost": {
+          const data = await sendNative("evaluateHost", { host: msg.host, routeKey: msg.routeKey || "default" });
+          return { ok: true, data };
+        }
+
+        case "setSiteRule": {
+          const data = await sendNative("setSiteRule", {
+            pattern: msg.pattern,
+            ruleType: msg.ruleType || null,
+            action: msg.action,
+            host: msg.host || msg.pattern,
+            routeKey: msg.routeKey || "default"
+          });
+          return { ok: true, data };
+        }
+
+        case "removeSiteRule": {
+          const data = await sendNative("removeSiteRule", {
+            ruleId: msg.ruleId || null,
+            pattern: msg.pattern || null,
+            ruleType: msg.ruleType || null,
+            host: msg.host || msg.pattern || "",
+            routeKey: msg.routeKey || "default"
+          });
+          return { ok: true, data };
+        }
+
         default:
           return { ok: false, error: `Unknown command: ${msg?.cmd}` };
       }
