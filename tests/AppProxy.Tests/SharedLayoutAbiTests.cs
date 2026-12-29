@@ -268,14 +268,6 @@ public class SharedLayoutAbiTests
         string probeExe = Path.Combine(tempDir, "AbiProbe.exe");
         string doneFile = Path.Combine(tempDir, "done.txt");
 
-        var savedEnv = new Dictionary<string, string?>
-        {
-            ["APPPROXY_BRIDGE_PID"] = Environment.GetEnvironmentVariable("APPPROXY_BRIDGE_PID"),
-            ["APPPROXY_SESSION_ID"] = Environment.GetEnvironmentVariable("APPPROXY_SESSION_ID"),
-            ["APPPROXY_FLAGS"] = Environment.GetEnvironmentVariable("APPPROXY_FLAGS"),
-            ["APPPROXY_SELF_DIR"] = Environment.GetEnvironmentVariable("APPPROXY_SELF_DIR")
-        };
-
         try
         {
             File.WriteAllText(probeCs, """
@@ -324,46 +316,70 @@ public class SharedLayoutAbiTests
             shm.CorruptLayoutHashForTest(SharedLayoutConstants.SharedLayoutHash ^ 0x1122334455667788UL);
 
             var capturedLogs = new List<string>();
-            using var logCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var pipeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readerTasks = new List<Task>();
+            using var logCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             string pipeName = $"{SharedLayoutConstants.NativeLogPipePrefix}{bridgeId}";
             Task logListenerTask = Task.Run(async () =>
             {
                 while (!logCts.IsCancellationRequested)
                 {
+                    NamedPipeServerStream? pipe = null;
                     try
                     {
-                        using var pipe = new NamedPipeServerStream(
+                        pipe = new NamedPipeServerStream(
                             pipeName,
                             PipeDirection.In,
                             NamedPipeServerStream.MaxAllowedServerInstances,
                             PipeTransmissionMode.Byte,
                             PipeOptions.Asynchronous);
+                        pipeReady.TrySetResult();
                         await pipe.WaitForConnectionAsync(logCts.Token);
-                        using var reader = new StreamReader(pipe, Encoding.UTF8);
-                        while (!logCts.IsCancellationRequested && pipe.IsConnected)
+                        NamedPipeServerStream accepted = pipe;
+                        pipe = null;
+                        Task readerTask = Task.Run(async () =>
                         {
-                            string? line = await reader.ReadLineAsync(logCts.Token);
-                            if (line is null) break;
-                            lock (capturedLogs)
+                            try
                             {
-                                capturedLogs.Add(line);
+                                using (accepted)
+                                using (var reader = new StreamReader(accepted, Encoding.UTF8))
+                                {
+                                    while (!logCts.IsCancellationRequested && accepted.IsConnected)
+                                    {
+                                        string? line = await reader.ReadLineAsync(logCts.Token);
+                                        if (line is null) break;
+                                        lock (capturedLogs)
+                                        {
+                                            capturedLogs.Add(line);
+                                        }
+                                    }
+                                }
                             }
+                            catch (OperationCanceledException)
+                            {
+                            }
+                            catch
+                            {
+                            }
+                        });
+                        lock (readerTasks)
+                        {
+                            readerTasks.Add(readerTask);
                         }
                     }
                     catch (OperationCanceledException)
                     {
+                        pipe?.Dispose();
                         break;
                     }
                     catch
                     {
+                        pipe?.Dispose();
                     }
                 }
             });
 
-            Environment.SetEnvironmentVariable("APPPROXY_BRIDGE_PID", bridgeId.ToString());
-            Environment.SetEnvironmentVariable("APPPROXY_SESSION_ID", "1");
-            Environment.SetEnvironmentVariable("APPPROXY_FLAGS", ((uint)(NativeSessionFlags.RemoteDns | NativeSessionFlags.BypassLan)).ToString());
-            Environment.SetEnvironmentVariable("APPPROXY_SELF_DIR", nativeDir);
+            await pipeReady.Task;
 
             var injPsi = new ProcessStartInfo
             {
@@ -375,6 +391,10 @@ public class SharedLayoutAbiTests
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            injPsi.Environment["APPPROXY_BRIDGE_PID"] = bridgeId.ToString();
+            injPsi.Environment["APPPROXY_SESSION_ID"] = "1";
+            injPsi.Environment["APPPROXY_FLAGS"] = ((uint)(NativeSessionFlags.RemoteDns | NativeSessionFlags.BypassLan)).ToString();
+            injPsi.Environment["APPPROXY_SELF_DIR"] = nativeDir;
             using Process injProc = Process.Start(injPsi)!;
             string injOut = injProc.StandardOutput.ReadToEnd();
             Assert.True(injProc.WaitForExit(10000));
@@ -420,15 +440,17 @@ public class SharedLayoutAbiTests
 
             logCts.Cancel();
             await logListenerTask;
+            Task[] pendingReaders;
+            lock (readerTasks)
+            {
+                pendingReaders = [.. readerTasks];
+            }
+            await Task.WhenAll(pendingReaders);
 
             Assert.True(sawAbiError, $"Expected ABI mismatch Error event in native logs. Captured:\n{string.Join('\n', capturedLogs)}");
         }
         finally
         {
-            foreach (var kv in savedEnv)
-            {
-                Environment.SetEnvironmentVariable(kv.Key, kv.Value);
-            }
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
