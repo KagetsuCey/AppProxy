@@ -116,8 +116,13 @@
                 <!-- Probe Target Card -->
                 <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
                     <StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                            <Border Width="38"
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
                                     Height="38"
                                     CornerRadius="9"
                                     Margin="0,0,14,0"
@@ -126,14 +131,15 @@
                                     Background="{DynamicResource SemanticInfoBgBrush}">
                                 <ui:SymbolIcon Symbol="Globe24" FontSize="19" Foreground="{DynamicResource SemanticInfoBrush}" />
                             </Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="{DynamicResource Str_Settings_ProbeTitle}" FontSize="15" FontWeight="SemiBold" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{DynamicResource Str_Settings_ProbeTitle}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource Str_Settings_ProbeDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
-                        </StackPanel>
+                        </Grid>
 
                         <Grid Margin="52,0,0,0">
                             <Grid.ColumnDefinitions>
@@ -147,8 +153,11 @@
                                         Text="{Binding TestProbeHost, UpdateSourceTrigger=LostFocus}"
                                         PlaceholderText="www.gstatic.com" />
                             <ui:TextBox Grid.Column="2"
+                                        MaxLength="5"
+                                        ClearButtonEnabled="False"
                                         Text="{Binding TestProbePort, UpdateSourceTrigger=LostFocus}"
-                                        PlaceholderText="80" />
+                                        PlaceholderText="80"
+                                        PreviewTextInput="OnPortPreviewTextInput" />
                             <ui:Button Grid.Column="4"
                                        Content="{DynamicResource Str_Settings_ApplyProbe}"
                                        Appearance="Primary"
@@ -244,8 +253,12 @@
                                 </Style>
                             </Border.Style>
                             <StackPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Grid.Column="0" Width="8" Height="8" Margin="0,5,8,0" VerticalAlignment="Top">
                                         <Ellipse.Style>
                                             <Style TargetType="Ellipse">
                                                 <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -260,7 +273,7 @@
                                             </Style>
                                         </Ellipse.Style>
                                     </Ellipse>
-                                    <TextBlock Text="{Binding OutboundHeadline}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap">
+                                    <TextBlock Grid.Column="1" Text="{Binding OutboundHeadline}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -275,7 +288,7 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </StackPanel>
+                                </Grid>
                                 <TextBlock Text="{Binding OutboundTunBadgeText}"
                                            FontSize="11.5"
                                            Margin="16,3,0,0"
@@ -306,57 +319,49 @@
                                 <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="19" Foreground="{DynamicResource SemanticPurpleBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0"
-                                               Text="{DynamicResource Str_Settings_XrayTitle}"
-                                               FontSize="15"
-                                               FontWeight="SemiBold"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
-                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
-                                                        <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <TextBlock Text="{Binding XrayCoreBadgeText}" FontSize="11" FontWeight="Bold">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
-                                                            <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Border>
-                                </Grid>
+                                <TextBlock Text="{DynamicResource Str_Settings_XrayTitle}"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource Str_Settings_XrayDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"
                                            TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
+                            <Border Grid.Column="2" Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticNeutralBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticNeutralBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding XrayCoreBadgeText}" FontSize="11" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Ready">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding XrayCoreState}" Value="Error">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
                         </Grid>
 
                         <Grid Margin="52,12,0,0">
@@ -499,8 +504,12 @@
                                 </Style>
                             </Border.Style>
                             <StackPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Grid.Column="0" Width="8" Height="8" Margin="0,5,8,0" VerticalAlignment="Top">
                                         <Ellipse.Style>
                                             <Style TargetType="Ellipse">
                                                 <Setter Property="Fill" Value="{DynamicResource SemanticInfoBrush}" />
@@ -515,7 +524,7 @@
                                             </Style>
                                         </Ellipse.Style>
                                     </Ellipse>
-                                    <TextBlock Text="{Binding XrayCoreHeadline}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap">
+                                    <TextBlock Grid.Column="1" Text="{Binding XrayCoreHeadline}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
@@ -530,7 +539,7 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </StackPanel>
+                                </Grid>
                                 <TextBlock Text="{Binding XrayCoreDetailText}"
                                            FontSize="11.5"
                                            FontFamily="Consolas"
@@ -958,19 +967,22 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="92" />
+                                <ColumnDefinition Width="112" />
                                 <ColumnDefinition Width="16" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="8" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Str_Settings_SharedProxyPort}" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ui:NumberBox Grid.Column="2"
-                                          Minimum="1024"
-                                          Maximum="65535"
-                                          SpinButtonPlacementMode="Compact"
-                                          ClearButtonEnabled="False"
-                                          Value="{Binding SharedProxyPort, Mode=TwoWay}" />
+                            <ui:TextBox x:Name="SharedProxyPortBox"
+                                        Grid.Column="2"
+                                        MaxLength="5"
+                                        ClearButtonEnabled="False"
+                                        PlaceholderText="10808"
+                                        ToolTip="1024–65535"
+                                        Text="{Binding SharedProxyPort, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                        PreviewTextInput="OnPortPreviewTextInput"
+                                        LostFocus="OnSharedProxyPortLostFocus" />
                             <TextBlock Grid.Column="4" Text="{DynamicResource Str_Settings_SharedProxyNode}" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ComboBox Grid.Column="6"
                                       AutomationProperties.Name="{DynamicResource Str_Settings_SharedProxyNode}"
@@ -1010,11 +1022,11 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Str_Settings_SharedProxyUser}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ui:TextBox Grid.Column="2" Text="{Binding SharedProxyUsername, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" PlaceholderText="appproxy" />
+                            <ui:TextBox Grid.Column="2" MinWidth="96" Text="{Binding SharedProxyUsername, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" PlaceholderText="appproxy" />
                             <TextBlock Grid.Column="4" Text="{DynamicResource Str_Settings_SharedProxyPass}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ui:TextBox Grid.Column="6" Text="{Binding SharedProxyPassword, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            <ui:TextBox Grid.Column="6" MinWidth="96" Text="{Binding SharedProxyPassword, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
                             <ui:Button Grid.Column="7"
-                                       Margin="6,0,0,0"
+                                       Margin="8,0,0,0"
                                        Content="{DynamicResource Str_Settings_SharedProxyGenPass}"
                                        Appearance="Secondary"
                                        Command="{Binding GenerateSharedProxyPasswordCommand}" />
@@ -1123,7 +1135,7 @@
                                 <ui:SymbolIcon Symbol="FolderOpen24" FontSize="19" Foreground="{DynamicResource SemanticTealBrush}" />
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="{DynamicResource Str_Settings_DataTitle}" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_DataTitle}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource Str_Settings_DataDesc}"
                                            FontSize="12"
                                            Margin="0,2,0,0"

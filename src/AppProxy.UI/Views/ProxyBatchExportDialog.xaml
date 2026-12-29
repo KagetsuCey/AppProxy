@@ -36,8 +36,13 @@
                     BorderThickness="1"
                     BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
                     Background="{DynamicResource SemanticInfoBgBrush}">
-                <StackPanel Orientation="Horizontal">
-                    <Border Width="34"
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="34"
                             Height="34"
                             CornerRadius="8"
                             Margin="0,0,12,0"
@@ -45,42 +50,43 @@
                             Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                         <ui:SymbolIcon Symbol="ArrowUpload24" FontSize="17" Foreground="{DynamicResource SemanticInfoBrush}" />
                     </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{DynamicResource Str_DlgExport_BannerTitle}" FontSize="13.5" FontWeight="SemiBold" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Str_DlgExport_BannerTitle}" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock Text="{DynamicResource Str_DlgExport_BannerSubtitle}"
                                    FontSize="11.5"
                                    Margin="0,2,0,0"
                                    TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
-                </StackPanel>
+                </Grid>
             </Border>
 
             <!-- Format & Selection Summary Strip -->
             <Border Grid.Row="1" Style="{StaticResource ToolbarStripStyle}" Padding="12,8" Margin="0,0,0,10">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="{DynamicResource Str_DlgExport_FormatLabel}" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="Medium" />
+                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Str_DlgExport_FormatLabel}" VerticalAlignment="Center" Margin="0,2,8,2" FontWeight="Medium" />
                         <ComboBox x:Name="FormatCombo"
                                   Width="190"
+                                  Margin="0,2,14,2"
                                   SelectionChanged="OnOptionChanged">
                             <ComboBoxItem Content="{DynamicResource Str_DlgExport_FormatUri}" Tag="Uri" IsSelected="True" />
                             <ComboBoxItem Content="{DynamicResource Str_DlgExport_FormatJson}" Tag="Json" />
                         </ComboBox>
                         <CheckBox x:Name="EncryptCredentialsCheck"
                                   Content="{DynamicResource Str_DlgExport_EncryptDpapi}"
-                                  Margin="14,0,0,0"
+                                  Margin="0,2,0,2"
                                   VerticalAlignment="Center"
                                   Visibility="Collapsed"
                                   Checked="OnOptionChanged"
                                   Unchecked="OnOptionChanged" />
-                    </StackPanel>
+                    </WrapPanel>
 
                     <Border Grid.Column="2"
                             Padding="10,3.5"

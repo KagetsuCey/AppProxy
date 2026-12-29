@@ -38,8 +38,13 @@
                     BorderThickness="1"
                     BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
                     Background="{DynamicResource SemanticInfoBgBrush}">
-                <StackPanel Orientation="Horizontal">
-                    <Border Width="34"
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="34"
                             Height="34"
                             CornerRadius="8"
                             Margin="0,0,12,0"
@@ -47,8 +52,8 @@
                             Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                         <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="17" Foreground="{DynamicResource SemanticInfoBrush}" />
                     </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{DynamicResource Str_DlgImport_BannerTitle}" FontSize="13.5" FontWeight="SemiBold" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Str_DlgImport_BannerTitle}" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="FormatHintTextBlock"
                                    Text="{DynamicResource Str_DlgImport_FormatHintBasic}"
                                    FontSize="11.5"
@@ -56,7 +61,7 @@
                                    TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
-                </StackPanel>
+                </Grid>
             </Border>
 
             <!-- Input Toolbar -->
@@ -121,11 +126,16 @@
 
             <!-- Parse Options -->
             <Grid Grid.Row="3" Margin="0,10,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource Str_DlgImport_DefaultProtocol}" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="Medium" />
                     <ComboBox x:Name="DefaultProtocolCombo"
                               Width="156"
@@ -138,6 +148,7 @@
 
                 <CheckBox x:Name="SkipDuplicatesCheckBox"
                           Grid.Row="0"
+                          Grid.Column="2"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Center"
                           IsChecked="True"
@@ -145,7 +156,7 @@
                           Checked="OnInputOrOptionChanged"
                           Unchecked="OnInputOrOptionChanged" />
 
-                <StackPanel Grid.Row="1" Margin="0,8,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,8,0,0" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="TargetGroupLabel" Text="{DynamicResource Str_DlgImport_TargetGroup}" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="Medium" />
                     <ComboBox x:Name="TargetGroupCombo"
                               Width="156"
@@ -155,6 +166,7 @@
                 </StackPanel>
                 <CheckBox x:Name="AutoGroupImportedCheckBox"
                           Grid.Row="1"
+                          Grid.Column="2"
                           Margin="0,8,0,0"
                           HorizontalAlignment="Right"
                           VerticalAlignment="Center"

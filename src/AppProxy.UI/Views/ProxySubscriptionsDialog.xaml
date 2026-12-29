@@ -81,6 +81,7 @@
                         <StackPanel Grid.Column="4">
                             <TextBlock Text="{DynamicResource Str_Sub_ProxyLabel}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4" />
                             <ComboBox x:Name="FetchProxyCombo"
+                                      Style="{StaticResource SearchableProxyComboBoxStyle}"
                                       DisplayMemberPath="DisplayName"
                                       SelectedValuePath="Id" />
                         </StackPanel>
@@ -163,14 +164,20 @@
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Name}"
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding Name}"
                                                            FontSize="13"
                                                            FontWeight="SemiBold"
                                                            TextTrimming="CharacterEllipsis"
-                                                           MaxWidth="260" />
-                                                <Border Margin="8,0,0,0" Padding="6,1.5" CornerRadius="5"
-                                                        BorderThickness="1">
+                                                           ToolTip="{Binding Name}"
+                                                           VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" Margin="8,0,0,0" Padding="6,1.5" CornerRadius="5"
+                                                        BorderThickness="1" VerticalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
                                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -184,7 +191,7 @@
                                                     <TextBlock Text="{Binding GroupName}" FontSize="10.5"
                                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 </Border>
-                                            </StackPanel>
+                                            </Grid>
 
                                             <TextBlock Text="{Binding Url}"
                                                        FontFamily="Consolas"

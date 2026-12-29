@@ -273,4 +273,104 @@ public class UiUxOptimizationsTests
             Assert.Empty(vm.Connections);
             Assert.True(totalNotified);
         }, startBridgeDiscovery: false, prefix: "AppProxy_R2Med_");
+
+    [Fact]
+    public Task SettingsPageView_SharedProxyPortBox_IsUnobstructedTextBoxWithRangeClamping() =>
+        WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            var view = new SettingsPageView { DataContext = vm };
+            var portBox = view.FindName("SharedProxyPortBox") as Wpf.Ui.Controls.TextBox;
+            Assert.NotNull(portBox);
+            Assert.False(portBox!.ClearButtonEnabled);
+            Assert.Equal(5, portBox.MaxLength);
+
+            var parentGrid = portBox.Parent as Grid;
+            Assert.NotNull(parentGrid);
+            int col = Grid.GetColumn(portBox);
+            Assert.True(parentGrid!.ColumnDefinitions[col].Width.Value >= 110);
+
+            MethodInfo? lostFocus = typeof(SettingsPageView).GetMethod(
+                "OnSharedProxyPortLostFocus",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(lostFocus);
+
+            // Below minimum clamps to 1024
+            portBox.Text = "80";
+            lostFocus!.Invoke(view, [portBox, new RoutedEventArgs()]);
+            Assert.Equal(1024, vm.SharedProxyPort);
+            Assert.Equal("1024", portBox.Text);
+
+            // Above maximum clamps to 65535
+            portBox.Text = "99999";
+            lostFocus.Invoke(view, [portBox, new RoutedEventArgs()]);
+            Assert.Equal(65535, vm.SharedProxyPort);
+            Assert.Equal("65535", portBox.Text);
+
+            // Invalid input restores previous valid port
+            portBox.Text = "abc";
+            lostFocus.Invoke(view, [portBox, new RoutedEventArgs()]);
+            Assert.Equal(65535, vm.SharedProxyPort);
+            Assert.Equal("65535", portBox.Text);
+        }, seedEmptyConfig: true, prefix: "AppProxy_SharedPortUi_");
+
+    [Fact]
+    public Task ProxySubscriptionsDialog_FetchProxyCombo_UsesSearchableProxyStyle() =>
+        WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            var dlg = new ProxySubscriptionsDialog(vm);
+            try
+            {
+                var combo = dlg.FindName("FetchProxyCombo") as ComboBox;
+                Assert.NotNull(combo);
+                var expected = Application.Current.FindResource("SearchableProxyComboBoxStyle") as Style;
+                Assert.NotNull(expected);
+                Assert.Same(expected, combo!.Style);
+            }
+            finally
+            {
+                dlg.Close();
+            }
+        }, seedEmptyConfig: true, prefix: "AppProxy_SubPickerUi_");
+
+    [Fact]
+    public Task Dialogs_RenderCleanlyWithUpdatedLayouts() =>
+        WpfTestHost.RunAsync(() =>
+        {
+            var proxyDlg = new ProxyEditDialog(null);
+            try
+            {
+                var portBox = proxyDlg.FindName("PortBox") as Wpf.Ui.Controls.TextBox;
+                Assert.NotNull(portBox);
+                Assert.False(portBox!.ClearButtonEnabled);
+                Assert.Equal(5, portBox.MaxLength);
+
+                var timeoutBox = proxyDlg.FindName("FailoverTimeoutBox") as Wpf.Ui.Controls.TextBox;
+                Assert.NotNull(timeoutBox);
+                Assert.False(timeoutBox!.ClearButtonEnabled);
+                Assert.Equal(2, timeoutBox.MaxLength);
+            }
+            finally { proxyDlg.Close(); }
+
+            var importDlg = new ProxyBatchImportDialog([]);
+            try
+            {
+                Assert.NotNull(importDlg.FindName("SkipDuplicatesCheckBox"));
+                Assert.NotNull(importDlg.FindName("AutoGroupImportedCheckBox"));
+            }
+            finally { importDlg.Close(); }
+
+            var exportDlg = new ProxyBatchExportDialog([]);
+            try
+            {
+                Assert.NotNull(exportDlg.FindName("EncryptCredentialsCheck"));
+            }
+            finally { exportDlg.Close(); }
+
+            var groupDlg = new ProxyGroupInputDialog("Group", "Enter group name");
+            try
+            {
+                Assert.NotNull(groupDlg.Icon);
+            }
+            finally { groupDlg.Close(); }
+        });
 }

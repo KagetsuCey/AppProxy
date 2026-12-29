@@ -723,9 +723,15 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding AppName}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                        <Border Margin="8,0,0,0">
+                                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding AppName}"
+                                                                   FontSize="13.5"
+                                                                   FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding AppName}"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="0,1,8,1" />
+                                                        <Border Margin="0,1,8,1">
                                                             <Border.Style>
                                                                 <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
                                                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -738,7 +744,7 @@
                                                             </Border.Style>
                                                             <TextBlock Text="{Binding AccountName}" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                         </Border>
-                                                        <Border Margin="8,0,0,0"
+                                                        <Border Margin="0,1,0,1"
                                                                 Padding="6,1"
                                                                 CornerRadius="4"
                                                                 BorderThickness="1"
@@ -746,11 +752,13 @@
                                                                 BorderBrush="{DynamicResource SemanticSuccessBorderBrush}">
                                                             <TextBlock Text="{Binding ActiveConnsDisplay}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SemanticSuccessBrush}" />
                                                         </Border>
-                                                    </StackPanel>
+                                                    </WrapPanel>
                                                     <TextBlock Text="{Binding BridgeMetaDisplay}"
                                                                FontFamily="Consolas"
                                                                FontSize="11"
                                                                Margin="0,3,0,0"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding BridgeMetaDisplay}"
                                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 </StackPanel>
 

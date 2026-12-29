@@ -52,8 +52,13 @@
                             BorderThickness="1"
                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                             Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
-                        <StackPanel Orientation="Horizontal">
-                            <Border Width="38"
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
                                     Height="38"
                                     CornerRadius="9"
                                     Margin="0,0,11,0"
@@ -65,7 +70,7 @@
                                        Height="28"
                                        RenderOptions.BitmapScalingMode="HighQuality" />
                             </Border>
-                            <StackPanel VerticalAlignment="Center">
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="AppProxy" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center" />
                                     <Border Style="{StaticResource CompactPillBadgeStyle}"
@@ -83,7 +88,7 @@
                                            ToolTip="{DynamicResource Str_App_EngineSubtitle}"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
-                        </StackPanel>
+                        </Grid>
                     </Border>
 
                     <!-- Navigation Items -->

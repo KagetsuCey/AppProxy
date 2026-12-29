@@ -30,16 +30,21 @@
                         BorderThickness="1"
                         BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
                         Background="{DynamicResource SemanticInfoBgBrush}">
-                    <StackPanel Orientation="Horizontal">
-                        <Border Width="36"
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="36"
                                 Height="36"
                                 CornerRadius="8"
                                 Margin="0,0,12,0"
                                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                             <ui:SymbolIcon Symbol="Globe24" FontSize="18" Foreground="{DynamicResource SemanticInfoBrush}" />
                         </Border>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="BannerTitleText" Text="{DynamicResource Str_DlgProxy_BannerTitle}" FontSize="14" FontWeight="SemiBold" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="BannerTitleText" Text="{DynamicResource Str_DlgProxy_BannerTitle}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="BannerSubtitleText"
                                        Text="{DynamicResource Str_DlgProxy_BannerSubtitle}"
                                        FontSize="11.5"
@@ -47,7 +52,7 @@
                                        TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
-                    </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Xray Missing Warning Banner -->
@@ -176,7 +181,7 @@
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="{DynamicResource Str_DlgProxy_Port}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                <ui:TextBox x:Name="PortBox" PlaceholderText="1080" />
+                                <ui:TextBox x:Name="PortBox" MaxLength="5" ClearButtonEnabled="False" PlaceholderText="1080" />
                             </StackPanel>
                         </Grid>
 
@@ -454,7 +459,7 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="150" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{DynamicResource Str_DlgProxy_Failover}" FontWeight="SemiBold" Margin="0,0,0,4" />
@@ -464,8 +469,8 @@
                                           SelectedValuePath="NullableId" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
-                                <TextBlock Text="{DynamicResource Str_DlgProxy_FailoverTimeout}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                <ui:TextBox x:Name="FailoverTimeoutBox" PlaceholderText="5" />
+                                <TextBlock Text="{DynamicResource Str_DlgProxy_FailoverTimeout}" FontWeight="SemiBold" Margin="0,0,0,4" TextTrimming="CharacterEllipsis" />
+                                <ui:TextBox x:Name="FailoverTimeoutBox" MaxLength="2" ClearButtonEnabled="False" PlaceholderText="5" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>

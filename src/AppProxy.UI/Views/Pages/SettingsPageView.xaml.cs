@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using AppProxy.Core.Services;
 
 namespace AppProxy.UI.Views.Pages;
@@ -9,6 +10,64 @@ public partial class SettingsPageView : UserControl
     public SettingsPageView()
     {
         InitializeComponent();
+        DataObject.AddPastingHandler(SharedProxyPortBox, OnPortPasting);
+    }
+
+    private void OnPortPreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.Text)) return;
+        foreach (char c in e.Text)
+        {
+            if (c < '0' || c > '9')
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+    }
+
+    private void OnPortPasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (!e.DataObject.GetDataPresent(typeof(string)))
+        {
+            e.CancelCommand();
+            return;
+        }
+
+        string text = (e.DataObject.GetData(typeof(string)) as string ?? string.Empty).Trim();
+        if (text.Length == 0 || text.Any(c => c < '0' || c > '9'))
+        {
+            e.CancelCommand();
+        }
+    }
+
+    private void OnSharedProxyPortLostFocus(object sender, RoutedEventArgs e)
+    {
+        var vm = DataContext as AppProxy.UI.ViewModels.MainViewModel;
+        string raw = SharedProxyPortBox.Text?.Trim() ?? string.Empty;
+        if (int.TryParse(raw, out int parsed))
+        {
+            int clamped = Math.Clamp(parsed, 1024, 65535);
+            if (vm is not null)
+            {
+                vm.SharedProxyPort = clamped;
+            }
+            if (clamped != parsed || !string.Equals(raw, clamped.ToString(), StringComparison.Ordinal))
+            {
+                SharedProxyPortBox.Text = clamped.ToString();
+            }
+        }
+        else
+        {
+            int fallback = vm is not null && vm.SharedProxyPort is >= 1024 and <= 65535
+                ? vm.SharedProxyPort
+                : 10808;
+            if (vm is not null)
+            {
+                vm.SharedProxyPort = fallback;
+            }
+            SharedProxyPortBox.Text = fallback.ToString();
+        }
     }
 
     private void OnBrowseXrayCoreClick(object sender, RoutedEventArgs e)

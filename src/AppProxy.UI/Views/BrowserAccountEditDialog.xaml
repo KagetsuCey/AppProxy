@@ -30,22 +30,28 @@
                         BorderThickness="1"
                         BorderBrush="{DynamicResource AppAccentBorderBrush}"
                         Background="{DynamicResource AppAccentSoftBrush}">
-                    <StackPanel Orientation="Horizontal">
-                        <Border Width="36"
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="36"
                                 Height="36"
                                 CornerRadius="8"
                                 Margin="0,0,12,0"
                                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
                             <ui:SymbolIcon Symbol="PersonAccounts24" FontSize="18" Foreground="{DynamicResource AppAccentBrush}" />
                         </Border>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="HeaderTitleText" Text="{DynamicResource Str_DlgAcc_BannerTitle}" FontSize="14" FontWeight="SemiBold" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="HeaderTitleText" Text="{DynamicResource Str_DlgAcc_BannerTitle}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock Text="{DynamicResource Str_DlgAcc_BannerSubtitle}"
                                        FontSize="11.5"
                                        Margin="0,2,0,0"
+                                       TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
-                    </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Section 1: Account Identity & Proxy -->

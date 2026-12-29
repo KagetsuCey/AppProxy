@@ -7,7 +7,8 @@
                  ResizeMode="NoResize"
                  WindowStartupLocation="CenterOwner"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica">
+                 WindowBackdropType="Mica"
+                 Icon="pack://application:,,,/AppProxy.UI;component/Assets/AppProxy.ico">
     <StackPanel>
         <ui:TitleBar Title="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
                      ShowMaximize="False"
