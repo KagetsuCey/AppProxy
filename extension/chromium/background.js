@@ -182,7 +182,7 @@ function ensurePort() {
   return port;
 }
 
-function sendNative(type, payload = {}) {
+function sendNative(type, payload = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     let port;
     try {
@@ -199,7 +199,7 @@ function sendNative(type, payload = {}) {
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new Error(`Host command timed out: ${type}`));
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
 
     pending.set(id, { resolve, reject, timer });
     try {
@@ -380,7 +380,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       case "updateCnRules": {
-        const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null });
+        const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null }, 120000);
+        return { ok: true, data };
+      }
+
+      case "refreshSubscriptions": {
+        const data = await sendNative("refreshSubscriptions", { subscriptionId: msg.subscriptionId || null }, 120000);
+        if (prefs.enabled && data?.state?.activeRoute) {
+          const activeExists = !prefs.proxyId || (data.state.proxies || []).some((p) => p.id === prefs.proxyId);
+          if (!activeExists) {
+            const nextPrefs = await savePrefs({ proxyId: null, enabled: false });
+            await syncRouteWithHost(nextPrefs);
+          }
+        }
         return { ok: true, data };
       }
 

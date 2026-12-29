@@ -1810,103 +1810,11 @@ public partial class MainViewModel
             Subscriptions.Add(subscription);
         }
 
-        SubscriptionMetadata meta = fetchResult.Metadata;
-        if (string.IsNullOrWhiteSpace(subscription.Name))
-        {
-            subscription.Name = ProxySubscriptionService.InferDefaultName(subscription.Url, meta.Title);
-        }
-        subscription.UploadBytes = meta.UploadBytes;
-        subscription.DownloadBytes = meta.DownloadBytes;
-        subscription.TotalBytes = meta.TotalBytes;
-        subscription.ExpireUnixSeconds = meta.ExpireUnixSeconds;
-        subscription.UpdateIntervalHours = meta.UpdateIntervalHours;
-        subscription.LastUpdatedUtc = DateTime.UtcNow;
-        subscription.LastNodeCount = fetchResult.Proxies.Count;
-        subscription.LastUnsupportedCount = fetchResult.UnsupportedProtocols.Values.Sum();
-        subscription.LastError = string.Empty;
-
-        string targetGroup = ProxyAutoGrouper.NormalizeGroupName(subscription.GroupName);
-        int added = 0;
-        int updated = 0;
-        int removed = 0;
-
+        SubscriptionMergeStats stats;
         _suppressProxyCollectionRefresh = true;
         try
         {
-            var existingByKey = new Dictionary<string, ProxyProfile>(StringComparer.Ordinal);
-            foreach (ProxyProfile p in Proxies.Where(p => p.SubscriptionId == subscription.Id))
-            {
-                existingByKey.TryAdd(ProxyBatchParser.BuildDedupeKey(p), p);
-            }
-
-            var otherNames = new HashSet<string>(
-                Proxies.Where(p => p.SubscriptionId != subscription.Id)
-                    .Select(p => p.Name)
-                    .Where(n => !string.IsNullOrWhiteSpace(n)),
-                StringComparer.OrdinalIgnoreCase);
-
-            var keptIds = new HashSet<Guid>();
-            var usedNames = new HashSet<string>(otherNames, StringComparer.OrdinalIgnoreCase);
-
-            foreach (ProxyProfile incoming in fetchResult.Proxies)
-            {
-                string key = ProxyBatchParser.BuildDedupeKey(incoming);
-                string groupName = targetGroup.Length > 0
-                    ? targetGroup
-                    : subscription.AutoGroupNodes
-                        ? ProxyAutoGrouper.NormalizeGroupName(ProxyAutoGrouper.InferGroupName(incoming, ProxyAutoGroupStrategy.Smart))
-                        : string.Empty;
-
-                if (existingByKey.TryGetValue(key, out ProxyProfile? existing) && keptIds.Add(existing.Id))
-                {
-                    string desiredName = string.IsNullOrWhiteSpace(incoming.Name)
-                        ? $"{existing.ProtocolDisplay} {existing.Host}:{existing.Port}"
-                        : incoming.Name.Trim();
-                    if (!usedNames.Add(desiredName))
-                    {
-                        desiredName = ProxyProfile.BuildDuplicateName(desiredName, usedNames);
-                        usedNames.Add(desiredName);
-                    }
-
-                    existing.Name = desiredName;
-                    if (targetGroup.Length > 0 || subscription.AutoGroupNodes)
-                    {
-                        existing.GroupName = groupName;
-                    }
-                    updated++;
-                }
-                else
-                {
-                    var toAdd = incoming.Clone();
-                    toAdd.Id = Guid.NewGuid();
-                    toAdd.SubscriptionId = subscription.Id;
-                    toAdd.GroupName = groupName;
-
-                    string desiredName = string.IsNullOrWhiteSpace(incoming.Name)
-                        ? $"{toAdd.ProtocolDisplay} {toAdd.Host}:{toAdd.Port}"
-                        : incoming.Name.Trim();
-                    if (!usedNames.Add(desiredName))
-                    {
-                        desiredName = ProxyProfile.BuildDuplicateName(desiredName, usedNames);
-                        usedNames.Add(desiredName);
-                    }
-                    toAdd.Name = desiredName;
-
-                    Proxies.Add(toAdd);
-                    keptIds.Add(toAdd.Id);
-                    added++;
-                }
-            }
-
-            for (int i = Proxies.Count - 1; i >= 0; i--)
-            {
-                ProxyProfile p = Proxies[i];
-                if (p.SubscriptionId == subscription.Id && !keptIds.Contains(p.Id))
-                {
-                    Proxies.RemoveAt(i);
-                    removed++;
-                }
-            }
+            stats = ProxySubscriptionService.MergeIntoProxyList(Proxies, subscription, fetchResult);
         }
         finally
         {
@@ -1920,7 +1828,7 @@ public partial class MainViewModel
         RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
         SaveConfiguration();
-        return new SubscriptionMergeStats(added, updated, removed);
+        return stats;
     }
 
     public async Task<(bool Ok, string Summary)> AddOrUpdateAndFetchSubscriptionAsync(

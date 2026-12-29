@@ -110,6 +110,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
     private readonly Dictionary<string, NativeRouteState> _routeStates = new(StringComparer.Ordinal);
     private AppConfig _config;
     private int _updatingCnRules;
+    private int _refreshingSubscriptions;
     private int _disposed;
 
     public int LocalProxyPort => _proxyServer.Port;
@@ -215,6 +216,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 "ping" => BuildPingPayload(),
                 "getState" => await GetStateAsync(),
                 "reloadConfig" => await ReloadConfigAsync(),
+                "getSubscriptions" => GetSubscriptionsPayload(),
+                "refreshSubscriptions" => await RefreshSubscriptionsAsync(root, ct),
                 "setRoute" => await SetRouteAsync(root),
                 "clearContainerRoute" => await ClearContainerRouteAsync(root),
                 "testProxy" => await TestProxyAsync(root, ct),
@@ -612,6 +615,201 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
+    private object GetSubscriptionsPayload() => new
+    {
+        subscriptions = BuildSubscriptionsPayload(Volatile.Read(ref _config))
+    };
+
+    private static List<object> BuildSubscriptionsPayload(AppConfig cfg) =>
+        (cfg.Subscriptions ?? []).Select(s => (object)new
+        {
+            id = s.Id.ToString("D"),
+            name = string.IsNullOrWhiteSpace(s.Name) ? ProxySubscriptionService.InferDefaultName(s.Url, null) : s.Name,
+            groupName = s.GroupName ?? string.Empty,
+            nodeCount = s.LastNodeCount,
+            lastUpdatedUtc = s.LastUpdatedUtc,
+            trafficSummary = s.TrafficSummaryText,
+            lastError = s.LastError ?? string.Empty
+        }).ToList();
+
+    private async Task<object> RefreshSubscriptionsAsync(JsonElement root, CancellationToken ct)
+    {
+        if (Interlocked.CompareExchange(ref _refreshingSubscriptions, 1, 0) != 0)
+        {
+            throw new InvalidOperationException(AppLocalization.T(
+                "正在更新订阅，请稍候。",
+                "Subscription refresh is already in progress."));
+        }
+
+        try
+        {
+            Guid? targetSubId = TryParseGuid(TryGetString(root, "subscriptionId"));
+            AppConfig snapshot;
+            List<ProxySubscription> targets;
+
+            await _stateLock.WaitAsync(ct);
+            try
+            {
+                snapshot = _configService.Load();
+                _config = snapshot;
+                AppLocalization.SetLanguage(snapshot.Language);
+
+                List<ProxySubscription> allSubs = snapshot.Subscriptions ?? [];
+                if (allSubs.Count == 0)
+                {
+                    throw new InvalidOperationException(AppLocalization.T(
+                        "AppProxy 中暂无已保存的订阅，请先在桌面端添加。",
+                        "No saved subscriptions found in AppProxy config."));
+                }
+
+                if (targetSubId.HasValue)
+                {
+                    ProxySubscription? found = allSubs.FirstOrDefault(s => s.Id == targetSubId.Value)
+                        ?? throw new InvalidOperationException("Subscription not found in AppProxy config.");
+                    targets = [found.Clone()];
+                }
+                else
+                {
+                    targets = allSubs.Select(s => s.Clone()).ToList();
+                }
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            bool allowXray = XrayCoreManager.ResolveXrayPath(snapshot.XrayCorePath, _baseDir) is not null;
+            string? preferredNic = string.IsNullOrWhiteSpace(snapshot.PreferredOutboundInterface)
+                ? null
+                : snapshot.PreferredOutboundInterface;
+
+            var fetchedResults = new List<(Guid SubId, string SubName, SubscriptionFetchResult? Result, string? Error)>(targets.Count);
+            foreach (ProxySubscription sub in targets)
+            {
+                ct.ThrowIfCancellationRequested();
+                ProxyProfile? fetchProxy = sub.FetchProxyId.HasValue
+                    ? snapshot.Proxies.FirstOrDefault(p => p.Id == sub.FetchProxyId.Value)?.Clone()
+                    : null;
+                try
+                {
+                    SubscriptionFetchResult res = await ProxySubscriptionService.FetchAsync(
+                        sub.Url,
+                        allowXrayProtocols: allowXray,
+                        fetchProxy: fetchProxy,
+                        bypassGlobalTun: snapshot.BypassGlobalTun,
+                        preferredOutboundInterface: preferredNic,
+                        xrayCorePath: snapshot.XrayCorePath,
+                        ct: ct);
+                    fetchedResults.Add((sub.Id, sub.Name, res, null));
+                }
+                catch (Exception ex)
+                {
+                    string safeError = string.IsNullOrEmpty(sub.Url)
+                        ? ex.Message
+                        : ex.Message.Replace(sub.Url, "[redacted]", StringComparison.OrdinalIgnoreCase);
+                    fetchedResults.Add((sub.Id, sub.Name, null, safeError));
+                }
+            }
+
+            int succeeded = 0;
+            int failed = 0;
+            int totalAdded = 0;
+            int totalUpdated = 0;
+            int totalRemoved = 0;
+            var perSub = new List<object>(fetchedResults.Count);
+            object statePayload;
+
+            await _stateLock.WaitAsync(ct);
+            try
+            {
+                AppConfig latest = _configService.Load();
+                latest.Subscriptions ??= [];
+                latest.Proxies ??= [];
+
+                foreach (var item in fetchedResults)
+                {
+                    ProxySubscription? liveSub = latest.Subscriptions.FirstOrDefault(s => s.Id == item.SubId);
+                    if (liveSub is null)
+                    {
+                        continue;
+                    }
+
+                    if (item.Result is not null)
+                    {
+                        SubscriptionMergeStats stats = ProxySubscriptionService.MergeIntoProxyList(
+                            latest.Proxies, liveSub, item.Result);
+                        succeeded++;
+                        totalAdded += stats.Added;
+                        totalUpdated += stats.Updated;
+                        totalRemoved += stats.Removed;
+                        perSub.Add(new
+                        {
+                            id = liveSub.Id.ToString("D"),
+                            name = liveSub.Name,
+                            ok = true,
+                            added = stats.Added,
+                            updated = stats.Updated,
+                            removed = stats.Removed,
+                            error = string.Empty
+                        });
+                    }
+                    else
+                    {
+                        string safeErr = item.Error ?? "Fetch failed";
+                        liveSub.LastError = safeErr;
+                        failed++;
+                        perSub.Add(new
+                        {
+                            id = liveSub.Id.ToString("D"),
+                            name = liveSub.Name,
+                            ok = false,
+                            added = 0,
+                            updated = 0,
+                            removed = 0,
+                            error = safeErr
+                        });
+                    }
+                }
+
+                _configService.Save(latest);
+                _config = latest;
+                await DisposeAllXraySidecarsAsync();
+
+                foreach (var key in _routeStates.Keys.ToList())
+                {
+                    NativeRouteState st = _routeStates[key];
+                    if (st.ProxyId.HasValue && _config.Proxies.All(p => p.Id != st.ProxyId.Value))
+                    {
+                        st = st with { ProxyId = null, Enabled = false };
+                        _routeStates[key] = st;
+                    }
+                    _proxyServer.SetRoute(key, BuildServerRoute(st));
+                }
+
+                statePayload = BuildStateSnapshot();
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            return new
+            {
+                succeeded,
+                failed,
+                totalAdded,
+                totalUpdated,
+                totalRemoved,
+                results = perSub,
+                state = statePayload
+            };
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _refreshingSubscriptions, 0);
+        }
+    }
+
     private object BuildStateSnapshot()
     {
         bool xrayAvailable = XrayCoreManager.ResolveXrayPath(_config.XrayCorePath, _baseDir) is not null;
@@ -638,6 +836,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             cnRules = CnRulesManager.GetStatus(_baseDir),
             routingRuleCount = _config.RoutingRules?.Count(r => r.Enabled) ?? 0,
             proxies = sanitizedProxies,
+            subscriptions = BuildSubscriptionsPayload(_config),
             activeRoute = _routeStates[BrowserProxyServer.DefaultRouteKey],
             containerRoutes = BuildContainerRoutesPayload(),
             localProxy = BuildLocalProxyInfo(BrowserProxyServer.DefaultRouteKey),

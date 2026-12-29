@@ -319,6 +319,78 @@ public class NativeMessagingTests
     }
 
     [Fact]
+    public async Task NativeMessagingHostRunner_RefreshSubscriptions_FetchesMergesPersistsAndNeverLeaksUrl()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmSub_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        Task serveSub = Task.Run(async () =>
+        {
+            using TcpClient client = await listener.AcceptTcpClientAsync(cts.Token);
+            using NetworkStream ns = client.GetStream();
+            byte[] req = new byte[4096];
+            _ = await ns.ReadAsync(req, cts.Token);
+            string rawList = "socks5://u:subpass@198.51.100.10:1080#SubNode1\n";
+            string body = Convert.ToBase64String(Encoding.UTF8.GetBytes(rawList));
+            byte[] bodyBytes = Encoding.ASCII.GetBytes(body);
+            string header =
+                $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {bodyBytes.Length}\r\nConnection: close\r\n\r\n";
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(header), cts.Token);
+            await ns.WriteAsync(bodyBytes, cts.Token);
+        }, cts.Token);
+
+        try
+        {
+            string secretUrl = $"http://127.0.0.1:{port}/sub?secret-sub-token=XYZ999";
+            var sub = new ProxySubscription
+            {
+                Name = "TestSub",
+                Url = secretUrl,
+                GroupName = "SubGroup"
+            };
+            var cfgSvc = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            cfgSvc.Save(new AppConfig { Subscriptions = [sub], BypassGlobalTun = false });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+
+            // getState & getSubscriptions must never expose subscription URL/token
+            string stateJson = await host.HandleMessageJsonAsync("""{"id":"1","type":"getState"}""", cts.Token);
+            Assert.DoesNotContain("secret-sub-token=XYZ999", stateJson, StringComparison.Ordinal);
+            Assert.Contains("TestSub", stateJson, StringComparison.Ordinal);
+
+            string subsJson = await host.HandleMessageJsonAsync("""{"id":"2","type":"getSubscriptions"}""", cts.Token);
+            Assert.DoesNotContain("secret-sub-token=XYZ999", subsJson, StringComparison.Ordinal);
+            Assert.Contains("TestSub", subsJson, StringComparison.Ordinal);
+
+            // refreshSubscriptions fetches, merges, persists to config.json, and sanitizes credentials
+            string refreshJson = await host.HandleMessageJsonAsync("""{"id":"3","type":"refreshSubscriptions"}""", cts.Token);
+            Assert.DoesNotContain("secret-sub-token=XYZ999", refreshJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("subpass", refreshJson, StringComparison.Ordinal);
+            using (JsonDocument doc = JsonDocument.Parse(refreshJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                JsonElement data = doc.RootElement.GetProperty("data");
+                Assert.Equal(1, data.GetProperty("succeeded").GetInt32());
+                Assert.Equal(0, data.GetProperty("failed").GetInt32());
+                Assert.Equal(1, data.GetProperty("totalAdded").GetInt32());
+                Assert.Contains("SubNode1", data.GetProperty("state").GetProperty("proxies").GetRawText(), StringComparison.Ordinal);
+            }
+
+            AppConfig persisted = cfgSvc.Load();
+            Assert.Contains(persisted.Proxies, p => p.Name == "SubNode1" && p.GroupName == "SubGroup" && p.SubscriptionId == sub.Id);
+            await serveSub;
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
     public void NativeMessagingRegistryService_RegisterAutoRepairsMovedPortableDirAndUnregisterRespectsOwnership()
     {
         string dirA = Path.Combine(Path.GetTempPath(), $"AppProxy_NmDirA_{Guid.NewGuid():N}");

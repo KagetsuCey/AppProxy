@@ -146,7 +146,7 @@ function ensurePort() {
   return port;
 }
 
-function sendNative(type, payload = {}) {
+function sendNative(type, payload = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     let port;
     try {
@@ -163,7 +163,7 @@ function sendNative(type, payload = {}) {
     const timer = setTimeout(() => {
       pending.delete(id);
       reject(new Error(`Host command timed out: ${type}`));
-    }, REQUEST_TIMEOUT_MS);
+    }, timeoutMs);
 
     pending.set(id, { resolve, reject, timer });
     try {
@@ -415,7 +415,36 @@ browser.runtime.onMessage.addListener((msg) => {
         }
 
         case "updateCnRules": {
-          const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null });
+          const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null }, 120000);
+          return { ok: true, data };
+        }
+
+        case "refreshSubscriptions": {
+          const data = await sendNative("refreshSubscriptions", { subscriptionId: msg.subscriptionId || null }, 120000);
+          if (data?.state) {
+            const validIds = new Set((data.state.proxies || []).map((p) => p.id));
+            let changed = false;
+            let nextDefault = { enabled: prefs.enabled, proxyId: prefs.proxyId };
+            if (nextDefault.proxyId && !validIds.has(nextDefault.proxyId)) {
+              nextDefault = { enabled: false, proxyId: null };
+              changed = true;
+            }
+            const nextContainers = { ...(prefs.containerRoutes || {}) };
+            for (const [k, r] of Object.entries(nextContainers)) {
+              if (r && r.proxyId && !validIds.has(r.proxyId)) {
+                nextContainers[k] = { ...r, enabled: false, proxyId: null };
+                changed = true;
+              }
+            }
+            if (changed) {
+              await savePrefs({ ...nextDefault, containerRoutes: nextContainers });
+            }
+            if (hasAnyEnabledRoute(cachedPrefs)) {
+              await syncAllRoutesWithHost();
+            } else {
+              disconnectPortSilently();
+            }
+          }
           return { ok: true, data };
         }
 
