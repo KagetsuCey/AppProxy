@@ -1,12 +1,6 @@
 name: Setup Inno Setup 7
 description: Locate or install Inno Setup 7 (ISCC.exe) on Windows runners and expose it to subsequent steps.
 
-inputs:
-  github-token:
-    description: Optional GitHub token used to authenticate API requests to jrsoftware/issrc.
-    required: false
-    default: ${{ github.token }}
-
 outputs:
   iscc-path:
     description: Full path to the resolved Inno Setup 7 ISCC.exe compiler.
@@ -18,10 +12,13 @@ runs:
     - name: Locate or install Inno Setup 7
       id: install
       shell: pwsh
-      env:
-        IS_SETUP_TOKEN: ${{ inputs.github-token }}
       run: |
         $ErrorActionPreference = "Stop"
+
+        $pinnedTag = "is-7_1_1"
+        $pinnedAsset = "innosetup-7.1.1-x64.exe"
+        $pinnedUrl = "https://github.com/jrsoftware/issrc/releases/download/$pinnedTag/$pinnedAsset"
+        $pinnedSha256 = "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
 
         function Get-IsccMajorVersion {
             param([string]$ExePath)
@@ -87,53 +84,144 @@ runs:
             return $null
         }
 
-        $iscc = Find-Iscc7
-        if (-not $iscc) {
-            $installedViaPrimary = $false
+        function Resolve-InnoSetup7Download {
+            # Tier 1: Resolve latest release tag via HTTP redirect (no API rate limit, no token required).
             try {
-                Write-Host "Downloading latest Inno Setup 7 release from jrsoftware/issrc..."
+                $handler = [System.Net.Http.HttpClientHandler]::new()
+                $handler.AllowAutoRedirect = $false
+                $http = [System.Net.Http.HttpClient]::new($handler)
+                try {
+                    $http.Timeout = [TimeSpan]::FromSeconds(30)
+                    $http.DefaultRequestHeaders.UserAgent.ParseAdd("AppProxy-CI")
+                    $resp = $http.GetAsync("https://github.com/jrsoftware/issrc/releases/latest").GetAwaiter().GetResult()
+                    $loc = if ($resp.Headers.Location) { $resp.Headers.Location.ToString() } else { "" }
+                    if ($loc -match '/releases/tag/(is-(\d+)_(\d+)_(\d+)(?:_(\d+))?)$') {
+                        $tag = $Matches[1]
+                        $ver = "$($Matches[2]).$($Matches[3]).$($Matches[4])"
+                        if ($Matches[5] -and $Matches[5] -ne "0") {
+                            $ver = "$ver.$($Matches[5])"
+                        }
+                        if ([int]$Matches[2] -ge 7) {
+                            $assetName = "innosetup-$ver-x64.exe"
+                            return @{
+                                Name           = $assetName
+                                Url            = "https://github.com/jrsoftware/issrc/releases/download/$tag/$assetName"
+                                ExpectedSha256 = $null
+                                Source         = "redirect ($tag)"
+                            }
+                        }
+                    }
+                }
+                finally {
+                    $http.Dispose()
+                    $handler.Dispose()
+                }
+            }
+            catch {
+                Write-Warning "Tier 1 redirect lookup for jrsoftware/issrc failed: $($_.Exception.Message)"
+            }
+
+            # Tier 2: Unauthenticated GitHub Releases API lookup.
+            try {
                 $headers = @{
                     "User-Agent" = "AppProxy-CI"
                     "Accept"     = "application/vnd.github+json"
                 }
-                if (-not [string]::IsNullOrWhiteSpace($env:IS_SETUP_TOKEN)) {
-                    $headers["Authorization"] = "Bearer $($env:IS_SETUP_TOKEN)"
-                }
-
                 $release = Invoke-RestMethod -Uri "https://api.github.com/repos/jrsoftware/issrc/releases/latest" -Headers $headers -TimeoutSec 30
                 $asset = $release.assets | Where-Object { $_.name -match '^innosetup-7\..*-x64\.exe$' } | Select-Object -First 1
-                if (-not $asset) {
-                    $asset = $release.assets | Where-Object { $_.name -match '^innosetup-7\..*\.exe$' } | Select-Object -First 1
+                if ($asset) {
+                    return @{
+                        Name           = $asset.name
+                        Url            = $asset.browser_download_url
+                        ExpectedSha256 = $null
+                        Source         = "github-api ($($release.tag_name))"
+                    }
                 }
-                if (-not $asset) {
-                    throw "No Inno Setup 7 installer asset found in jrsoftware/issrc latest release ($($release.tag_name))."
-                }
-
-                $installerPath = Join-Path $env:RUNNER_TEMP $asset.name
-                $installDir = Join-Path $env:RUNNER_TEMP "InnoSetup7"
-                Write-Host "Fetching $($asset.name) from $($asset.browser_download_url)..."
-                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installerPath -Headers @{ "User-Agent" = "AppProxy-CI" } -TimeoutSec 120
-
-                Write-Host "Installing Inno Setup 7 silently to $installDir..."
-                $proc = Start-Process -FilePath $installerPath `
-                    -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=$installDir") `
-                    -Wait -PassThru
-                if ($proc.ExitCode -ne 0) {
-                    throw "Inno Setup 7 installer exited with code $($proc.ExitCode)."
-                }
-                $installedViaPrimary = $true
+                Write-Warning "No innosetup-7.*-x64.exe asset found in latest release ($($release.tag_name))."
             }
             catch {
-                Write-Warning "Primary Inno Setup 7 install from jrsoftware/issrc failed: $($_.Exception.Message)"
+                Write-Warning "Tier 2 unauthenticated GitHub API lookup failed: $($_.Exception.Message)"
+            }
+
+            # Tier 3: Pinned known-good Inno Setup 7.1.1 release with SHA-256 verification.
+            return @{
+                Name           = $pinnedAsset
+                Url            = $pinnedUrl
+                ExpectedSha256 = $pinnedSha256
+                Source         = "pinned ($pinnedTag)"
+            }
+        }
+
+        function Install-FromDownload {
+            param([hashtable]$Info)
+
+            $installerPath = Join-Path $env:RUNNER_TEMP $Info.Name
+            $installDir = Join-Path $env:RUNNER_TEMP "InnoSetup7"
+            $installLog = Join-Path $env:RUNNER_TEMP "innosetup7-install.log"
+
+            Write-Host "Downloading $($Info.Name) via $($Info.Source): $($Info.Url)"
+            Invoke-WebRequest -Uri $Info.Url -OutFile $installerPath -Headers @{ "User-Agent" = "AppProxy-CI" } -TimeoutSec 120
+
+            if (-not [string]::IsNullOrWhiteSpace($Info.ExpectedSha256)) {
+                $actualSha256 = (Get-FileHash -Path $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actualSha256 -ne $Info.ExpectedSha256) {
+                    throw "SHA-256 mismatch for $($Info.Name). Expected: $($Info.ExpectedSha256), Actual: $actualSha256"
+                }
+                Write-Host "Verified SHA-256 for $($Info.Name): $actualSha256"
+            }
+
+            if (Test-Path $installLog) {
+                Remove-Item $installLog -Force -ErrorAction SilentlyContinue
+            }
+
+            Write-Host "Installing Inno Setup 7 in portable mode to $installDir..."
+            $argList = @(
+                "/PORTABLE=1",
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/SP-",
+                "/DIR=`"$installDir`"",
+                "/LOG=`"$installLog`""
+            )
+            $proc = Start-Process -FilePath $installerPath -ArgumentList $argList -Wait -PassThru
+            if ($proc.ExitCode -ne 0) {
+                if (Test-Path $installLog) {
+                    Write-Host "--- Inno Setup 7 install log (last 80 lines) ---"
+                    Get-Content -Path $installLog -Tail 80 | ForEach-Object { Write-Host $_ }
+                    Write-Host "--- End install log ---"
+                }
+                throw "Inno Setup 7 installer exited with code $($proc.ExitCode)."
+            }
+        }
+
+        $iscc = Find-Iscc7
+        if (-not $iscc) {
+            try {
+                $downloadInfo = Resolve-InnoSetup7Download
+                Install-FromDownload -Info $downloadInfo
+            }
+            catch {
+                Write-Warning "Direct Inno Setup 7 installation failed: $($_.Exception.Message)"
+                if ($downloadInfo -and $downloadInfo.Source -notlike "pinned*") {
+                    try {
+                        Install-FromDownload -Info @{
+                            Name           = $pinnedAsset
+                            Url            = $pinnedUrl
+                            ExpectedSha256 = $pinnedSha256
+                            Source         = "pinned-fallback ($pinnedTag)"
+                        }
+                    }
+                    catch {
+                        Write-Warning "Pinned Inno Setup 7 fallback failed: $($_.Exception.Message)"
+                    }
+                }
             }
 
             $iscc = Find-Iscc7
             if (-not $iscc) {
-                if ($installedViaPrimary) {
-                    Write-Warning "Primary install completed but ISCC.exe (7+) was not located; trying winget fallback."
-                }
                 Write-Host "Attempting fallback installation via winget (JRSoftware.InnoSetup.7)..."
-                & winget install --id JRSoftware.InnoSetup.7 --exact --source winget --silent --accept-source-agreements --accept-package-agreements
+                & winget install --id JRSoftware.InnoSetup.7 --exact --source winget --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
                 if ($LASTEXITCODE -ne 0) {
                     throw "winget install JRSoftware.InnoSetup.7 failed with exit code $LASTEXITCODE."
                 }
