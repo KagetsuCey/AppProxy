@@ -81,11 +81,44 @@ function Get-IsccMajorVersion {
     param([string]$ExePath)
     try {
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath)
-        return [Math]::Max($vi.ProductMajorPart, $vi.FileMajorPart)
+        $peMajor = [Math]::Max($vi.ProductMajorPart, $vi.FileMajorPart)
+        if ($peMajor -gt 0) {
+            return $peMajor
+        }
     }
     catch {
-        return 0
     }
+
+    $prevExit = $global:LASTEXITCODE
+    try {
+        $verOut = (& $ExePath --version 2>&1 | Out-String)
+        if ($verOut -match '(?m)^\s*(\d+)(?:\.\d+)*\s*$') {
+            return [int]$Matches[1]
+        }
+        if ($verOut -match 'Inno Setup\s+(\d+)') {
+            return [int]$Matches[1]
+        }
+    }
+    catch {
+    }
+    finally {
+        $global:LASTEXITCODE = $prevExit
+    }
+
+    $prevExit = $global:LASTEXITCODE
+    try {
+        $helpOut = (& $ExePath /? 2>&1 | Out-String)
+        if ($helpOut -match 'Inno Setup\s+(\d+)') {
+            return [int]$Matches[1]
+        }
+    }
+    catch {
+    }
+    finally {
+        $global:LASTEXITCODE = $prevExit
+    }
+
+    return 0
 }
 
 function Resolve-IsccPath {
