@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,6 +26,13 @@ public sealed record BrowserProxyRequestLog(
     string Action,
     string Reason,
     string RouteKey);
+
+public readonly record struct BrowserProxyCounters(
+    int ActiveConnections,
+    long TotalConnections,
+    long DirectCount,
+    long ProxyCount,
+    long RejectedCount);
 
 public sealed record BrowserProxyStats(
     int ActiveConnections,
@@ -69,6 +77,11 @@ public sealed class BrowserProxyServer : IDisposable
     private long _rejectedCount;
     private int _disposed;
 
+    private static readonly object LocalIpCacheLock = new();
+    private static HashSet<IPAddress> _cachedLocalIps = new();
+    private static long _cachedLocalIpsEpoch = -1;
+    private static DateTime _cachedLocalIpsUtc = DateTime.MinValue;
+
     public IPAddress ListenAddress { get; }
     public bool RequireAuth { get; }
     public int Port { get; }
@@ -85,6 +98,11 @@ public sealed class BrowserProxyServer : IDisposable
         ListenAddress = options?.ListenAddress ?? IPAddress.Loopback;
         // Security invariant: non-loopback (LAN) listeners MUST always require authentication.
         RequireAuth = !IPAddress.IsLoopback(ListenAddress) || (options?.RequireAuth ?? true);
+
+        if (RequireAuth && !string.IsNullOrEmpty(options?.Username))
+        {
+            ValidateUsername(options.Username);
+        }
 
         Token = !string.IsNullOrEmpty(options?.Username)
             ? options.Username
@@ -151,6 +169,13 @@ public sealed class BrowserProxyServer : IDisposable
         return _routes[DefaultRouteKey];
     }
 
+    public BrowserProxyCounters GetCounters() => new(
+        Volatile.Read(ref _activeConnections),
+        Interlocked.Read(ref _totalConnections),
+        Interlocked.Read(ref _directCount),
+        Interlocked.Read(ref _proxyCount),
+        Interlocked.Read(ref _rejectedCount));
+
     public BrowserProxyStats GetStats()
     {
         BrowserProxyRequestLog[] recent;
@@ -165,6 +190,21 @@ public sealed class BrowserProxyServer : IDisposable
             Interlocked.Read(ref _proxyCount),
             Interlocked.Read(ref _rejectedCount),
             recent);
+    }
+
+    public static void ValidateUsername(string username)
+    {
+        if (string.IsNullOrEmpty(username))
+        {
+            throw new ArgumentException("Username cannot be empty.", nameof(username));
+        }
+        foreach (char ch in username)
+        {
+            if (ch < 0x21 || ch > 0x7E || ch == ':')
+            {
+                throw new ArgumentException("Username cannot contain ':' or whitespace/control characters.", nameof(username));
+            }
+        }
     }
 
     private static string NormalizeRouteKey(string? routeKey)
@@ -227,20 +267,105 @@ public sealed class BrowserProxyServer : IDisposable
         return false;
     }
 
-    private bool IsSelfTarget(string host, int port, IPAddress? preResolvedIp)
+    private static IPAddress? GetClientIp(TcpClient client)
     {
-        if (port != Port) return false;
-        if (preResolvedIp is not null)
+        try
         {
-            return IsLocalOrUnspecifiedAddress(preResolvedIp);
+            if (client.Client.RemoteEndPoint is IPEndPoint ep)
+            {
+                return ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private static bool IsLocalInterfaceIp(IPAddress ip)
+    {
+        IPAddress norm = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        long epoch = PhysicalNetworkSelector.NetworkEpoch;
+        DateTime now = DateTime.UtcNow;
+
+        lock (LocalIpCacheLock)
+        {
+            if (_cachedLocalIpsEpoch != epoch || (now - _cachedLocalIpsUtc) > TimeSpan.FromSeconds(5))
+            {
+                var set = new HashSet<IPAddress>();
+                try
+                {
+                    foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        foreach (UnicastIPAddressInformation ua in ni.GetIPProperties().UnicastAddresses)
+                        {
+                            IPAddress a = ua.Address.IsIPv4MappedToIPv6 ? ua.Address.MapToIPv4() : ua.Address;
+                            set.Add(a);
+                        }
+                    }
+                }
+                catch
+                {
+                }
+                _cachedLocalIps = set;
+                _cachedLocalIpsEpoch = epoch;
+                _cachedLocalIpsUtc = now;
+            }
+            return _cachedLocalIps.Contains(norm);
+        }
+    }
+
+    internal bool IsTargetBlockedForClient(
+        IPAddress? clientIp,
+        string host,
+        int port,
+        IPAddress? preResolvedIp,
+        out string reason)
+    {
+        string trimmed = (host ?? string.Empty).Trim().Trim('[', ']');
+        IPAddress? ip = preResolvedIp;
+        if (ip is null && IPAddress.TryParse(trimmed, out IPAddress? parsed))
+        {
+            ip = parsed;
         }
 
-        string trimmed = (host ?? string.Empty).Trim().Trim('[', ']');
-        if (IPAddress.TryParse(trimmed, out IPAddress? parsed))
+        if (port == Port)
         {
-            return IsLocalOrUnspecifiedAddress(parsed);
+            if (ip is not null)
+            {
+                if (IsLocalOrUnspecifiedAddress(ip) || (!IPAddress.IsLoopback(ListenAddress) && IsLocalInterfaceIp(ip)))
+                {
+                    reason = "SelfLoop";
+                    return true;
+                }
+            }
+            else if (OutboundSocketConnector.IsLoopbackHostOrIp(trimmed))
+            {
+                reason = "SelfLoop";
+                return true;
+            }
         }
-        return OutboundSocketConnector.IsLoopbackHostOrIp(trimmed);
+
+        bool isLoopbackClient = clientIp is not null && IPAddress.IsLoopback(clientIp);
+        if (!isLoopbackClient)
+        {
+            if (ip is not null)
+            {
+                if (IsLocalOrUnspecifiedAddress(ip))
+                {
+                    reason = "RemoteLoopbackBlocked";
+                    return true;
+                }
+            }
+            else if (OutboundSocketConnector.IsLoopbackHostOrIp(trimmed))
+            {
+                reason = "RemoteLoopbackBlocked";
+                return true;
+            }
+        }
+
+        reason = string.Empty;
+        return false;
     }
 
     private static bool IsLocalOrUnspecifiedAddress(IPAddress ip)
@@ -477,9 +602,10 @@ public sealed class BrowserProxyServer : IDisposable
         await ReadExactAsync(localStream, portBuf, hct);
         int targetPort = BinaryPrimitives.ReadUInt16BigEndian(portBuf);
 
-        if (IsSelfTarget(targetHost, targetPort, preResolvedIp))
+        IPAddress? clientIp = GetClientIp(localClient);
+        if (IsTargetBlockedForClient(clientIp, targetHost, targetPort, preResolvedIp, out string blockReason))
         {
-            RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "SelfLoop"), routeKey);
+            RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, blockReason), routeKey);
             await SendSocks5ReplyAsync(localStream, 0x02, hct);
             return;
         }
@@ -507,7 +633,13 @@ public sealed class BrowserProxyServer : IDisposable
             try
             {
                 (upstreamClient, upstreamStream) = await ConnectUpstreamAsync(
-                    route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+                    clientIp, route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "RemoteLoopbackBlocked"), routeKey);
+                await SendSocks5ReplyAsync(localStream, 0x02, connectCts.Token);
+                return;
             }
             catch (SocketException sex)
             {
@@ -638,9 +770,10 @@ public sealed class BrowserProxyServer : IDisposable
 
             string trimmedHost = targetHost.Trim().Trim('[', ']');
             IPAddress? preResolvedIp = IPAddress.TryParse(trimmedHost, out IPAddress? parsedIp) ? parsedIp : null;
-            if (IsSelfTarget(trimmedHost, targetPort, preResolvedIp))
+            IPAddress? clientIp = GetClientIp(localClient);
+            if (IsTargetBlockedForClient(clientIp, trimmedHost, targetPort, preResolvedIp, out string blockReason))
             {
-                RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "SelfLoop"), routeKey);
+                RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, blockReason), routeKey);
                 await SendHttpStatusAsync(localStream, "403 Forbidden", hct);
                 return;
             }
@@ -668,7 +801,13 @@ public sealed class BrowserProxyServer : IDisposable
                 try
                 {
                     (upstreamClient, upstreamStream) = await ConnectUpstreamAsync(
-                        route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+                        clientIp, route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "RemoteLoopbackBlocked"), routeKey);
+                    await SendHttpStatusAsync(localStream, "403 Forbidden", connectCts.Token);
+                    return;
                 }
                 catch
                 {
@@ -714,6 +853,7 @@ public sealed class BrowserProxyServer : IDisposable
     }
 
     private async Task<(TcpClient Client, Stream Stream)> ConnectUpstreamAsync(
+        IPAddress? clientIp,
         BrowserProxyRoute route,
         RouteDecision decision,
         string targetHost,
@@ -725,10 +865,48 @@ public sealed class BrowserProxyServer : IDisposable
         {
             bool bypassTun = route.DirectBypassGlobalTun &&
                              !OutboundSocketConnector.IsLoopbackHostOrIp(targetHost, preResolvedIp);
+            IPAddress? effectiveIp = preResolvedIp;
+            bool isLoopbackClient = clientIp is not null && IPAddress.IsLoopback(clientIp);
+            if (!isLoopbackClient && effectiveIp is null)
+            {
+                IPAddress[] resolvedIps;
+                if (bypassTun)
+                {
+                    OutboundInterfaceInfo? candidate = PhysicalNetworkSelector
+                        .ResolveOutboundCandidates(route.PreferredOutboundInterface)
+                        .FirstOrDefault();
+                    resolvedIps = candidate is not null
+                        ? await PhysicalDnsResolver.ResolveAsync(targetHost, candidate, ct)
+                        : await Dns.GetHostAddressesAsync(targetHost, ct);
+                }
+                else
+                {
+                    resolvedIps = await Dns.GetHostAddressesAsync(targetHost, ct);
+                }
+
+                if (resolvedIps.Length == 0)
+                {
+                    throw new SocketException((int)SocketError.HostNotFound);
+                }
+
+                bool checkLocalInterfaces = targetPort == Port && !IPAddress.IsLoopback(ListenAddress);
+                foreach (IPAddress resolved in resolvedIps)
+                {
+                    if (IsLocalOrUnspecifiedAddress(resolved) ||
+                        (checkLocalInterfaces && IsLocalInterfaceIp(resolved)))
+                    {
+                        throw new UnauthorizedAccessException("Remote client is not allowed to connect to host loopback or proxy port.");
+                    }
+                }
+
+                effectiveIp = resolvedIps.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)
+                              ?? resolvedIps[0];
+            }
+
             TcpClient direct = await OutboundSocketConnector.ConnectAsync(
                 targetHost,
                 targetPort,
-                preResolvedIp,
+                effectiveIp,
                 bypassTun,
                 route.PreferredOutboundInterface,
                 ct);
@@ -793,11 +971,22 @@ public sealed class BrowserProxyServer : IDisposable
 
         string creds = Encoding.UTF8.GetString(decoded);
         // RFC 7617: username cannot contain ':', whereas password may contain ':'.
-        int sep = creds.IndexOf(':');
-        if (sep <= 0) return false;
-        string user = creds[..sep];
-        string pass = creds[(sep + 1)..];
-        return TryAuthenticateAndParseRoute(user, pass, out routeKey);
+        int firstSep = creds.IndexOf(':');
+        if (firstSep <= 0) return false;
+        if (TryAuthenticateAndParseRoute(creds[..firstSep], creds[(firstSep + 1)..], out routeKey))
+        {
+            return true;
+        }
+
+        // Also support multi-route usernames formatted as "<token>:<routeKey>" over HTTP Basic Auth.
+        int secondSep = creds.IndexOf(':', firstSep + 1);
+        if (secondSep > firstSep + 1 &&
+            TryAuthenticateAndParseRoute(creds[..secondSep], creds[(secondSep + 1)..], out routeKey))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private static byte[] BuildForwardedHttpHeader(

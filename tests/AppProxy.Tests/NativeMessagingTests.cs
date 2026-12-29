@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -889,6 +890,168 @@ public class NativeMessagingTests
 
         await serveEcho;
     }
+
+    [Fact]
+    public void BrowserProxyServer_BlocksRemoteClientLoopbackAndLanSelfLoop()
+    {
+        var route = new BrowserProxyRoute(
+            Proxy: null,
+            Router: TrafficRouter.CreateFromData(bypassLan: true, bypassCn: false, customRules: null, cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null);
+        using var server = new BrowserProxyServer(route, new BrowserProxyServerOptions(
+            ListenAddress: IPAddress.Any,
+            ListenPort: 0,
+            RequireAuth: true,
+            Username: "lanuser",
+            Password: "secret"));
+
+        IPAddress remoteClient = IPAddress.Parse("192.168.1.99");
+        Assert.True(server.IsTargetBlockedForClient(remoteClient, "127.0.0.1", 8080, IPAddress.Loopback, out string r1));
+        Assert.Equal("RemoteLoopbackBlocked", r1);
+        Assert.True(server.IsTargetBlockedForClient(remoteClient, "localhost", 8080, null, out string r2));
+        Assert.Equal("RemoteLoopbackBlocked", r2);
+        Assert.True(server.IsTargetBlockedForClient(remoteClient, "::1", 8080, IPAddress.IPv6Loopback, out string r3));
+        Assert.Equal("RemoteLoopbackBlocked", r3);
+
+        Assert.False(server.IsTargetBlockedForClient(IPAddress.Loopback, "127.0.0.1", 8080, IPAddress.Loopback, out _));
+        Assert.True(server.IsTargetBlockedForClient(IPAddress.Loopback, "127.0.0.1", server.Port, IPAddress.Loopback, out string rSelf));
+        Assert.Equal("SelfLoop", rSelf);
+
+        IPAddress? localLanIp = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Select(u => u.Address)
+            .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
+        if (localLanIp is not null)
+        {
+            Assert.True(server.IsTargetBlockedForClient(remoteClient, localLanIp.ToString(), server.Port, localLanIp, out string rLanSelf));
+            Assert.Equal("SelfLoop", rLanSelf);
+        }
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_HttpBasicAuth_ValidatesUsernameAndSupportsMultiRoute()
+    {
+        var route = new BrowserProxyRoute(
+            Proxy: null,
+            Router: TrafficRouter.CreateFromData(bypassLan: true, bypassCn: false, customRules: null, cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null);
+
+        Assert.Throws<ArgumentException>(() => new BrowserProxyServer(route, new BrowserProxyServerOptions(
+            ListenAddress: IPAddress.Loopback,
+            ListenPort: 0,
+            RequireAuth: true,
+            Username: "bad:user",
+            Password: "secret")));
+
+        using (var svc = new SharedProxyHostService())
+        {
+            Assert.Throws<ArgumentException>(() => svc.Start(
+                new SharedProxySettings(0, null, false, false, true, "bad:user", "secret"),
+                new AppConfig()));
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+        Task serveEcho = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                using TcpClient c = await echoListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream ns = c.GetStream();
+                byte[] buf = new byte[32];
+                int n = await ns.ReadAsync(buf, cts.Token);
+                await ns.WriteAsync(buf.AsMemory(0, n), cts.Token);
+            }
+        }, cts.Token);
+
+        using var server = new BrowserProxyServer(route, new BrowserProxyServerOptions(
+            ListenAddress: IPAddress.Loopback,
+            ListenPort: 0,
+            RequireAuth: true,
+            Username: "token",
+            Password: "pass:colon"));
+        server.SetRoute("work", route);
+
+        foreach (string user in new[] { "token", server.FormatUsername("work") })
+        {
+            string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:pass:colon"));
+            using var c = new TcpClient();
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+            byte[] payload = Encoding.ASCII.GetBytes("ok");
+            await ns.WriteAsync(payload, cts.Token);
+            byte[] resp = new byte[payload.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("ok", Encoding.ASCII.GetString(resp));
+        }
+
+        await serveEcho;
+
+        BrowserProxyCounters counters = server.GetCounters();
+        BrowserProxyStats stats = server.GetStats();
+        Assert.Equal(stats.ActiveConnections, counters.ActiveConnections);
+        Assert.Equal(stats.TotalConnections, counters.TotalConnections);
+        Assert.Equal(stats.DirectCount, counters.DirectCount);
+        Assert.Equal(stats.ProxyCount, counters.ProxyCount);
+        Assert.Equal(stats.RejectedCount, counters.RejectedCount);
+    }
+
+    [Fact]
+    public void SharedProxyHostService_PortConflictOnUpdate_PreservesExistingListener()
+    {
+        using var blocker = new TcpListener(IPAddress.Loopback, 0);
+        blocker.Start();
+        int occupiedPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+
+        using var svc = new SharedProxyHostService();
+        var cfg = new AppConfig { BypassGlobalTun = false };
+        svc.Start(new SharedProxySettings(0, null, false, false, false, "", ""), cfg);
+        int originalPort = svc.ListeningPort;
+        Assert.True(svc.IsRunning);
+        Assert.True(originalPort > 0);
+
+        Assert.Throws<SocketException>(() =>
+            svc.UpdateRouting(new SharedProxySettings(occupiedPort, null, false, false, false, "", ""), cfg));
+
+        Assert.True(svc.IsRunning);
+        Assert.Equal(originalPort, svc.ListeningPort);
+    }
+
+    [Fact]
+    public Task MainViewModel_SharedProxy_SyncWritesBackGeneratedCredentials() =>
+        WpfTestHost.WithViewModelAsync((vm, cfgService) =>
+        {
+            vm.SharedProxyPort = 0;
+            vm.SharedProxyAllowLan = false;
+            vm.SharedProxyRequireAuth = false;
+            vm.SharedProxyUsername = string.Empty;
+            vm.SharedProxyPassword = string.Empty;
+
+            vm.StartSharedProxyCore(showErrorInStatus: false);
+            Assert.True(vm.IsSharedProxyRunning);
+            Assert.Equal(string.Empty, vm.SharedProxyUsername);
+            Assert.Equal(string.Empty, vm.SharedProxyPassword);
+
+            vm.SharedProxyAllowLan = true;
+            Assert.True(vm.IsSharedProxyRunning);
+            Assert.False(string.IsNullOrWhiteSpace(vm.SharedProxyUsername));
+            Assert.False(string.IsNullOrWhiteSpace(vm.SharedProxyPassword));
+
+            AppConfig reloaded = cfgService.Load();
+            Assert.Equal(vm.SharedProxyUsername, reloaded.SharedProxyUsername);
+            Assert.Equal(vm.SharedProxyPassword, reloaded.SharedProxyPassword);
+        }, seedEmptyConfig: true, prefix: "AppProxy_SharedCreds_");
 
     private static async Task<string> ReadUntilDoubleCrlfAsync(Stream stream, CancellationToken ct)
     {

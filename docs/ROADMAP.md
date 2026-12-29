@@ -35,6 +35,9 @@
 
 - [x] **浏览器扩展端（`extension/chromium/` MV3 & `extension/firefox/` MV3）**：
   - 节点搜索/分组筛选、Bypass CN 开关、WebRTC 防泄露开关、中英文切换、实时统计面板、单节点测速与出口 IP 检测、CN 规则更新。
+  - **当前站点一键分流规则**：弹窗顶部展示当前活动标签页域名与命中规则，一键设为 `Direct` / `Proxy` / `Reject` 或清除规则（Chromium 使用 `activeTab` 最小权限）。
+  - **可折叠订阅详情面板**：展示节点数、流量使用进度条、到期时间与最近错误，支持单条 `↻` 与全部更新（共享并发互斥锁防止重复请求）。
+  - **桌面端 ↔ 扩展配置双向热重载**：桌面端通过 `FileSystemWatcher` + 内容哈希检测外部配置变更并自动刷新，扩展端保存后双向即时可见。
   - Chromium 通过 `chrome.proxy` + `webRequestAuthProvider`（`asyncBlocking`）自动认证本地回环 HTTP 代理；Firefox 通过 `browser.proxy.onRequest` + `contextualIdentities` 实现**单窗口多容器独立代理与 Cookie 隔离**（SOCKS5 认证 + `proxyDNS: true`）。
 - [x] **本地 Native Messaging Host（`BrowserProxyServer` + `NativeMessagingHostRunner` + `NativeMessagingRegistryService`）**：
   - 复用 `AppProxy.Bridge.exe`（零新增 .NET 可执行文件），在 `127.0.0.1:<随机端口>` 提供带一次性随机凭据与自回环防护的 HTTP CONNECT / SOCKS5 双协议回环代理。
@@ -52,7 +55,15 @@
 
 ---
 
-## 3. 其他长期演进（待做）
+## 3. 共享混合代理端口（CLI / WSL / 局域网，已完成）
+
+- [x] 通过 `SharedProxyHostService` 复用 `BrowserProxyServer`，在「系统设置」提供可随程序自动启停的 HTTP CONNECT + SOCKS5 混合监听端口，无缝继承 `Bypass CN`、自定义规则、`BypassGlobalTun` 与 `xray-core` Sidecar。
+- [x] 仅本机回环时可选免认证，开启局域网接入（`0.0.0.0`）时强制认证（支持一键随机密码与物理局域网 IPv4 显示），并内置远程客户端访问本机回环 SSRF（含 DNS 重绑定）及局域网 IP 自环 DoS 防护。
+- [x] 提供 PowerShell / Bash / WSL / Git 环境变量一键复制、失焦保存避免逐字重启、新端口冲突保留旧监听以及无锁计数器轮询。
+
+---
+
+## 4. 其他长期演进（待做）
 
 - [ ] **运行中应用热切换代理节点**：通过 `AppProxy_Ui_<pid>` 控制管道实现免重启切换节点与活跃 Bridge 管理。
 - [ ] **系统托盘常驻与快速启动菜单**：关闭主窗口最小化至托盘，托盘右键快速启动应用与查看活跃会话数。

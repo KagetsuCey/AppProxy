@@ -309,7 +309,7 @@ public partial class MainViewModel
         bool summaryDirty = Interlocked.Exchange(ref _bridgeSummaryDirty, 0) != 0;
         if (IsSharedProxyRunning)
         {
-            RefreshSharedProxyDisplayText();
+            RefreshSharedProxyDisplayText(force: false);
         }
         if (!hasConnOps && !hasEvents && !summaryDirty)
         {

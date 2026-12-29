@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Windows;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
@@ -15,6 +16,8 @@ public partial class MainViewModel
     private CancellationTokenSource? _xrayDownloadCts;
     private CancellationTokenSource? _cnRulesDownloadCts;
     private readonly SharedProxyHostService _sharedProxyService = new();
+    private BrowserProxyCounters? _lastSharedProxyCounters;
+    private string _lastSharedProxyRunningKey = string.Empty;
     private long _xrayRefreshGeneration;
 
     [ObservableProperty]
@@ -973,6 +976,54 @@ public partial class MainViewModel
         StartSharedProxyCore(showErrorInStatus: true);
     }
 
+    private void SyncEffectiveSharedProxyCredentialsIfGenerated()
+    {
+        if (!_sharedProxyService.EffectiveRequireAuth) return;
+
+        bool userChanged = string.IsNullOrWhiteSpace(SharedProxyUsername) ||
+                           !string.Equals(SharedProxyUsername.Trim(), _sharedProxyService.EffectiveUsername, StringComparison.Ordinal);
+        bool passChanged = string.IsNullOrWhiteSpace(SharedProxyPassword) ||
+                           !string.Equals(SharedProxyPassword, _sharedProxyService.EffectivePassword, StringComparison.Ordinal);
+        if (!userChanged && !passChanged) return;
+
+        bool prevInit = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            SharedProxyUsername = _sharedProxyService.EffectiveUsername;
+            SharedProxyPassword = _sharedProxyService.EffectivePassword;
+        }
+        finally
+        {
+            _isInitializing = prevInit;
+        }
+        SaveConfiguration();
+    }
+
+    [RelayCommand]
+    private void GenerateSharedProxyPassword()
+    {
+        string nextPass = RandomNumberGenerator.GetHexString(16);
+        bool prevInit = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(SharedProxyUsername))
+            {
+                SharedProxyUsername = "appproxy";
+            }
+            SharedProxyPassword = nextPass;
+        }
+        finally
+        {
+            _isInitializing = prevInit;
+        }
+
+        SaveConfiguration();
+        SyncSharedProxyRoutingIfRunning();
+        StatusMessage = AppLocalization.T("已生成新的随机共享代理密码", "Generated new random shared proxy password");
+    }
+
     internal void StartSharedProxyCore(bool showErrorInStatus)
     {
         try
@@ -986,25 +1037,10 @@ public partial class MainViewModel
             _config.XrayCorePath = string.IsNullOrWhiteSpace(XrayCorePath) ? null : XrayCorePath.Trim();
 
             _sharedProxyService.Start(BuildSharedProxySettings(), _config);
-            if (_sharedProxyService.EffectiveRequireAuth &&
-                (string.IsNullOrWhiteSpace(SharedProxyUsername) || string.IsNullOrWhiteSpace(SharedProxyPassword)))
-            {
-                bool prevInit = _isInitializing;
-                _isInitializing = true;
-                try
-                {
-                    SharedProxyUsername = _sharedProxyService.EffectiveUsername;
-                    SharedProxyPassword = _sharedProxyService.EffectivePassword;
-                }
-                finally
-                {
-                    _isInitializing = prevInit;
-                }
-                SaveConfiguration();
-            }
+            SyncEffectiveSharedProxyCredentialsIfGenerated();
 
             IsSharedProxyRunning = true;
-            RefreshSharedProxyDisplayText();
+            RefreshSharedProxyDisplayText(force: true);
             if (showErrorInStatus)
             {
                 StatusMessage = AppLocalization.T(
@@ -1015,6 +1051,8 @@ public partial class MainViewModel
         catch (Exception ex)
         {
             IsSharedProxyRunning = false;
+            _lastSharedProxyCounters = null;
+            _lastSharedProxyRunningKey = string.Empty;
             SharedProxyState = "Error";
             SharedProxyBadgeText = AppLocalization.T("启动失败", "Error");
             SharedProxyHeadline = AppLocalization.T($"共享代理启动失败: {ex.Message}", $"Shared proxy failed to start: {ex.Message}");
@@ -1040,7 +1078,8 @@ public partial class MainViewModel
             _config.XrayCorePath = string.IsNullOrWhiteSpace(XrayCorePath) ? null : XrayCorePath.Trim();
 
             _sharedProxyService.UpdateRouting(BuildSharedProxySettings(), _config);
-            RefreshSharedProxyDisplayText();
+            SyncEffectiveSharedProxyCredentialsIfGenerated();
+            RefreshSharedProxyDisplayText(force: true);
         }
         catch (Exception ex)
         {
@@ -1051,32 +1090,53 @@ public partial class MainViewModel
         }
     }
 
-    private void RefreshSharedProxyDisplayText()
+    private void RefreshSharedProxyDisplayText(bool force = false)
     {
         if (IsSharedProxyRunning && _sharedProxyService.IsRunning)
         {
-            string bindHost = IPAddress.IsLoopback(_sharedProxyService.ListenAddress)
-                ? "127.0.0.1"
-                : "0.0.0.0";
+            BrowserProxyCounters? counters = _sharedProxyService.GetCounters();
+            string stateKey = $"{_sharedProxyService.ListenAddress}:{_sharedProxyService.ListeningPort}:{_sharedProxyService.EffectiveRequireAuth}";
+            if (!force && stateKey == _lastSharedProxyRunningKey && counters == _lastSharedProxyCounters)
+            {
+                return;
+            }
+
+            _lastSharedProxyRunningKey = stateKey;
+            _lastSharedProxyCounters = counters;
+
+            bool isLoopback = IPAddress.IsLoopback(_sharedProxyService.ListenAddress);
+            string bindHost = isLoopback ? "127.0.0.1" : "0.0.0.0";
             string authTag = _sharedProxyService.EffectiveRequireAuth
                 ? AppLocalization.T("已开启认证", "Auth On")
                 : AppLocalization.T("仅本机免认证", "Loopback No-Auth");
-            BrowserProxyStats? stats = _sharedProxyService.GetStats();
-            string statsSummary = stats is null
+            string lanHint = string.Empty;
+            if (!isLoopback)
+            {
+                IPAddress? lanIp = PhysicalNetworkSelector
+                    .ResolveOutboundCandidates(PreferredOutboundInterface)
+                    .FirstOrDefault(i => i.IPv4Address is not null)?.IPv4Address;
+                if (lanIp is not null)
+                {
+                    lanHint = $" · LAN {lanIp}:{_sharedProxyService.ListeningPort}";
+                }
+            }
+            string statsSummary = counters is not { } c
                 ? string.Empty
                 : AppLocalization.T(
-                    $" · 活跃 {stats.ActiveConnections} / 代理 {stats.ProxyCount} / 直连 {stats.DirectCount} / 阻断 {stats.RejectedCount}",
-                    $" · Active {stats.ActiveConnections} / Proxy {stats.ProxyCount} / Direct {stats.DirectCount} / Reject {stats.RejectedCount}");
+                    $" · 活跃 {c.ActiveConnections} / 代理 {c.ProxyCount} / 直连 {c.DirectCount} / 阻断 {c.RejectedCount}",
+                    $" · Active {c.ActiveConnections} / Proxy {c.ProxyCount} / Direct {c.DirectCount} / Reject {c.RejectedCount}");
 
             SharedProxyState = "Running";
             SharedProxyBadgeText = AppLocalization.T("✓ 运行中", "✓ Running");
             SharedProxyHeadline = AppLocalization.T(
                 $"混合代理监听中 · {bindHost}:{_sharedProxyService.ListeningPort}（HTTP CONNECT + SOCKS5）",
                 $"Listening · {bindHost}:{_sharedProxyService.ListeningPort} (HTTP CONNECT + SOCKS5)");
-            SharedProxyDetailText = $"{authTag}{statsSummary}";
+            SharedProxyDetailText = $"{authTag}{lanHint}{statsSummary}";
         }
         else if (SharedProxyState != "Error")
         {
+            _lastSharedProxyCounters = null;
+            _lastSharedProxyRunningKey = string.Empty;
             SharedProxyState = "Stopped";
             SharedProxyBadgeText = AppLocalization.T("未启动", "Stopped");
             SharedProxyHeadline = AppLocalization.T(

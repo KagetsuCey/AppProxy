@@ -481,6 +481,7 @@
     <sys:String x:Key="Str_Settings_SharedProxyAutoStart">Auto-Start</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyUser">Username</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyPass">Password</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyGenPass">Random</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyPs">Copy PowerShell</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyBash">Copy Bash / WSL</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyGit">Copy Git</sys:String>

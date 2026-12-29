@@ -975,11 +975,17 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="8" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource Str_Settings_SharedProxyUser}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ui:TextBox Grid.Column="2" Text="{Binding SharedProxyUsername, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="appproxy" />
+                            <ui:TextBox Grid.Column="2" Text="{Binding SharedProxyUsername, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" PlaceholderText="appproxy" />
                             <TextBlock Grid.Column="4" Text="{DynamicResource Str_Settings_SharedProxyPass}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                            <ui:TextBox Grid.Column="6" Text="{Binding SharedProxyPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <ui:TextBox Grid.Column="6" Text="{Binding SharedProxyPassword, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+                            <ui:Button Grid.Column="7"
+                                       Margin="6,0,0,0"
+                                       Content="{DynamicResource Str_Settings_SharedProxyGenPass}"
+                                       Appearance="Secondary"
+                                       Command="{Binding GenerateSharedProxyPasswordCommand}" />
                         </Grid>
 
                         <WrapPanel Margin="52,10,0,0" Orientation="Horizontal">

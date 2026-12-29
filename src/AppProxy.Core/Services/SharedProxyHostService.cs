@@ -71,35 +71,47 @@ public sealed class SharedProxyHostService : IDisposable
 
         ValidateSettings(settings, config, baseDir);
 
+        bool requireAuth = settings.AllowLan || settings.RequireAuth;
+        string username = requireAuth
+            ? (!string.IsNullOrWhiteSpace(settings.Username) ? settings.Username.Trim() : "appproxy")
+            : string.Empty;
+        string password = requireAuth
+            ? (!string.IsNullOrWhiteSpace(settings.Password) ? settings.Password : RandomNumberGenerator.GetHexString(16))
+            : string.Empty;
+
+        BrowserProxyRoute route = BuildRoute(settings, config, baseDir);
+        var options = new BrowserProxyServerOptions(
+            ListenAddress: settings.AllowLan ? IPAddress.Any : IPAddress.Loopback,
+            ListenPort: settings.Port,
+            RequireAuth: requireAuth,
+            Username: requireAuth ? username : null,
+            Password: requireAuth ? password : null);
+
         lock (_lock)
         {
-            StopInternal();
+            BrowserProxyServer newServer;
+            if (_server is not null && (settings.Port == 0 || _server.Port != settings.Port))
+            {
+                // Bind the new port before tearing down the existing listener so port conflicts preserve service.
+                newServer = new BrowserProxyServer(route, options);
+                _server.Dispose();
+            }
+            else
+            {
+                StopInternal();
+                newServer = new BrowserProxyServer(route, options);
+            }
 
-            bool requireAuth = settings.AllowLan || settings.RequireAuth;
-            string username = requireAuth
-                ? (!string.IsNullOrWhiteSpace(settings.Username) ? settings.Username.Trim() : "appproxy")
-                : string.Empty;
-            string password = requireAuth
-                ? (!string.IsNullOrWhiteSpace(settings.Password) ? settings.Password : RandomNumberGenerator.GetHexString(16))
-                : string.Empty;
-
+            _server = newServer;
             _activeConfig = config;
             _activeBaseDir = baseDir;
             _activeSettings = settings;
             _effectiveRequireAuth = requireAuth;
             _effectiveUsername = username;
             _effectivePassword = password;
-
-            BrowserProxyRoute route = BuildRoute(settings, config, baseDir);
-            var options = new BrowserProxyServerOptions(
-                ListenAddress: settings.AllowLan ? IPAddress.Any : IPAddress.Loopback,
-                ListenPort: settings.Port,
-                RequireAuth: requireAuth,
-                Username: requireAuth ? username : null,
-                Password: requireAuth ? password : null);
-
-            _server = new BrowserProxyServer(route, options);
         }
+
+        DisposeAllXraySidecars();
     }
 
     public void UpdateRouting(SharedProxySettings settings, AppConfig config, string? baseDir = null)
@@ -151,6 +163,14 @@ public sealed class SharedProxyHostService : IDisposable
         DisposeAllXraySidecars();
     }
 
+    public BrowserProxyCounters? GetCounters()
+    {
+        lock (_lock)
+        {
+            return _server?.GetCounters();
+        }
+    }
+
     public BrowserProxyStats? GetStats()
     {
         lock (_lock)
@@ -190,6 +210,22 @@ public sealed class SharedProxyHostService : IDisposable
             throw new ArgumentOutOfRangeException(
                 nameof(settings),
                 AppLocalization.T("共享代理端口必须在 1024–65535 之间。", "Shared proxy port must be between 1024 and 65535."));
+        }
+
+        if ((settings.AllowLan || settings.RequireAuth) && !string.IsNullOrWhiteSpace(settings.Username))
+        {
+            string trimmedUser = settings.Username.Trim();
+            foreach (char ch in trimmedUser)
+            {
+                if (ch < 0x21 || ch > 0x7E || ch == ':')
+                {
+                    throw new ArgumentException(
+                        AppLocalization.T(
+                            "用户名不能包含冒号 (:) 或空白控制字符。",
+                            "Username cannot contain ':' or whitespace/control characters."),
+                        nameof(settings));
+                }
+            }
         }
 
         if (settings.ProxyNodeId.HasValue)

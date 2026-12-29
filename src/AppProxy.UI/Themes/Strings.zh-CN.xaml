@@ -481,6 +481,7 @@
     <sys:String x:Key="Str_Settings_SharedProxyAutoStart">随程序自动启动</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyUser">用户名</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyPass">密码</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyGenPass">随机密码</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyPs">复制 PowerShell</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyBash">复制 Bash / WSL</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyGit">复制 Git</sys:String>

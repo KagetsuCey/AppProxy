@@ -25,7 +25,6 @@ const I18N = {
     rulesMeta: (s) => s?.isUsingDownloadedRules ? `CN 规则: ${s.domainCount} 域名` : "CN 规则: 内置基线",
     updateRules: "更新 CN 规则",
     updatingRules: "更新中...",
-    updateSubs: (n) => `更新订阅 (${n})`,
     updatingSubs: "更新中...",
     subsUpdated: (d) => d.failed > 0
       ? `订阅: 成功 ${d.succeeded}/失败 ${d.failed} (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`
@@ -70,7 +69,6 @@ const I18N = {
     rulesMeta: (s) => s?.isUsingDownloadedRules ? `CN Rules: ${s.domainCount} domains` : "CN Rules: Built-in",
     updateRules: "Update CN",
     updatingRules: "Updating...",
-    updateSubs: (n) => `Update Subs (${n})`,
     updatingSubs: "Updating...",
     subsUpdated: (d) => d.failed > 0
       ? `Subs: ${d.succeeded} ok / ${d.failed} fail (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`
@@ -101,6 +99,7 @@ let state = {
   search: "",
   statsOpen: false,
   subsOpen: false,
+  isRefreshingSubs: false,
   activeHost: "",
   siteEval: null
 };
@@ -450,6 +449,43 @@ function formatShortDate(isoOrUnix, isUnixSeconds) {
   }
 }
 
+function syncSubsRefreshState() {
+  const allBtn = $("subsRefreshAllBtn");
+  if (allBtn) {
+    allBtn.disabled = state.isRefreshingSubs;
+    allBtn.textContent = state.isRefreshingSubs ? t().updatingSubs : t().subsAllBtn;
+  }
+  const perSubBtns = document.querySelectorAll("button[data-sub-refresh]");
+  for (const btn of perSubBtns) {
+    btn.disabled = state.isRefreshingSubs;
+    btn.textContent = state.isRefreshingSubs ? "..." : "↻";
+  }
+}
+
+async function triggerRefreshSubscriptions(subscriptionId = null) {
+  if (state.isRefreshingSubs) return;
+  state.isRefreshingSubs = true;
+  syncSubsRefreshState();
+  try {
+    const payload = subscriptionId
+      ? { cmd: "refreshSubscriptions", subscriptionId }
+      : { cmd: "refreshSubscriptions" };
+    const res = await sendMsg(payload);
+    if (res.ok && res.data?.state) {
+      state.hostState = res.data.state;
+      if (res.prefs) state.prefs = res.prefs;
+      renderAll();
+      $("footerMeta").textContent = t().subsUpdated(res.data);
+      await refreshActiveSiteEvaluation();
+    } else {
+      $("footerMeta").textContent = res.error || "Update failed";
+    }
+  } finally {
+    state.isRefreshingSubs = false;
+    syncSubsRefreshState();
+  }
+}
+
 function renderSubscriptionsPanel() {
   const card = $("subsCard");
   const list = $("subsList");
@@ -462,7 +498,7 @@ function renderSubscriptionsPanel() {
   const s = t();
   card.classList.remove("hidden");
   $("subsSummary").textContent = s.subsHeader(subs.length);
-  $("subsRefreshAllBtn").textContent = s.subsAllBtn;
+  $("subsRefreshAllBtn").textContent = state.isRefreshingSubs ? s.updatingSubs : s.subsAllBtn;
   list.classList.toggle("hidden", !state.subsOpen);
   $("subsArrow").textContent = state.subsOpen ? "▴" : "▾";
   list.textContent = "";
@@ -495,23 +531,12 @@ function renderSubscriptionsPanel() {
     actions.appendChild(countBadge);
     const refreshBtn = document.createElement("button");
     refreshBtn.className = "mini-btn";
-    refreshBtn.textContent = "↻";
-    refreshBtn.addEventListener("click", async (ev) => {
+    refreshBtn.dataset.subRefresh = "1";
+    refreshBtn.disabled = state.isRefreshingSubs;
+    refreshBtn.textContent = state.isRefreshingSubs ? "..." : "↻";
+    refreshBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      refreshBtn.disabled = true;
-      refreshBtn.textContent = "...";
-      const res = await sendMsg({ cmd: "refreshSubscriptions", subscriptionId: sub.id });
-      refreshBtn.disabled = false;
-      if (res.ok && res.data?.state) {
-        state.hostState = res.data.state;
-        if (res.prefs) state.prefs = res.prefs;
-        renderAll();
-        $("footerMeta").textContent = s.subsUpdated(res.data);
-        await refreshActiveSiteEvaluation();
-      } else {
-        refreshBtn.textContent = "↻";
-        $("footerMeta").textContent = res.error || "Update failed";
-      }
+      void triggerRefreshSubscriptions(sub.id);
     });
     actions.appendChild(refreshBtn);
     top.appendChild(actions);
@@ -591,16 +616,11 @@ function renderAll() {
   $("bypassCnToggle").checked = Boolean(scopeRoute.bypassCn);
   $("webrtcToggle").checked = Boolean(state.prefs.webrtcProtect);
   $("footerMeta").textContent = t().rulesMeta(state.hostState?.cnRules);
-  const subCount = state.hostState?.subscriptions?.length || 0;
-  const subsBtn = $("updateSubsBtn");
-  subsBtn.classList.toggle("hidden", subCount === 0);
-  if (subCount > 0 && !subsBtn.disabled) {
-    subsBtn.textContent = t().updateSubs(subCount);
-  }
   const proxies = state.hostState?.proxies || [];
   renderGroups(proxies);
   renderNodes();
   renderSubscriptionsPanel();
+  syncSubsRefreshState();
   renderStats(state.hostState?.stats);
 }
 
@@ -704,22 +724,8 @@ document.addEventListener("DOMContentLoaded", () => {
     state.subsOpen = !state.subsOpen;
     renderSubscriptionsPanel();
   });
-  $("subsRefreshAllBtn").addEventListener("click", async () => {
-    const btn = $("subsRefreshAllBtn");
-    btn.disabled = true;
-    btn.textContent = t().updatingSubs;
-    const res = await sendMsg({ cmd: "refreshSubscriptions" });
-    btn.disabled = false;
-    btn.textContent = t().subsAllBtn;
-    if (res.ok && res.data?.state) {
-      state.hostState = res.data.state;
-      if (res.prefs) state.prefs = res.prefs;
-      renderAll();
-      $("footerMeta").textContent = t().subsUpdated(res.data);
-      await refreshActiveSiteEvaluation();
-    } else {
-      $("footerMeta").textContent = res.error || "Update failed";
-    }
+  $("subsRefreshAllBtn").addEventListener("click", () => {
+    void triggerRefreshSubscriptions(null);
   });
   $("updateRulesBtn").addEventListener("click", async () => {
     const btn = $("updateRulesBtn");
@@ -734,24 +740,6 @@ document.addEventListener("DOMContentLoaded", () => {
       renderAll();
       await refreshActiveSiteEvaluation();
     } else if (!res.ok) {
-      $("footerMeta").textContent = res.error || "Update failed";
-    }
-  });
-  $("updateSubsBtn").addEventListener("click", async () => {
-    const btn = $("updateSubsBtn");
-    btn.disabled = true;
-    btn.textContent = t().updatingSubs;
-    const res = await sendMsg({ cmd: "refreshSubscriptions" });
-    btn.disabled = false;
-    if (res.ok && res.data?.state) {
-      state.hostState = res.data.state;
-      if (res.prefs) state.prefs = res.prefs;
-      renderAll();
-      $("footerMeta").textContent = t().subsUpdated(res.data);
-      await refreshActiveSiteEvaluation();
-    } else {
-      const subCount = state.hostState?.subscriptions?.length || 0;
-      if (subCount > 0) btn.textContent = t().updateSubs(subCount);
       $("footerMeta").textContent = res.error || "Update failed";
     }
   });
