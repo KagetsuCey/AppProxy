@@ -91,6 +91,7 @@ public sealed class BrowserProxyServer : IDisposable
     public int Port { get; }
     public string Token { get; }
     public string Password { get; }
+    internal Func<string, CancellationToken, Task<IPAddress[]>>? DnsResolverOverride { get; set; }
 
     public BrowserProxyServer(BrowserProxyRoute? initialDefaultRoute = null)
         : this(initialDefaultRoute, options: null)
@@ -350,6 +351,12 @@ public sealed class BrowserProxyServer : IDisposable
             }
         }
 
+        if (ip is not null && IsUnspecifiedAddress(ip))
+        {
+            reason = "UnspecifiedAddressBlocked";
+            return true;
+        }
+
         bool isLoopbackClient = clientIp is not null && IPAddress.IsLoopback(clientIp);
         if (!isLoopbackClient)
         {
@@ -370,6 +377,19 @@ public sealed class BrowserProxyServer : IDisposable
 
         reason = string.Empty;
         return false;
+    }
+
+    private static bool IsUnspecifiedAddress(IPAddress ip)
+    {
+        IPAddress norm = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        return IPAddress.Any.Equals(norm) || IPAddress.IPv6Any.Equals(norm);
+    }
+
+    private static bool IsLoopbackDomainName(string host)
+    {
+        string trimmed = (host ?? string.Empty).Trim().Trim('[', ']').TrimEnd('.');
+        return string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsLocalOrUnspecifiedAddress(IPAddress ip)
@@ -641,7 +661,10 @@ public sealed class BrowserProxyServer : IDisposable
             }
             catch (UnauthorizedAccessException)
             {
-                RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "RemoteLoopbackBlocked"), routeKey);
+                string denyReason = clientIp is not null && IPAddress.IsLoopback(clientIp)
+                    ? "DnsRebindingBlocked"
+                    : "RemoteLoopbackBlocked";
+                RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, denyReason), routeKey);
                 await SendSocks5ReplyAsync(localStream, 0x02, connectCts.Token);
                 return;
             }
@@ -809,7 +832,10 @@ public sealed class BrowserProxyServer : IDisposable
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "RemoteLoopbackBlocked"), routeKey);
+                    string denyReason = clientIp is not null && IPAddress.IsLoopback(clientIp)
+                        ? "DnsRebindingBlocked"
+                        : "RemoteLoopbackBlocked";
+                    RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, denyReason), routeKey);
                     await SendHttpStatusAsync(localStream, "403 Forbidden", connectCts.Token);
                     return;
                 }
@@ -871,21 +897,30 @@ public sealed class BrowserProxyServer : IDisposable
                              !OutboundSocketConnector.IsLoopbackHostOrIp(targetHost, preResolvedIp);
             IPAddress? effectiveIp = preResolvedIp;
             bool isLoopbackClient = clientIp is not null && IPAddress.IsLoopback(clientIp);
-            if (!isLoopbackClient && effectiveIp is null)
+            string trimmedTarget = (targetHost ?? string.Empty).Trim().Trim('[', ']');
+            bool isDomainTarget = effectiveIp is null &&
+                                  !IPAddress.TryParse(trimmedTarget, out _) &&
+                                  !IsLoopbackDomainName(trimmedTarget);
+
+            if (effectiveIp is null && (!isLoopbackClient || isDomainTarget))
             {
                 IPAddress[] resolvedIps;
-                if (bypassTun)
+                if (DnsResolverOverride is not null)
+                {
+                    resolvedIps = await DnsResolverOverride(targetHost ?? string.Empty, ct);
+                }
+                else if (bypassTun)
                 {
                     OutboundInterfaceInfo? candidate = PhysicalNetworkSelector
                         .ResolveOutboundCandidates(route.PreferredOutboundInterface)
                         .FirstOrDefault();
                     resolvedIps = candidate is not null
-                        ? await PhysicalDnsResolver.ResolveAsync(targetHost, candidate, ct)
-                        : await Dns.GetHostAddressesAsync(targetHost, ct);
+                        ? await PhysicalDnsResolver.ResolveAsync(targetHost ?? string.Empty, candidate, ct)
+                        : await Dns.GetHostAddressesAsync(targetHost ?? string.Empty, ct);
                 }
                 else
                 {
-                    resolvedIps = await Dns.GetHostAddressesAsync(targetHost, ct);
+                    resolvedIps = await Dns.GetHostAddressesAsync(targetHost ?? string.Empty, ct);
                 }
 
                 if (resolvedIps.Length == 0)
@@ -893,13 +928,15 @@ public sealed class BrowserProxyServer : IDisposable
                     throw new SocketException((int)SocketError.HostNotFound);
                 }
 
-                bool checkLocalInterfaces = targetPort == Port && !IPAddress.IsLoopback(ListenAddress);
+                bool checkLocalInterfaces = !isLoopbackClient && targetPort == Port && !IPAddress.IsLoopback(ListenAddress);
                 foreach (IPAddress resolved in resolvedIps)
                 {
                     if (IsLocalOrUnspecifiedAddress(resolved) ||
                         (checkLocalInterfaces && IsLocalInterfaceIp(resolved)))
                     {
-                        throw new UnauthorizedAccessException("Remote client is not allowed to connect to host loopback or proxy port.");
+                        throw new UnauthorizedAccessException(isLoopbackClient
+                            ? "DNS rebinding to loopback or unspecified address is blocked."
+                            : "Remote client is not allowed to connect to host loopback or proxy port.");
                     }
                 }
 
@@ -908,7 +945,7 @@ public sealed class BrowserProxyServer : IDisposable
             }
 
             TcpClient direct = await OutboundSocketConnector.ConnectAsync(
-                targetHost,
+                targetHost ?? string.Empty,
                 targetPort,
                 effectiveIp,
                 bypassTun,
@@ -925,7 +962,19 @@ public sealed class BrowserProxyServer : IDisposable
         for (int i = 0; i < candidateProfiles.Count; i++)
         {
             ProxyProfile candidateProfile = candidateProfiles[i];
-            if (candidateProfile.RequiresXrayCore)
+            IReadOnlyList<ProxyProfile>? candidateUpstream = null;
+            if (i == 0 && route.UpstreamHops is { Count: > 0 } explicitHops)
+            {
+                candidateUpstream = explicitHops;
+            }
+            else if (route.UpstreamChainsByProxyId is not null &&
+                     route.UpstreamChainsByProxyId.TryGetValue(candidateProfile.Id, out IReadOnlyList<ProxyProfile>? resolvedHops) &&
+                     resolvedHops.Count > 0)
+            {
+                candidateUpstream = resolvedHops;
+            }
+
+            if (ProxyChainResolver.RequiresXrayCore(candidateProfile, candidateUpstream))
             {
                 if (route.XrayTransportResolver is null)
                 {
@@ -936,27 +985,9 @@ public sealed class BrowserProxyServer : IDisposable
             }
             else
             {
-                IReadOnlyList<ProxyProfile> hops;
-                if (i == 0 && route.UpstreamHops is { Count: > 0 } explicitHops)
-                {
-                    hops = [.. explicitHops, candidateProfile];
-                }
-                else if (route.UpstreamChainsByProxyId is not null &&
-                         route.UpstreamChainsByProxyId.TryGetValue(candidateProfile.Id, out IReadOnlyList<ProxyProfile>? resolvedHops) &&
-                         resolvedHops.Count > 0)
-                {
-                    hops = [.. resolvedHops, candidateProfile];
-                }
-                else
-                {
-                    hops = [candidateProfile];
-                }
-
-                // If any intermediate hop requires Xray-core, route via single direct hop fallback.
-                if (hops.Any(h => h.RequiresXrayCore))
-                {
-                    hops = [candidateProfile];
-                }
+                IReadOnlyList<ProxyProfile> hops = candidateUpstream is { Count: > 0 }
+                    ? [.. candidateUpstream, candidateProfile]
+                    : [candidateProfile];
 
                 candidates.Add(new ProxyDialCandidate(candidateProfile.Name, hops, route.BypassGlobalTun));
             }

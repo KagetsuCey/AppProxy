@@ -230,12 +230,23 @@ public sealed class SharedProxyHostService : IDisposable
 
         if (settings.ProxyNodeId.HasValue)
         {
-            ProxyProfile? proxy = config.Proxies.FirstOrDefault(p => p.Id == settings.ProxyNodeId.Value);
-            if (proxy is { RequiresXrayCore: true } && XrayCoreManager.ResolveXrayPath(config.XrayCorePath, baseDir) is null)
+            IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(config.Proxies);
+            ProxyProfile? proxy = lookup.GetValueOrDefault(settings.ProxyNodeId.Value);
+            if (proxy is not null)
             {
-                throw new InvalidOperationException(AppLocalization.T(
-                    "所选节点依赖 Xray-core，请先配置或下载 xray.exe。",
-                    "Selected node requires Xray-core. Configure or download xray.exe first."));
+                _ = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out string? chainError);
+                if (!string.IsNullOrEmpty(chainError))
+                {
+                    throw new InvalidOperationException(chainError);
+                }
+
+                if (ProxyChainResolver.ChainRequiresXray(proxy, lookup) &&
+                    XrayCoreManager.ResolveXrayPath(config.XrayCorePath, baseDir) is null)
+                {
+                    throw new InvalidOperationException(AppLocalization.T(
+                        "所选节点或其前置链路依赖 Xray-core，请先配置或下载 xray.exe。",
+                        "Selected node or its upstream chain requires Xray-core. Configure or download xray.exe first."));
+                }
             }
         }
     }

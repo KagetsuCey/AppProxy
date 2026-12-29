@@ -98,7 +98,9 @@ public static class XrayConfigBuilder
                 }
             }
 
-            outbounds.Add(BuildOutbound(m.OutboundTag, m.Proxy, leafDialerTag, enableUdp));
+            outbounds.Add(m.Proxy.RequiresXrayCore
+                ? BuildOutbound(m.OutboundTag, m.Proxy, leafDialerTag, enableUdp)
+                : BuildNativeDialerOutbound(m.OutboundTag, m.Proxy, leafDialerTag));
             rules.Add(new JsonObject
             {
                 ["type"] = "field",

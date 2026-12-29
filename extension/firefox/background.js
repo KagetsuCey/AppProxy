@@ -7,6 +7,7 @@ const DEFAULT_PREFS = {
   bypassCn: false,
   bypassLan: true,
   webrtcProtect: true,
+  failClosed: false,
   lang: "auto",
   containerRoutes: {}
 };
@@ -21,6 +22,8 @@ const pending = new Map();
 let cachedPrefs = { ...DEFAULT_PREFS };
 let cachedLocalProxy = null;
 let containerUsernames = {};
+const failedContainers = new Set();
+let lastContainerResyncAt = 0;
 let initialized = false;
 
 async function getPrefs() {
@@ -96,6 +99,7 @@ function disconnectPortSilently() {
   lastHostError = "";
   cachedLocalProxy = null;
   containerUsernames = {};
+  failedContainers.clear();
   rejectAllPending("Native messaging host disconnected.");
   try {
     port.disconnect();
@@ -181,6 +185,10 @@ function refreshBadge() {
     updateBadge("error");
     return;
   }
+  if (failedContainers.size > 0) {
+    updateBadge("error");
+    return;
+  }
   const hasAnyEnabled =
     cachedPrefs.enabled ||
     Object.values(cachedPrefs.containerRoutes || {}).some((r) => r && r.enabled);
@@ -200,6 +208,7 @@ async function syncAllRoutesWithHost() {
   });
   cachedLocalProxy = defRes?.localProxy || null;
   containerUsernames = {};
+  failedContainers.clear();
 
   for (const [key, route] of Object.entries(prefs.containerRoutes || {})) {
     if (!route) continue;
@@ -213,8 +222,13 @@ async function syncAllRoutesWithHost() {
       });
       if (cRes?.localProxy?.username) {
         containerUsernames[key] = cRes.localProxy.username;
+      } else if (route.enabled) {
+        failedContainers.add(key);
       }
     } catch (err) {
+      if (route.enabled) {
+        failedContainers.add(key);
+      }
       console.warn(`Failed to sync container route ${key}:`, err);
     }
   }
@@ -226,8 +240,16 @@ async function syncAllRoutesWithHost() {
 function isLocalhostUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
-    const h = u.hostname.toLowerCase();
-    return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    if (!h) return false;
+    if (h === "localhost" || h.endsWith(".localhost")) return true;
+    if (h === "::1" || h === "::" || h === "0:0:0:0:0:0:0:1" || h === "0:0:0:0:0:0:0:0") return true;
+    if (/^127(?:\.\d{1,3}){3}$/.test(h)) return true;
+    if (/^0(?:\.\d{1,3}){3}$/.test(h)) return true;
+    if (/^::ffff:127(?:\.\d{1,3}){3}$/.test(h)) return true;
+    if (/^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(h)) return true;
+    if (/^::ffff:0(?:\.0){3}$/.test(h) || h === "::ffff:0:0") return true;
+    return false;
   } catch {
     return false;
   }
@@ -239,11 +261,8 @@ browser.proxy.onRequest.addListener(
       try {
         await initPromise;
       } catch {
-        // fail open below
+        // handled below
       }
-    }
-    if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
-      return { type: "direct" };
     }
     if (isLocalhostUrl(details.url)) {
       return { type: "direct" };
@@ -257,7 +276,19 @@ browser.proxy.onRequest.addListener(
       if (!containerRoute.enabled) {
         return { type: "direct" };
       }
-      const user = containerUsernames[cookieStoreId] || cachedLocalProxy.username;
+      if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
+        return cachedPrefs.failClosed ? { cancel: true } : { type: "direct" };
+      }
+      const user = containerUsernames[cookieStoreId];
+      if (!user) {
+        // Never leak isolated container traffic through the default proxy route.
+        const now = Date.now();
+        if (now - lastContainerResyncAt >= 5000) {
+          lastContainerResyncAt = now;
+          void syncAllRoutesWithHost().catch(() => {});
+        }
+        return { cancel: true };
+      }
       return {
         type: "socks",
         host: cachedLocalProxy.host || "127.0.0.1",
@@ -270,6 +301,9 @@ browser.proxy.onRequest.addListener(
 
     if (!cachedPrefs.enabled) {
       return { type: "direct" };
+    }
+    if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
+      return cachedPrefs.failClosed ? { cancel: true } : { type: "direct" };
     }
 
     return {
@@ -347,6 +381,11 @@ browser.runtime.onMessage.addListener((msg) => {
             });
             if (routeRes?.localProxy?.username) {
               containerUsernames[routeKey] = routeRes.localProxy.username;
+              failedContainers.delete(routeKey);
+            } else if (merged.enabled) {
+              failedContainers.add(routeKey);
+            } else {
+              failedContainers.delete(routeKey);
             }
             if (!hasAnyEnabledRoute(nextPrefs)) {
               disconnectPortSilently();
@@ -390,6 +429,7 @@ browser.runtime.onMessage.addListener((msg) => {
           const containerRoutes = { ...prefs.containerRoutes };
           delete containerRoutes[routeKey];
           delete containerUsernames[routeKey];
+          failedContainers.delete(routeKey);
           const nextPrefs = await savePrefs({ containerRoutes });
           if (hostConnected) {
             await sendNative("clearContainerRoute", { routeKey });

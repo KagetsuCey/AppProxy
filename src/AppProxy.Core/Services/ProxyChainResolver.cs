@@ -175,4 +175,52 @@ public static class ProxyChainResolver
 
         return true;
     }
+
+    /// <summary>
+    /// Returns true if the leaf node or any resolved upstream hop requires Xray-core.
+    /// </summary>
+    public static bool RequiresXrayCore(ProxyProfile leaf, IReadOnlyList<ProxyProfile>? upstreamHops)
+    {
+        ArgumentNullException.ThrowIfNull(leaf);
+        if (leaf.RequiresXrayCore)
+        {
+            return true;
+        }
+
+        if (upstreamHops is { Count: > 0 })
+        {
+            for (int i = 0; i < upstreamHops.Count; i++)
+            {
+                if (upstreamHops[i].RequiresXrayCore)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves the full upstream chain for <paramref name="leaf"/> and returns true if any hop requires Xray-core.
+    /// </summary>
+    public static bool ChainRequiresXray(ProxyProfile leaf, IReadOnlyDictionary<Guid, ProxyProfile>? allProxies)
+    {
+        ArgumentNullException.ThrowIfNull(leaf);
+        if (leaf.RequiresXrayCore)
+        {
+            return true;
+        }
+
+        IReadOnlyList<ProxyProfile> chain = ResolveUpstreamChain(leaf, allProxies, out _);
+        for (int i = 0; i < chain.Count; i++)
+        {
+            if (chain[i].RequiresXrayCore)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -348,13 +348,21 @@ public sealed class NativeMessagingHostRunner : IDisposable
         {
             if (enabled && proxyId.HasValue)
             {
-                ProxyProfile? proxy = _config.Proxies.FirstOrDefault(p => p.Id == proxyId.Value)
+                IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
+                ProxyProfile? proxy = lookup.GetValueOrDefault(proxyId.Value)
                     ?? throw new InvalidOperationException("Selected proxy node no longer exists in AppProxy config.");
-                if (proxy.RequiresXrayCore && XrayCoreManager.ResolveXrayPath(_config.XrayCorePath, _baseDir) is null)
+                _ = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out string? chainError);
+                if (!string.IsNullOrEmpty(chainError))
+                {
+                    throw new InvalidOperationException(chainError);
+                }
+
+                if (ProxyChainResolver.ChainRequiresXray(proxy, lookup) &&
+                    XrayCoreManager.ResolveXrayPath(_config.XrayCorePath, _baseDir) is null)
                 {
                     throw new InvalidOperationException(AppLocalization.T(
-                        "所选节点依赖 Xray-core，请先在 AppProxy 设置页配置或下载 xray.exe。",
-                        "Selected node requires Xray-core. Configure or download xray.exe in AppProxy Settings first."));
+                        "所选节点或其前置链路依赖 Xray-core，请先在 AppProxy 设置页配置或下载 xray.exe。",
+                        "Selected node or its upstream chain requires Xray-core. Configure or download xray.exe in AppProxy Settings first."));
                 }
             }
 
@@ -556,9 +564,34 @@ public sealed class NativeMessagingHostRunner : IDisposable
 
     private BrowserProxyRoute BuildServerRoute(NativeRouteState state)
     {
-        ProxyProfile? proxy = state.Enabled && state.ProxyId.HasValue
-            ? _config.Proxies.FirstOrDefault(p => p.Id == state.ProxyId.Value)?.Clone()
-            : null;
+        IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
+        ProxyProfile? proxy = null;
+        IReadOnlyList<ProxyProfile>? failoverCandidates = null;
+        IReadOnlyList<ProxyProfile>? upstreamHops = null;
+        Dictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsById = null;
+
+        if (state.Enabled && state.ProxyId.HasValue && lookup.TryGetValue(state.ProxyId.Value, out ProxyProfile? found))
+        {
+            proxy = found.Clone();
+            IReadOnlyList<ProxyProfile> candidates = ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
+            failoverCandidates = candidates.Select(p => p.Clone()).ToList();
+
+            upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
+            foreach (ProxyProfile candidate in candidates)
+            {
+                IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(candidate, lookup, out _);
+                if (chain.Count > 1)
+                {
+                    upstreamChainsById[candidate.Id] = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                }
+            }
+
+            if (upstreamChainsById.TryGetValue(proxy.Id, out IReadOnlyList<ProxyProfile>? primaryHops))
+            {
+                upstreamHops = primaryHops;
+            }
+        }
+
         bool bypassLan = state.BypassLan;
         bool bypassCn = state.Enabled && state.BypassCn;
         TrafficRouter router = TrafficRouter.Create(
@@ -577,7 +610,11 @@ public sealed class NativeMessagingHostRunner : IDisposable
             _config.BypassGlobalTun,
             _config.BypassGlobalTun,
             preferredNic,
-            ResolveXrayTransportAsync);
+            ResolveXrayTransportAsync,
+            UpstreamHops: upstreamHops,
+            FailoverCandidates: failoverCandidates,
+            FailoverTimeoutSeconds: proxy?.FailoverTimeoutSeconds ?? 5,
+            UpstreamChainsByProxyId: upstreamChainsById);
     }
 
     private async Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)> ResolveXrayTransportAsync(
@@ -605,8 +642,14 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 ? null
                 : cfg.PreferredOutboundInterface;
 
+            IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(cfg.Proxies);
+            IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out _);
+            IReadOnlyList<ProxyProfile>? upstreamHops = chain.Count > 1
+                ? chain.Take(chain.Count - 1).ToList()
+                : null;
+
             XraySidecarSession session = await XraySidecarSession.StartSingleAsync(
-                xrayExe, proxy, cfg.BypassGlobalTun, preferredNic, ct);
+                xrayExe, proxy, cfg.BypassGlobalTun, preferredNic, ct, enableUdp: false, upstreamHops: upstreamHops);
             _xraySidecars[proxy.Id] = session;
             return (session.PrimaryLocalSocksProfile, false);
         }
@@ -635,10 +678,23 @@ public sealed class NativeMessagingHostRunner : IDisposable
 
     private async Task CleanupUnusedXraySidecarsAsync()
     {
-        var activeIds = _routeStates.Values
-            .Where(s => s.Enabled && s.ProxyId.HasValue)
-            .Select(s => s.ProxyId!.Value)
-            .ToHashSet();
+        IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
+        var activeIds = new HashSet<Guid>();
+        foreach (NativeRouteState route in _routeStates.Values)
+        {
+            if (!route.Enabled || !route.ProxyId.HasValue) continue;
+            if (lookup.TryGetValue(route.ProxyId.Value, out ProxyProfile? found))
+            {
+                foreach (ProxyProfile candidate in ProxyChainResolver.ResolveFailoverCandidates(found, lookup))
+                {
+                    activeIds.Add(candidate.Id);
+                }
+            }
+            else
+            {
+                activeIds.Add(route.ProxyId.Value);
+            }
+        }
 
         await _xrayLock.WaitAsync();
         try
@@ -1159,6 +1215,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
     private object BuildStateSnapshot()
     {
         bool xrayAvailable = XrayCoreManager.ResolveXrayPath(_config.XrayCorePath, _baseDir) is not null;
+        IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
         var sanitizedProxies = _config.Proxies.Select(p => new
         {
             id = p.Id.ToString("D"),
@@ -1166,7 +1223,9 @@ public sealed class NativeMessagingHostRunner : IDisposable
             group = p.GroupName ?? string.Empty,
             protocol = p.ProtocolDisplay,
             endpoint = p.EndpointDisplay,
-            requiresXray = p.RequiresXrayCore,
+            requiresXray = ProxyChainResolver.ChainRequiresXray(p, lookup),
+            hasChain = p.UpstreamProxyId.HasValue && lookup.ContainsKey(p.UpstreamProxyId.Value),
+            hasFailover = p.FailoverProxyId.HasValue && lookup.ContainsKey(p.FailoverProxyId.Value),
             latencyMs = p.LastLatencyMs,
             exitIp = p.ExitIp ?? string.Empty,
             exitCountryCode = p.ExitCountryCode ?? string.Empty,

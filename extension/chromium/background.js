@@ -1,6 +1,18 @@
 const HOST_NAME = "com.appproxy.host";
 const KEEPALIVE_ALARM = "appproxy-keepalive";
 const REQUEST_TIMEOUT_MS = 35000;
+const BYPASS_LIST = [
+  "<local>",
+  "localhost",
+  "*.localhost",
+  "127.0.0.0/8",
+  "0.0.0.0/8",
+  "[::1]",
+  "[::]",
+  "::1/128",
+  "::/128",
+  "::ffff:127.0.0.0/104"
+];
 
 const DEFAULT_PREFS = {
   enabled: false,
@@ -8,6 +20,7 @@ const DEFAULT_PREFS = {
   bypassCn: false,
   bypassLan: true,
   webrtcProtect: true,
+  failClosed: false,
   lang: "auto"
 };
 
@@ -22,7 +35,16 @@ const authRetries = new Map();
 let cachedLocalProxy = null;
 let cachedEnabled = false;
 let initPromise = null;
-const sessionStore = chrome.storage.session || chrome.storage.local;
+const memorySessionMap = new Map();
+const sessionStore = chrome.storage.session || {
+  get: async (key) => (memorySessionMap.has(key) ? { [key]: memorySessionMap.get(key) } : {}),
+  set: async (obj) => {
+    for (const [k, v] of Object.entries(obj)) memorySessionMap.set(k, v);
+  },
+  remove: async (key) => {
+    memorySessionMap.delete(key);
+  }
+};
 
 async function getPrefs() {
   const data = await chrome.storage.local.get("prefs");
@@ -117,13 +139,33 @@ async function applyBrowserProxy(enabled, localProxy) {
           host: localProxy.host || "127.0.0.1",
           port: Number(localProxy.port)
         },
-        bypassList: ["<local>", "localhost", "127.0.0.1", "[::1]"]
+        bypassList: BYPASS_LIST
       }
     },
     scope: "regular"
   });
   chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
   updateBadge("on");
+}
+
+async function applyFailClosedBlackhole() {
+  cachedEnabled = false;
+  await chrome.proxy.settings.set({
+    value: {
+      mode: "fixed_servers",
+      rules: {
+        singleProxy: {
+          scheme: "http",
+          host: "127.0.0.1",
+          port: 9
+        },
+        bypassList: BYPASS_LIST
+      }
+    },
+    scope: "regular"
+  });
+  chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+  updateBadge("error");
 }
 
 function rejectAllPending(reason) {
@@ -170,9 +212,13 @@ function ensurePort() {
     lastHostError = errText;
     await setSessionState(false, null);
 
-    // Fail-open so browser traffic isn't stuck on a dead loopback port.
     try {
-      await applyBrowserProxy(false, null);
+      const prefs = await getPrefs();
+      if (prefs.enabled && prefs.failClosed) {
+        await applyFailClosedBlackhole();
+      } else {
+        await applyBrowserProxy(false, null);
+      }
     } catch {
       // ignore
     }
@@ -313,9 +359,25 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     return;
   }
   try {
-    await sendNative("ping");
+    if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
+      await syncRouteWithHost(prefs);
+      return;
+    }
+    const pingRes = await sendNative("ping");
+    if (pingRes?.localProxy?.port && Number(pingRes.localProxy.port) !== Number(cachedLocalProxy.port)) {
+      await syncRouteWithHost(prefs);
+    }
   } catch {
-    // Reconnect happens automatically on next command or popup open.
+    try {
+      if (prefs.failClosed) {
+        await applyFailClosedBlackhole();
+      } else {
+        await applyBrowserProxy(false, null);
+      }
+    } catch {
+      // ignore
+    }
+    updateBadge("error");
   }
 });
 
@@ -360,6 +422,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         ) {
           const routeRes = await syncRouteWithHost(nextPrefs);
           return { ok: true, prefs: nextPrefs, routeRes };
+        }
+        if ("failClosed" in (msg.partial || {}) && nextPrefs.enabled && !hostConnected) {
+          if (nextPrefs.failClosed) {
+            await applyFailClosedBlackhole();
+          } else {
+            await applyBrowserProxy(false, null);
+          }
         }
         return { ok: true, prefs: nextPrefs };
       }
@@ -442,6 +511,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 function initialize() {
   if (initPromise) return initPromise;
   initPromise = (async () => {
+    chrome.storage.local.remove("proxySession").catch(() => {});
     const prefs = await getPrefs();
     await applyWebRtcPolicy(prefs.webrtcProtect);
     if (prefs.enabled) {
@@ -449,7 +519,11 @@ function initialize() {
         await syncRouteWithHost(prefs);
       } catch {
         await setSessionState(false, null);
-        await applyBrowserProxy(false, null);
+        if (prefs.failClosed) {
+          await applyFailClosedBlackhole();
+        } else {
+          await applyBrowserProxy(false, null);
+        }
         updateBadge("error");
       }
     } else {

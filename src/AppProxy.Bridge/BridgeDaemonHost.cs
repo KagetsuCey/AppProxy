@@ -334,7 +334,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         var xrayChains = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
         foreach (var (leaf, upstream) in flattened)
         {
-            if (leaf.RequiresXrayCore)
+            if (ProxyChainResolver.RequiresXrayCore(leaf, upstream))
             {
                 xrayLeaves.Add(leaf);
                 if (upstream.Count > 0)
@@ -350,7 +350,10 @@ internal sealed class BridgeDaemonHost : IDisposable
             string? xrayExe = XrayCoreManager.ResolveXrayPath(xrayPathOverride ?? _request.XrayCorePath);
             if (xrayExe is null)
             {
-                string protoName = xrayLeaves[0].ProtocolDisplay;
+                ProxyProfile firstXrayHop = flattened
+                    .SelectMany(f => f.UpstreamHops.Append(f.Leaf))
+                    .FirstOrDefault(h => h.RequiresXrayCore) ?? xrayLeaves[0];
+                string protoName = firstXrayHop.ProtocolDisplay;
                 return new PreparedTransport(
                     false,
                     AppLocalization.T(
@@ -409,7 +412,8 @@ internal sealed class BridgeDaemonHost : IDisposable
             bool hopBypassTun;
             string? hopProtoOverride = null;
 
-            if (leaf.RequiresXrayCore)
+            bool candidateRequiresXray = ProxyChainResolver.RequiresXrayCore(leaf, upstream);
+            if (candidateRequiresXray)
             {
                 hopTransport = newSidecar!.GetLocalSocksProfile(leaf.Id) ?? newSidecar.PrimaryLocalSocksProfile;
                 hops = [hopTransport];
@@ -421,9 +425,7 @@ internal sealed class BridgeDaemonHost : IDisposable
             else
             {
                 hopTransport = leaf;
-                hops = upstream.Count > 0 && upstream.All(h => !h.RequiresXrayCore)
-                    ? [.. upstream, leaf]
-                    : [leaf];
+                hops = upstream.Count > 0 ? [.. upstream, leaf] : [leaf];
                 hopBypassTun = _effectiveBypassTun;
             }
 

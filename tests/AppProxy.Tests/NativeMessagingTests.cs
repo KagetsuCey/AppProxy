@@ -1029,6 +1029,464 @@ public class NativeMessagingTests
     }
 
     [Fact]
+    public async Task BrowserProxyServer_RejectsUnspecifiedAddressOnAnyPort()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var server = new BrowserProxyServer();
+        string validAuth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+        int otherPort = server.Port == 65530 ? 65531 : server.Port + 1;
+
+        foreach (string target in new[] { $"0.0.0.0:{otherPort}", $"[::]:{otherPort}" })
+        {
+            using var c = new TcpClient();
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {validAuth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("403 Forbidden", hdr, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, server.GetStats().RejectedCount);
+        Assert.All(server.GetStats().RecentRequests, r => Assert.Equal("UnspecifiedAddressBlocked", r.Reason));
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_BlocksDnsRebindingToLoopbackAndUnspecified()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var directRouter = TrafficRouter.CreateFromData(bypassLan: false, bypassCn: false, [], cnData: null);
+        using var server = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: null,
+            Router: directRouter,
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null));
+        string validAuth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+
+        foreach (IPAddress rebindIp in new[] { IPAddress.Loopback, IPAddress.Any, IPAddress.IPv6Loopback })
+        {
+            server.DnsResolverOverride = (_, _) => Task.FromResult(new[] { rebindIp });
+
+            // HTTP CONNECT
+            using (var c = new TcpClient())
+            {
+                await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+                using NetworkStream ns = c.GetStream();
+                await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"CONNECT rebind.attacker.test:8080 HTTP/1.1\r\nHost: rebind.attacker.test:8080\r\nProxy-Authorization: Basic {validAuth}\r\n\r\n"), cts.Token);
+                string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+                Assert.Contains("403 Forbidden", hdr, StringComparison.Ordinal);
+            }
+
+            // SOCKS5 DOMAIN CONNECT
+            using (var c = new TcpClient())
+            {
+                await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+                using NetworkStream ns = c.GetStream();
+                byte[] authRep = await Socks5AuthenticateAsync(ns, server.FormatUsername(), server.Password, cts.Token);
+                Assert.Equal(0x00, authRep[1]);
+                byte rep = await Socks5ConnectDomainAsync(ns, "rebind.attacker.test", 8080, cts.Token);
+                Assert.Equal(0x02, rep);
+            }
+        }
+
+        Assert.Contains(server.GetStats().RecentRequests, r => r.Reason == "DnsRebindingBlocked");
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_MixedChain_DoesNotSilentlyDropXrayUpstream()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+
+        using var mockXrayListener = new TcpListener(IPAddress.Loopback, 0);
+        mockXrayListener.Start();
+        int mockXrayPort = ((IPEndPoint)mockXrayListener.LocalEndpoint).Port;
+        int mockXrayHits = 0;
+
+        Task serveMockXray = Task.Run(async () =>
+        {
+            using TcpClient c = await mockXrayListener.AcceptTcpClientAsync(cts.Token);
+            Interlocked.Increment(ref mockXrayHits);
+            using NetworkStream s = c.GetStream();
+            await ServeMinimalSocks5OnceAsync(s, cts.Token);
+        }, cts.Token);
+
+        Task serveEcho = Task.Run(async () =>
+        {
+            using TcpClient c = await echoListener.AcceptTcpClientAsync(cts.Token);
+            using NetworkStream s = c.GetStream();
+            byte[] buf = new byte[32];
+            int n = await s.ReadAsync(buf, cts.Token);
+            await s.WriteAsync(buf.AsMemory(0, n), cts.Token);
+        }, cts.Token);
+
+        var xrayUpstream = new ProxyProfile
+        {
+            Name = "XrayEntry",
+            Protocol = ProxyProtocol.Vless,
+            Host = "entry.invalid",
+            Port = 443,
+            Vless = new VlessSettings
+            {
+                Uuid = "11111111-2222-3333-4444-555555555555",
+                Security = "reality",
+                Sni = "www.microsoft.com",
+                PublicKey = "testkey1234567890"
+            }
+        };
+        int unusedLeafPort = GetUnusedLoopbackPort();
+        var nativeLeaf = new ProxyProfile
+        {
+            Name = "NativeLeaf",
+            Protocol = ProxyProtocol.Socks5,
+            Host = "127.0.0.1",
+            Port = unusedLeafPort,
+            UpstreamProxyId = xrayUpstream.Id
+        };
+
+        var router = TrafficRouter.CreateFromData(bypassLan: false, bypassCn: false, [], cnData: null);
+        int resolverCalled = 0;
+
+        // 1. With XrayTransportResolver provided, mixed chain routes through resolver instead of dialing dead leaf directly.
+        using (var serverWithResolver = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: nativeLeaf,
+            Router: router,
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null,
+            XrayTransportResolver: (p, _) =>
+            {
+                Interlocked.Increment(ref resolverCalled);
+                Assert.Equal(nativeLeaf.Id, p.Id);
+                return Task.FromResult((new ProxyProfile
+                {
+                    Protocol = ProxyProtocol.Socks5,
+                    Host = "127.0.0.1",
+                    Port = mockXrayPort
+                }, false));
+            },
+            UpstreamHops: [xrayUpstream])))
+        {
+            string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{serverWithResolver.FormatUsername()}:{serverWithResolver.Password}"));
+            using var c = new TcpClient();
+            await c.ConnectAsync(IPAddress.Loopback, serverWithResolver.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+
+            byte[] msg = Encoding.ASCII.GetBytes("MIX_OK");
+            await ns.WriteAsync(msg, cts.Token);
+            byte[] resp = new byte[msg.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("MIX_OK", Encoding.ASCII.GetString(resp));
+        }
+
+        Assert.Equal(1, resolverCalled);
+        Assert.Equal(1, mockXrayHits);
+        await Task.WhenAll(serveMockXray, serveEcho);
+
+        // 2. Without XrayTransportResolver, must fail (502) instead of silently dialing nativeLeaf directly.
+        using var serverNoResolver = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: nativeLeaf,
+            Router: router,
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null,
+            XrayTransportResolver: null,
+            UpstreamHops: [xrayUpstream]));
+        string auth2 = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{serverNoResolver.FormatUsername()}:{serverNoResolver.Password}"));
+        using var c2 = new TcpClient();
+        await c2.ConnectAsync(IPAddress.Loopback, serverNoResolver.Port, cts.Token);
+        using NetworkStream ns2 = c2.GetStream();
+        await ns2.WriteAsync(Encoding.ASCII.GetBytes(
+            $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth2}\r\n\r\n"), cts.Token);
+        string hdr2 = await ReadUntilDoubleCrlfAsync(ns2, cts.Token);
+        Assert.Contains("502 Bad Gateway", hdr2, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NativeMessagingHost_SetRoute_UsesProxyChainAndFailover()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmChain_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+            echoListener.Start();
+            int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+
+            using var hop1Listener = new TcpListener(IPAddress.Loopback, 0);
+            hop1Listener.Start();
+            int hop1Port = ((IPEndPoint)hop1Listener.LocalEndpoint).Port;
+            int hop1Hits = 0;
+
+            using var hop2Listener = new TcpListener(IPAddress.Loopback, 0);
+            hop2Listener.Start();
+            int hop2Port = ((IPEndPoint)hop2Listener.LocalEndpoint).Port;
+            int hop2Hits = 0;
+
+            Task serveEcho = Task.Run(async () =>
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    using TcpClient c = await echoListener.AcceptTcpClientAsync(cts.Token);
+                    using NetworkStream s = c.GetStream();
+                    byte[] buf = new byte[64];
+                    int n = await s.ReadAsync(buf, cts.Token);
+                    await s.WriteAsync(buf.AsMemory(0, n), cts.Token);
+                }
+            }, cts.Token);
+
+            Task serveHop1 = Task.Run(async () =>
+            {
+                using TcpClient c = await hop1Listener.AcceptTcpClientAsync(cts.Token);
+                Interlocked.Increment(ref hop1Hits);
+                using NetworkStream s = c.GetStream();
+                await ServeMinimalSocks5OnceAsync(s, cts.Token);
+            }, cts.Token);
+
+            Task serveHop2 = Task.Run(async () =>
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    using TcpClient c = await hop2Listener.AcceptTcpClientAsync(cts.Token);
+                    Interlocked.Increment(ref hop2Hits);
+                    using NetworkStream s = c.GetStream();
+                    await ServeMinimalSocks5OnceAsync(s, cts.Token);
+                }
+            }, cts.Token);
+
+            var entry = new ProxyProfile { Name = "Entry", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = hop1Port };
+            var exit = new ProxyProfile { Name = "Exit", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = hop2Port, UpstreamProxyId = entry.Id };
+            var deadPrimary = new ProxyProfile
+            {
+                Name = "DeadPrimary",
+                Protocol = ProxyProtocol.Socks5,
+                Host = "127.0.0.1",
+                Port = GetUnusedLoopbackPort(),
+                FailoverTimeoutSeconds = 1
+            };
+            // Separate direct backup so failover test hits hop2 directly without requiring hop1 a second time.
+            var healthyBackup = new ProxyProfile { Name = "Backup", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = hop2Port };
+            deadPrimary.FailoverProxyId = healthyBackup.Id;
+
+            var cfgService = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            cfgService.Save(new AppConfig
+            {
+                BypassGlobalTun = false,
+                Proxies = [entry, exit, deadPrimary, healthyBackup]
+            });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+
+            // 1. Two-hop chain via setRoute
+            string chainRespJson = await host.HandleMessageJsonAsync(
+                JsonSerializer.Serialize(new { id = "1", type = "setRoute", routeKey = "default", enabled = true, proxyId = exit.Id.ToString("D"), bypassCn = false, bypassLan = false }),
+                cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(chainRespJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean(), chainRespJson);
+                JsonElement lp = doc.RootElement.GetProperty("data").GetProperty("localProxy");
+                int proxyPort = lp.GetProperty("port").GetInt32();
+                string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{lp.GetProperty("username").GetString()}:{lp.GetProperty("password").GetString()}"));
+
+                using var c = new TcpClient();
+                await c.ConnectAsync(IPAddress.Loopback, proxyPort, cts.Token);
+                using NetworkStream ns = c.GetStream();
+                await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+                string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+                Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+
+                byte[] payload = Encoding.ASCII.GetBytes("NM_CHAIN_OK");
+                await ns.WriteAsync(payload, cts.Token);
+                byte[] echo = new byte[payload.Length];
+                await TestProcessHelper.ReadExactAsync(ns, echo, cts.Token);
+                Assert.Equal("NM_CHAIN_OK", Encoding.ASCII.GetString(echo));
+            }
+            Assert.Equal(1, hop1Hits);
+            Assert.Equal(1, hop2Hits);
+
+            // 2. Failover from dead primary -> healthy backup
+            string foRespJson = await host.HandleMessageJsonAsync(
+                JsonSerializer.Serialize(new { id = "2", type = "setRoute", routeKey = "default", enabled = true, proxyId = deadPrimary.Id.ToString("D"), bypassCn = false, bypassLan = false }),
+                cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(foRespJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean(), foRespJson);
+                JsonElement lp = doc.RootElement.GetProperty("data").GetProperty("localProxy");
+                int proxyPort = lp.GetProperty("port").GetInt32();
+                string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{lp.GetProperty("username").GetString()}:{lp.GetProperty("password").GetString()}"));
+
+                using var c = new TcpClient();
+                await c.ConnectAsync(IPAddress.Loopback, proxyPort, cts.Token);
+                using NetworkStream ns = c.GetStream();
+                await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+                string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+                Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+
+                byte[] payload = Encoding.ASCII.GetBytes("NM_FO_OK");
+                await ns.WriteAsync(payload, cts.Token);
+                byte[] echo = new byte[payload.Length];
+                await TestProcessHelper.ReadExactAsync(ns, echo, cts.Token);
+                Assert.Equal("NM_FO_OK", Encoding.ASCII.GetString(echo));
+            }
+            Assert.Equal(2, hop2Hits);
+
+            await Task.WhenAll(serveHop1, serveHop2, serveEcho);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task NativeMessagingHost_SetRoute_RejectsXrayUpstreamChainWhenXrayMissing()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmXray_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var xrayUpstream = new ProxyProfile
+            {
+                Name = "XrayEntry",
+                Protocol = ProxyProtocol.Vless,
+                Host = "entry.example.com",
+                Port = 443,
+                Vless = new VlessSettings
+                {
+                    Uuid = "11111111-2222-3333-4444-555555555555",
+                    Security = "reality",
+                    Sni = "www.microsoft.com",
+                    PublicKey = "testkey1234567890"
+                }
+            };
+            var nativeLeaf = new ProxyProfile
+            {
+                Name = "NativeLeaf",
+                Protocol = ProxyProtocol.Socks5,
+                Host = "127.0.0.1",
+                Port = 1080,
+                UpstreamProxyId = xrayUpstream.Id
+            };
+
+            var cfgService = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            cfgService.Save(new AppConfig
+            {
+                XrayCorePath = string.Empty,
+                Proxies = [xrayUpstream, nativeLeaf]
+            });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+
+            string stateJson = await host.HandleMessageJsonAsync("""{"id":"1","type":"getState"}""", cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(stateJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean(), stateJson);
+                JsonElement leafJson = doc.RootElement.GetProperty("data").GetProperty("proxies")
+                    .EnumerateArray()
+                    .First(p => p.GetProperty("id").GetString() == nativeLeaf.Id.ToString("D"));
+                Assert.True(leafJson.GetProperty("requiresXray").GetBoolean());
+                Assert.True(leafJson.GetProperty("hasChain").GetBoolean());
+                Assert.False(leafJson.GetProperty("hasFailover").GetBoolean());
+            }
+
+            string setRouteJson = await host.HandleMessageJsonAsync(
+                JsonSerializer.Serialize(new { id = "2", type = "setRoute", routeKey = "default", enabled = true, proxyId = nativeLeaf.Id.ToString("D") }),
+                cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(setRouteJson))
+            {
+                Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Contains("Xray", doc.RootElement.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static int GetUnusedLoopbackPort()
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        int port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        return port;
+    }
+
+    private static async Task ServeMinimalSocks5OnceAsync(NetworkStream s, CancellationToken ct)
+    {
+        byte[] greet = new byte[2];
+        await TestProcessHelper.ReadExactAsync(s, greet, ct);
+        byte[] methods = new byte[greet[1]];
+        await TestProcessHelper.ReadExactAsync(s, methods, ct);
+        await s.WriteAsync(new byte[] { 0x05, 0x00 }, ct);
+
+        byte[] req = new byte[4];
+        await TestProcessHelper.ReadExactAsync(s, req, ct);
+        string host;
+        if (req[3] == 0x01)
+        {
+            byte[] ip = new byte[4];
+            await TestProcessHelper.ReadExactAsync(s, ip, ct);
+            host = new IPAddress(ip).ToString();
+        }
+        else if (req[3] == 0x03)
+        {
+            byte[] lenBuf = new byte[1];
+            await TestProcessHelper.ReadExactAsync(s, lenBuf, ct);
+            byte[] dom = new byte[lenBuf[0]];
+            await TestProcessHelper.ReadExactAsync(s, dom, ct);
+            host = Encoding.ASCII.GetString(dom);
+        }
+        else
+        {
+            byte[] ip6 = new byte[16];
+            await TestProcessHelper.ReadExactAsync(s, ip6, ct);
+            host = new IPAddress(ip6).ToString();
+        }
+
+        byte[] portBuf = new byte[2];
+        await TestProcessHelper.ReadExactAsync(s, portBuf, ct);
+        int port = BinaryPrimitives.ReadUInt16BigEndian(portBuf);
+
+        using var remote = new TcpClient();
+        await remote.ConnectAsync(host, port, ct);
+        await s.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0 }, ct);
+        using NetworkStream rs = remote.GetStream();
+        await Task.WhenAny(s.CopyToAsync(rs, ct), rs.CopyToAsync(s, ct));
+    }
+
+    private static async Task<byte> Socks5ConnectDomainAsync(Stream stream, string domain, int port, CancellationToken ct)
+    {
+        byte[] d = Encoding.ASCII.GetBytes(domain);
+        byte[] req = new byte[4 + 1 + d.Length + 2];
+        req[0] = 0x05;
+        req[1] = 0x01;
+        req[2] = 0x00;
+        req[3] = 0x03;
+        req[4] = (byte)d.Length;
+        d.CopyTo(req, 5);
+        BinaryPrimitives.WriteUInt16BigEndian(req.AsSpan(5 + d.Length, 2), (ushort)port);
+        await stream.WriteAsync(req, ct);
+
+        byte[] rep = new byte[10];
+        await TestProcessHelper.ReadExactAsync(stream, rep, ct);
+        return rep[1];
+    }
+
+    [Fact]
     public Task MainViewModel_SharedProxy_SyncWritesBackGeneratedCredentials() =>
         WpfTestHost.WithViewModelAsync((vm, cfgService) =>
         {

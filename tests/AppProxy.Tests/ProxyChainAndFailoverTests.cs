@@ -89,6 +89,56 @@ public class ProxyChainAndFailoverTests
     }
 
     [Fact]
+    public void XrayConfigBuilder_MixedChain_XrayUpstreamWithNativeSocks5Leaf_GeneratesDialerProxyOutbound()
+    {
+        var upstreamVless = new ProxyProfile
+        {
+            Name = "UpstreamVless",
+            Protocol = ProxyProtocol.Vless,
+            Host = "entry.example.com",
+            Port = 443,
+            Vless = new VlessSettings
+            {
+                Uuid = "11111111-2222-3333-4444-555555555555",
+                Security = "reality",
+                Sni = "www.microsoft.com",
+                PublicKey = "testkey1234567890"
+            }
+        };
+        var leafSocks = new ProxyProfile
+        {
+            Name = "ExitSocks",
+            Protocol = ProxyProtocol.Socks5,
+            Host = "exit.example.com",
+            Port = 1080,
+            Username = "u1",
+            Password = "p1",
+            UpstreamProxyId = upstreamVless.Id
+        };
+
+        var lookup = ProxyChainResolver.BuildLookup([upstreamVless, leafSocks]);
+        Assert.True(ProxyChainResolver.ChainRequiresXray(leafSocks, lookup));
+        Assert.True(ProxyChainResolver.RequiresXrayCore(leafSocks, [upstreamVless]));
+
+        var mapping = new XrayInboundMapping(19011, "socks-in-0", "xray-out-0", leafSocks, [upstreamVless]);
+        string json = XrayConfigBuilder.BuildMultiProxyConfigJson([mapping], "lu", "lp", physicalDialerPort: 19012);
+        JsonNode root = JsonNode.Parse(json)!;
+        JsonArray outbounds = root["outbounds"]!.AsArray();
+
+        JsonNode hopNode = outbounds.First(o => o!["tag"]!.GetValue<string>() == "xray-out-0-hop-0")!;
+        Assert.Equal("vless", hopNode["protocol"]!.GetValue<string>());
+        Assert.Equal("physical-direct", hopNode["streamSettings"]!["sockopt"]!["dialerProxy"]!.GetValue<string>());
+
+        JsonNode leafNode = outbounds.First(o => o!["tag"]!.GetValue<string>() == "xray-out-0")!;
+        Assert.Equal("socks", leafNode["protocol"]!.GetValue<string>());
+        Assert.Equal("xray-out-0-hop-0", leafNode["streamSettings"]!["sockopt"]!["dialerProxy"]!.GetValue<string>());
+
+        JsonNode rule = root["routing"]!["rules"]!.AsArray()[0]!;
+        Assert.Equal("socks-in-0", rule["inboundTag"]!.AsArray()[0]!.GetValue<string>());
+        Assert.Equal("xray-out-0", rule["outboundTag"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task ProxyTunnelConnector_TwoHopSocks5Chain_AndFailoverWithCooldown_WorkEndToEnd()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));

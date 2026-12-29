@@ -10,6 +10,8 @@ const I18N = {
     proxySub: "经由本地 Native Host 转发（支持 TUN 绕过与全协议）",
     bypassCn: "绕过国内 (CN)",
     webrtc: "WebRTC 防泄露",
+    failClosed: "断线阻断",
+    failClosedTip: "宿主断开时阻断浏览流量，防止真实 IP/DNS 静默直连泄露",
     search: "搜索节点名称、协议或地址...",
     allGroups: "全部",
     ungrouped: "未分组",
@@ -50,6 +52,8 @@ const I18N = {
     proxySub: "Tunnel via local Native Host (TUN bypass & Xray supported)",
     bypassCn: "Bypass CN",
     webrtc: "WebRTC Guard",
+    failClosed: "Fail-Closed",
+    failClosedTip: "Block traffic if Native Host disconnects to prevent direct IP/DNS leaks",
     search: "Search nodes, protocol, or endpoint...",
     allGroups: "All",
     ungrouped: "Ungrouped",
@@ -132,6 +136,8 @@ function applyStaticLabels() {
   $("lblProxySub").textContent = s.proxySub;
   $("lblBypassCn").textContent = s.bypassCn;
   $("lblWebrtc").textContent = s.webrtc;
+  $("lblFailClosed").textContent = s.failClosed;
+  $("lblFailClosedWrap").title = s.failClosedTip;
   $("searchInput").placeholder = s.search;
   $("updateRulesBtn").textContent = s.updateRules;
   $("langBtn").textContent = state.lang === "zh" ? "EN" : "中";
@@ -580,6 +586,7 @@ function renderAll() {
   $("proxyToggle").checked = Boolean(state.prefs.enabled);
   $("bypassCnToggle").checked = Boolean(state.prefs.bypassCn);
   $("webrtcToggle").checked = Boolean(state.prefs.webrtcProtect);
+  $("failClosedToggle").checked = Boolean(state.prefs.failClosed);
   $("footerMeta").textContent = t().rulesMeta(state.hostState?.cnRules);
   const proxies = state.hostState?.proxies || [];
   renderGroups(proxies);
@@ -636,6 +643,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("proxyToggle").addEventListener("change", (e) => updatePrefs({ enabled: e.target.checked }));
   $("bypassCnToggle").addEventListener("change", (e) => updatePrefs({ bypassCn: e.target.checked }));
   $("webrtcToggle").addEventListener("change", (e) => updatePrefs({ webrtcProtect: e.target.checked }));
+  $("failClosedToggle").addEventListener("change", (e) => updatePrefs({ failClosed: e.target.checked }));
   $("searchInput").addEventListener("input", (e) => {
     state.search = e.target.value || "";
     renderNodes();

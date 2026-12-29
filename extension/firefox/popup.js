@@ -14,6 +14,8 @@ const I18N = {
     containerSub: "当前 Firefox 容器独立代理与 Cookie 隔离",
     bypassCn: "绕过国内 (CN)",
     webrtc: "WebRTC 防泄露",
+    failClosed: "断线阻断",
+    failClosedTip: "宿主断开时阻断浏览流量，防止真实 IP/DNS 静默直连泄露",
     search: "搜索节点名称、协议或地址...",
     allGroups: "全部",
     ungrouped: "未分组",
@@ -58,6 +60,8 @@ const I18N = {
     containerSub: "Dedicated route for this Firefox Container",
     bypassCn: "Bypass CN",
     webrtc: "WebRTC Guard",
+    failClosed: "Fail-Closed",
+    failClosedTip: "Block traffic if Native Host disconnects to prevent direct IP/DNS leaks",
     search: "Search nodes, protocol, or endpoint...",
     allGroups: "All",
     ungrouped: "Ungrouped",
@@ -147,6 +151,8 @@ function applyStaticLabels() {
   $("lblProxySub").textContent = state.activeScope === "default" ? s.proxySub : s.containerSub;
   $("lblBypassCn").textContent = s.bypassCn;
   $("lblWebrtc").textContent = s.webrtc;
+  $("lblFailClosed").textContent = s.failClosed;
+  $("lblFailClosedWrap").title = s.failClosedTip;
   $("searchInput").placeholder = s.search;
   $("updateRulesBtn").textContent = s.updateRules;
   $("langBtn").textContent = state.lang === "zh" ? "EN" : "中";
@@ -615,6 +621,7 @@ function renderAll() {
   $("proxyToggle").checked = Boolean(scopeRoute.enabled);
   $("bypassCnToggle").checked = Boolean(scopeRoute.bypassCn);
   $("webrtcToggle").checked = Boolean(state.prefs.webrtcProtect);
+  $("failClosedToggle").checked = Boolean(state.prefs.failClosed);
   $("footerMeta").textContent = t().rulesMeta(state.hostState?.cnRules);
   const proxies = state.hostState?.proxies || [];
   renderGroups(proxies);
@@ -695,6 +702,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("proxyToggle").addEventListener("change", (e) => updateScopePrefs({ enabled: e.target.checked }));
   $("bypassCnToggle").addEventListener("change", (e) => updateScopePrefs({ bypassCn: e.target.checked }));
   $("webrtcToggle").addEventListener("change", (e) => updateGlobalPrefs({ webrtcProtect: e.target.checked }));
+  $("failClosedToggle").addEventListener("change", (e) => updateGlobalPrefs({ failClosed: e.target.checked }));
   $("searchInput").addEventListener("input", (e) => {
     state.search = e.target.value || "";
     renderNodes();
