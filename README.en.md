@@ -19,6 +19,7 @@ Windows Fluent WPF application-level proxy injection launcher. When launching an
   - **Apps & Multi-Account Browsers**: Drag-and-drop `.exe` / `.lnk`, card/compact virtualized views, pin/filter/sort, max instance limits, mandatory multi-account browser isolation, and UI-free desktop shortcuts.
   - **Proxies & Managed `xray-core`**: Subscription import/sync, batch import/export, grouping with 6 auto-group strategies, latency/exit-IP/UDP probing with progress and cancel; optional `xray.exe` configuration/download unlocks `VLESS` / `Trojan` / `VMess` / `Shadowsocks`.
   - **Monitor & Portable Data**: Active connection and event log filtering, pause refresh, context-menu copy / filter-by-process, window bounds persistence; all user data lives under app-relative `data\`.
+  - **Browser Extension Companion (`extension/`, Native Messaging)**: Zero-injection Chromium MV3 and Firefox MV3 (with Multi-Account Containers) extensions that launch `AppProxy.Bridge.exe --native-host` on demand to reuse nodes, `Bypass CN`, `xray-core`, and global TUN bypass (see [extension/README.md](extension/README.md)).
 
 ## Directory Structure
 
@@ -39,6 +40,7 @@ AppProxy.sln
 │   └── ROADMAP.md                # Future roadmap (browser extension companion, Bypass CN routing, etc.)
 ├── .github/workflows/            # GitHub Actions CI & automated release workflows
 ├── installer/AppProxy.iss        # Inno Setup 7 installer script
+├── extension/                    # Chromium / Firefox MV3 companion extensions (Native Messaging)
 ├── tests/AppProxy.Tests/         # xUnit unit, ABI contract, and UI/integration regression tests
 └── scripts/                      # generate_shared_layout.ps1 / build.bat / package.bat / package.ps1
 ```

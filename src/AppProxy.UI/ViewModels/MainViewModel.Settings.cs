@@ -103,6 +103,24 @@ public partial class MainViewModel
     [ObservableProperty]
     private string _cnRulesDetailText = string.Empty;
 
+    [ObservableProperty]
+    private string _nativeHostState = "NotRegistered";
+
+    [ObservableProperty]
+    private bool _isNativeHostRegistered;
+
+    [ObservableProperty]
+    private bool _isNativeHostPathCurrent;
+
+    [ObservableProperty]
+    private string _nativeHostBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _nativeHostHeadline = string.Empty;
+
+    [ObservableProperty]
+    private string _nativeHostDetailText = string.Empty;
+
     partial void OnRulesDownloadProxyIdChanged(Guid value)
     {
         if (!_isInitializing)
@@ -679,6 +697,138 @@ public partial class MainViewModel
         if (!_isInitializing)
         {
             SaveConfiguration();
+        }
+    }
+
+    [RelayCommand]
+    private void RefreshNativeHostStatus()
+    {
+        try
+        {
+            NativeMessagingStatus status = NativeMessagingRegistryService.GetStatus();
+            IsNativeHostRegistered = status.IsRegistered;
+            IsNativeHostPathCurrent = status.IsPathCurrent;
+
+            if (status.IsRegistered && status.IsPathCurrent)
+            {
+                NativeHostState = "Ready";
+                NativeHostBadgeText = AppLocalization.T("✓ 已注册", "✓ Registered");
+                NativeHostHeadline = AppLocalization.T(
+                    "已向 Chrome / Edge / Brave / Firefox 注册 Native Messaging Host",
+                    "Native Messaging Host registered for Chrome / Edge / Brave / Firefox");
+            }
+            else if (status.IsRegistered)
+            {
+                NativeHostState = "Stale";
+                NativeHostBadgeText = AppLocalization.T("路径已过期", "Path Outdated");
+                NativeHostHeadline = AppLocalization.T(
+                    $"当前注册路径指向其他或已移动目录（{status.RegisteredExePath ?? "未知"}），建议点击「更新注册路径」",
+                    $"Registered path points elsewhere ({status.RegisteredExePath ?? "unknown"}). Click \"Refresh Path\" to update.");
+            }
+            else
+            {
+                NativeHostState = "NotRegistered";
+                NativeHostBadgeText = AppLocalization.T("未注册", "Not Registered");
+                NativeHostHeadline = AppLocalization.T(
+                    "尚未注册浏览器扩展支持（点击上方按钮写入当前用户注册表 HKCU，无需管理员权限）",
+                    "Browser extension host is not registered yet (writes to HKCU without elevation).");
+            }
+
+            NativeHostDetailText = AppLocalization.T(
+                $"Host: {NativeMessagingRegistryService.HostName} · Chromium ID: {status.ChromiumExtensionId} · Firefox ID: {status.FirefoxExtensionId} · 扩展目录: {status.ExtensionDirectory}",
+                $"Host: {NativeMessagingRegistryService.HostName} · Chromium ID: {status.ChromiumExtensionId} · Firefox ID: {status.FirefoxExtensionId} · Dir: {status.ExtensionDirectory}");
+        }
+        catch (Exception ex)
+        {
+            IsNativeHostRegistered = false;
+            IsNativeHostPathCurrent = false;
+            NativeHostState = "NotRegistered";
+            NativeHostBadgeText = AppLocalization.T("状态未知", "Unknown");
+            NativeHostHeadline = AppLocalization.T($"检测注册状态失败: {ex.Message}", $"Failed to inspect registration: {ex.Message}");
+            NativeHostDetailText = string.Empty;
+        }
+    }
+
+    [RelayCommand]
+    private void RegisterNativeHost()
+    {
+        try
+        {
+            NativeMessagingRegistryService.Register();
+            RefreshNativeHostStatus();
+            StatusMessage = AppLocalization.T(
+                "已注册浏览器扩展 Native Messaging Host (HKCU)",
+                "Registered browser extension Native Messaging Host (HKCU)");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T(
+                $"注册浏览器扩展支持失败: {ex.Message}",
+                $"Failed to register browser extension host: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void UnregisterNativeHost()
+    {
+        try
+        {
+            NativeMessagingRegistryService.Unregister();
+            RefreshNativeHostStatus();
+            StatusMessage = AppLocalization.T(
+                "已移除浏览器扩展 Native Messaging Host 注册",
+                "Removed browser extension Native Messaging Host registration");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T(
+                $"取消注册失败: {ex.Message}",
+                $"Failed to unregister browser extension host: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenExtensionDirectory()
+    {
+        try
+        {
+            string extDir = AppPaths.GetExtensionDirectory();
+            if (!Directory.Exists(extDir))
+            {
+                StatusMessage = AppLocalization.T(
+                    $"未找到扩展目录: {extDir}",
+                    $"Extension folder not found: {extDir}");
+                return;
+            }
+            var psi = new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(extDir);
+            Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T(
+                $"打开扩展目录失败: {ex.Message}",
+                $"Failed to open extension folder: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void CopyChromiumExtensionId()
+    {
+        try
+        {
+            Clipboard.SetText(NativeMessagingRegistryService.DefaultChromiumExtensionId);
+            StatusMessage = AppLocalization.T(
+                $"已复制 Chromium 扩展 ID: {NativeMessagingRegistryService.DefaultChromiumExtensionId}",
+                $"Copied Chromium extension ID: {NativeMessagingRegistryService.DefaultChromiumExtensionId}");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T($"复制失败: {ex.Message}", $"Copy failed: {ex.Message}");
         }
     }
 }

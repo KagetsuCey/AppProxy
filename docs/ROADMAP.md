@@ -4,9 +4,9 @@
 
 ---
 
-## 1. 浏览器扩展与 Native Messaging 伴侣模式（待做）
+## 1. 浏览器扩展与 Native Messaging 伴侣模式（已完成）
 
-通过 WebExtension 浏览器插件提供免 DLL 注入、无单实例冲突的浏览器代理体验，并按需通过 Native Messaging 复用零 WPF 依赖的 `AppProxy.Core`。
+通过 WebExtension 浏览器插件提供免 DLL 注入、无单实例冲突的浏览器代理体验，并通过 Native Messaging 复用零 WPF 依赖的 `AppProxy.Core` 与 `AppProxy.Bridge.exe`。
 
 ### 1.1 纯浏览器插件能力边界
 
@@ -27,19 +27,19 @@
 - 原始 UDP / QUIC 代理转发与 `ProxyUdpTester` 体检
 - 接管浏览器以外的桌面应用与子进程注入
 
-### 1.2 推荐架构：WebExtension + Native Messaging Host
+### 1.2 已落地架构：WebExtension + Native Messaging Host
 
 ```text
-[浏览器扩展 UI + 代理调度]  <--- stdin/stdout (Native Messaging) --->  [轻量本地 Host (复用 AppProxy.Core)]
+[浏览器扩展 UI + 代理调度]  <--- stdin/stdout (Native Messaging) --->  [AppProxy.Bridge.exe --native-host (复用 AppProxy.Core)]
 ```
 
-- [ ] **浏览器扩展端（Chromium MV3 / Firefox）**：
-  - 节点/订阅/分组管理、搜索下拉选择器与中英文切换。
-  - 路由调度：Firefox 结合多账户容器实现**单窗口每标签页独立节点与独立 Cookie**；Chromium 通过 `chrome.proxy` + PAC（或独立 Profile）控制。
-  - 内置 WebRTC 防泄露开关与简化请求监控面板。
-- [ ] **本地 Native Messaging Host（复用 `AppProxy.Core`）**：
-  - 将任意节点（含 `VLESS` / `Trojan` / `VMess` / `SS` 及**带认证 `SOCKS5`**）在本地映射为无认证回环代理 `127.0.0.1:<port>`（Firefox 可按容器分配独立端口）。
-  - 完整继承 `BypassGlobalTun`（物理网卡绑定 + DoH）、`XraySidecarSession`（`stdin:` 内存传参）、批量测速、落地出口 IP 与 UDP/XUDP 能力检测。
+- [x] **浏览器扩展端（`extension/chromium/` MV3 & `extension/firefox/` MV3）**：
+  - 节点搜索/分组筛选、Bypass CN 开关、WebRTC 防泄露开关、中英文切换、实时统计面板、单节点测速与出口 IP 检测、CN 规则更新。
+  - Chromium 通过 `chrome.proxy` + `webRequestAuthProvider`（`asyncBlocking`）自动认证本地回环 HTTP 代理；Firefox 通过 `browser.proxy.onRequest` + `contextualIdentities` 实现**单窗口多容器独立代理与 Cookie 隔离**（SOCKS5 认证 + `proxyDNS: true`）。
+- [x] **本地 Native Messaging Host（`BrowserProxyServer` + `NativeMessagingHostRunner` + `NativeMessagingRegistryService`）**：
+  - 复用 `AppProxy.Bridge.exe`（零新增 .NET 可执行文件），在 `127.0.0.1:<随机端口>` 提供带一次性随机凭据与自回环防护的 HTTP CONNECT / SOCKS5 双协议回环代理。
+  - 完整继承 `data\config.json`、`TrafficRouter`（Bypass CN / 自定义规则）、`BypassGlobalTun`、`XraySidecarSession`（`stdin:` 内存传参）、延迟测速与出口 IP 检测；所有凭据留在本地不传给扩展。
+  - 支持 `HKCU` 一键注册/取消注册、便携版移动目录启动自动刷新路径，并集成到 `AppProxy.UI` 设置页与 Inno Setup 7 安装脚本。
 
 ---
 

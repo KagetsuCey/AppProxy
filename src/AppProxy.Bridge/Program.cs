@@ -21,8 +21,54 @@ internal static class Program
     {
         AppLocalization.SetLanguage(AppLocalization.LanguageAuto);
         bool directShortcutMode = false;
+        bool isNativeHostMode = false;
         try
         {
+            // Native Messaging registration CLI (used by Inno Setup and automation)
+            bool registerNativeHost = args.Any(a => string.Equals(a, "--register-native-host", StringComparison.OrdinalIgnoreCase));
+            bool unregisterNativeHost = args.Any(a => string.Equals(a, "--unregister-native-host", StringComparison.OrdinalIgnoreCase));
+            if (registerNativeHost || unregisterNativeHost)
+            {
+                string? customBaseDir = null;
+                bool onlyIfOwned = args.Any(a => string.Equals(a, "--only-if-owned", StringComparison.OrdinalIgnoreCase));
+                for (int i = 0; i < args.Length - 1; i++)
+                {
+                    if (string.Equals(args[i], "--base-dir", StringComparison.OrdinalIgnoreCase))
+                    {
+                        customBaseDir = args[i + 1];
+                        break;
+                    }
+                }
+
+                if (registerNativeHost)
+                {
+                    NativeMessagingRegistryService.Register(customBaseDir);
+                }
+                else
+                {
+                    NativeMessagingRegistryService.Unregister(customBaseDir, onlyIfOwned);
+                }
+                return 0;
+            }
+
+            // Detect browser Native Messaging Host invocation (explicit flag or browser-supplied origin/manifest arg)
+            isNativeHostMode =
+                args.Any(a => string.Equals(a, "--native-host", StringComparison.OrdinalIgnoreCase)) ||
+                (args.Length >= 1 &&
+                 !args[0].StartsWith("--", StringComparison.Ordinal) &&
+                 (args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) ||
+                  args[0].EndsWith(".json", StringComparison.OrdinalIgnoreCase)));
+
+            if (isNativeHostMode)
+            {
+                await NativeMessagingHostRunner.RunStdioAsync(
+                    Console.OpenStandardInput(),
+                    Console.OpenStandardOutput(),
+                    baseDir: null,
+                    ct: CancellationToken.None);
+                return 0;
+            }
+
             string? launchB64 = null;
             string? launchAppIdRaw = null;
             string? launchAccountIdRaw = null;
@@ -178,7 +224,10 @@ internal static class Program
         catch (Exception ex)
         {
             TryWriteCrashLog(ex);
-            ReportError($"Bridge startup error: {ex.Message}", directShortcutMode);
+            if (!isNativeHostMode)
+            {
+                ReportError($"Bridge startup error: {ex.Message}", directShortcutMode);
+            }
             return 1;
         }
     }

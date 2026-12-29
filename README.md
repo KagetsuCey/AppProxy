@@ -19,6 +19,7 @@ Windows Fluent WPF 应用级代理注入启动工具。启动应用时拉起独�
   - **应用与多账户浏览器**：拖放 `.exe` / `.lnk`、卡片/紧凑双视图与虚拟化、置顶/筛选/排序、最大实例上限、浏览器强制多账户隔离与免 UI 桌面快捷方式。
   - **代理节点与托管 `xray-core`**：订阅导入/同步、批量导入导出、分组与 6 策略自动分组、延迟/出口 IP/UDP 能力检测与进度取消；可选配置或下载 `xray.exe` 以解锁 `VLESS` / `Trojan` / `VMess` / `Shadowsocks`。
   - **实时监控与便携目录**：活跃连接与事件日志双视图筛选、暂停刷新、右键复制/按进程过滤、窗口状态记忆；全部用户数据存于程序相对 `data\`。
+  - **浏览器扩展伴侣（`extension/`，Native Messaging）**：提供免 DLL 注入的 Chromium MV3 与 Firefox MV3（支持多账户容器分流）扩展，按需由浏览器拉起 `AppProxy.Bridge.exe --native-host` 复用节点、`Bypass CN`、`xray-core` 与全局 TUN 绕过（详见 [extension/README.md](extension/README.md)）。
 
 ## 目录结构
 
@@ -39,6 +40,7 @@ AppProxy.sln
 │   └── ROADMAP.md                # 后续待办与路线图（浏览器扩展伴侣模式、绕过国内分流等）
 ├── .github/workflows/            # GitHub Actions 自动构建、测试与发版工作流
 ├── installer/AppProxy.iss        # Inno Setup 7 安装脚本
+├── extension/                    # Chromium / Firefox MV3 浏览器伴侣扩展（Native Messaging）
 ├── tests/AppProxy.Tests/         # xUnit 单元测试、ABI 契约与 UI/集成回归测试
 └── scripts/                      # generate_shared_layout.ps1 / build.bat / package.bat / package.ps1
 ```

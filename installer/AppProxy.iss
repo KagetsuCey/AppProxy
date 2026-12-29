@@ -59,12 +59,15 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
 english.UninstallDeleteDataConfirm=Do you also want to delete saved AppProxy user data (configuration, isolated browser profiles, and crash logs in "data")?
+english.RegisterBrowserExtTask=Register browser extension Native Messaging host (Chrome / Edge / Brave / Firefox, HKCU)
 #if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
 chinesesimplified.UninstallDeleteDataConfirm=是否同时删除已保存的 AppProxy 用户数据（包括 "data" 目录中的配置文件、隔离浏览器数据与崩溃日志）？
+chinesesimplified.RegisterBrowserExtTask=注册浏览器扩展 Native Messaging 支持（Chrome / Edge / Brave / Firefox，写入当前用户 HKCU）
 #endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "browserext"; Description: "{cm:RegisterBrowserExtTask}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -104,10 +107,38 @@ begin
   end;
 end;
 
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('browserext') then
+  begin
+    Exec(
+      ExpandConstant('{app}\AppProxy.Bridge.exe'),
+      '--register-native-host',
+      '',
+      SW_HIDE,
+      ewWaitUntilTerminated,
+      ResultCode);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: string;
+  ResultCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    Exec(
+      ExpandConstant('{app}\AppProxy.Bridge.exe'),
+      '--unregister-native-host --only-if-owned',
+      '',
+      SW_HIDE,
+      ewWaitUntilTerminated,
+      ResultCode);
+  end;
+
   if CurUninstallStep = usPostUninstall then
   begin
     DataDir := ExpandConstant('{app}\data');

@@ -307,6 +307,12 @@ Copy-DirectoryMerged -SourceDir $uiPubDir -DestDir $stageDir
 $stageNativeDir = Join-Path $stageDir "native"
 New-Item -ItemType Directory -Path $stageNativeDir -Force | Out-Null
 
+$extensionSourceDir = Join-Path $Root "extension"
+$stageExtensionDir = Join-Path $stageDir "extension"
+if (Test-Path $extensionSourceDir) {
+    Copy-DirectoryMerged -SourceDir $extensionSourceDir -DestDir $stageExtensionDir
+}
+
 $nativeBinaries = @(
     (Join-Path $Root "artifacts\bin\x64\Release\AppProxy.Hook.x64.dll"),
     (Join-Path $Root "artifacts\bin\x64\Release\AppProxy.Injector.x64.exe"),
@@ -349,6 +355,8 @@ $requiredStageFiles = @(
     "native\AppProxy.Injector.x64.exe",
     "native\AppProxy.Hook.x86.dll",
     "native\AppProxy.Injector.x86.exe",
+    "extension\chromium\manifest.json",
+    "extension\firefox\manifest.json",
     "LICENSE",
     "THIRD-PARTY-NOTICES.txt"
 )
@@ -371,7 +379,7 @@ if ($unexpectedRootFiles) {
 }
 
 $unexpectedDirs = Get-ChildItem -Path $stageDir -Directory | Where-Object {
-    $_.Name -ne "native"
+    $_.Name -notin @("native", "extension")
 }
 if ($unexpectedDirs) {
     $names = ($unexpectedDirs | Select-Object -ExpandProperty Name) -join ", "

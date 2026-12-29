@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AppProxy Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon-48.png" alt="AppProxy" class="logo" />
+        <div>
+          <div class="title">AppProxy</div>
+          <div id="statusPill" class="status-pill connecting">
+            <span class="dot"></span>
+            <span id="statusText">Connecting...</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="langBtn" class="icon-btn" title="Language">中/EN</button>
+        <button id="reloadBtn" class="icon-btn" title="Reload config">↻</button>
+      </div>
+    </header>
+
+    <section id="errorCard" class="error-card hidden">
+      <div class="error-title" id="errorTitle">Host Not Connected</div>
+      <div class="error-msg" id="errorMsg"></div>
+      <div class="error-hint" id="errorHint"></div>
+      <button id="retryBtn" class="btn primary small">Retry</button>
+    </section>
+
+    <main id="mainContent">
+      <section class="card toggles">
+        <label class="toggle-row">
+          <div>
+            <div class="label" id="lblProxyToggle">Browser Proxy</div>
+            <div class="sub" id="lblProxySub">Route browser traffic via AppProxy</div>
+          </div>
+          <input type="checkbox" id="proxyToggle" />
+        </label>
+
+        <div class="divider"></div>
+
+        <div class="mini-toggles">
+          <label class="chip-toggle">
+            <input type="checkbox" id="bypassCnToggle" />
+            <span id="lblBypassCn">Bypass CN</span>
+          </label>
+          <label class="chip-toggle">
+            <input type="checkbox" id="webrtcToggle" />
+            <span id="lblWebrtc">WebRTC Guard</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="search-row">
+        <input id="searchInput" type="search" placeholder="Search nodes..." />
+      </section>
+
+      <div id="groupBar" class="group-bar"></div>
+
+      <div id="nodeList" class="node-list"></div>
+
+      <section class="stats-bar">
+        <button id="statsToggle" class="stats-toggle">
+          <span id="statsSummary">Active 0 · Proxy 0 · Direct 0 · Reject 0</span>
+          <span id="statsArrow">▾</span>
+        </button>
+        <div id="statsDetails" class="stats-details hidden"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span id="footerMeta">CN Rules: -</span>
+      <button id="updateRulesBtn" class="link-btn">Update CN</button>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

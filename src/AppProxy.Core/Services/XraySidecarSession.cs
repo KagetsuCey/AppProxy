@@ -81,6 +81,14 @@ public sealed class XraySidecarSession : IDisposable
 
     public int ProcessId => _process.Id;
     public ProxyProfile PrimaryLocalSocksProfile { get; }
+    public bool IsAlive
+    {
+        get
+        {
+            try { return !_process.HasExited; }
+            catch { return false; }
+        }
+    }
 
     private XraySidecarSession(
         Process process,

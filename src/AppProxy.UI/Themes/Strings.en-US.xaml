@@ -459,4 +459,13 @@
     <sys:String x:Key="Str_DlgRules_MoveDownTip">Move down (lower priority)</sys:String>
     <sys:String x:Key="Str_DlgRules_CloseBtn">Close</sys:String>
 
+    <!-- Browser Extension (Native Messaging) -->
+    <sys:String x:Key="Str_Settings_ExtTitle">Browser Extension Companion (Native Messaging)</sys:String>
+    <sys:String x:Key="Str_Settings_ExtDesc">Register com.appproxy.host under HKCU (no admin required) so Chrome / Edge / Brave / Firefox extensions spawn a local host on demand, reusing nodes, Bypass CN, Xray, and TUN bypass without DLL injection.</sys:String>
+    <sys:String x:Key="Str_Settings_ExtRegister">Register Browser Host</sys:String>
+    <sys:String x:Key="Str_Settings_ExtUpdatePath">Refresh Path</sys:String>
+    <sys:String x:Key="Str_Settings_ExtUnregister">Unregister</sys:String>
+    <sys:String x:Key="Str_Settings_ExtOpenDir">Open Extension Folder</sys:String>
+    <sys:String x:Key="Str_Settings_ExtCopyId">Copy Extension ID</sys:String>
+
 </ResourceDictionary>

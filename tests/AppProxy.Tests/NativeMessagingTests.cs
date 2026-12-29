@@ -1,0 +1,520 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using AppProxy.Core.Models;
+using AppProxy.Core.Services;
+using AppProxy.UI.Views.Pages;
+using Wpf.Ui.Controls;
+using Xunit;
+
+namespace AppProxy.Tests;
+
+public class NativeMessagingTests
+{
+    private sealed class InMemoryRegistryStore : INativeMessagingRegistryStore
+    {
+        public Dictionary<string, string> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public string? GetDefaultValue(string subKey) =>
+            Values.TryGetValue(subKey, out string? v) ? v : null;
+
+        public void SetDefaultValue(string subKey, string value) =>
+            Values[subKey] = value;
+
+        public void DeleteKeyTree(string subKey) =>
+            Values.Remove(subKey);
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_HttpConnectAndPlainHttp_EnforcesAuthAndRouting()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+
+        Task serveEcho = Task.Run(async () =>
+        {
+            // Connection 1: CONNECT tunnel echo
+            using (TcpClient c1 = await echoListener.AcceptTcpClientAsync(cts.Token))
+            using (NetworkStream ns1 = c1.GetStream())
+            {
+                byte[] buf = new byte[64];
+                int n = await ns1.ReadAsync(buf, cts.Token);
+                await ns1.WriteAsync(buf.AsMemory(0, n), cts.Token);
+            }
+
+            // Connection 2: Plain HTTP GET verifying Proxy-Authorization was stripped
+            using (TcpClient c2 = await echoListener.AcceptTcpClientAsync(cts.Token))
+            using (NetworkStream ns2 = c2.GetStream())
+            {
+                byte[] buf = new byte[4096];
+                int n = await ns2.ReadAsync(buf, cts.Token);
+                string req = Encoding.ASCII.GetString(buf, 0, n);
+                bool hasProxyAuth = req.Contains("Proxy-Authorization", StringComparison.OrdinalIgnoreCase);
+                bool hasConnClose = req.Contains("Connection: close", StringComparison.OrdinalIgnoreCase);
+                string body = hasProxyAuth ? "LEAKED" : (hasConnClose ? "CLEAN_CLOSE" : "NO_CLOSE");
+                string resp = $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                await ns2.WriteAsync(Encoding.ASCII.GetBytes(resp), cts.Token);
+            }
+        }, cts.Token);
+
+        var directRouter = TrafficRouter.CreateFromData(
+            bypassLan: false,
+            bypassCn: false,
+            [new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "127.0.0.1/32", Action = RoutingAction.Direct }],
+            cnData: null);
+        using var server = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: null,
+            Router: directRouter,
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null));
+
+        string validAuth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+
+        // 1. Missing auth -> 407
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\n\r\n"), cts.Token);
+            string resp = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("407 Proxy Authentication Required", resp, StringComparison.Ordinal);
+        }
+
+        // 2. Valid auth CONNECT -> 200 + echo
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {validAuth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+            byte[] payload = Encoding.ASCII.GetBytes("tunnel-ok");
+            await ns.WriteAsync(payload, cts.Token);
+            byte[] resp = new byte[payload.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("tunnel-ok", Encoding.ASCII.GetString(resp));
+        }
+
+        // 3. Plain HTTP forward strips Proxy-Authorization
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"GET http://127.0.0.1:{echoPort}/ping HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {validAuth}\r\nConnection: close\r\n\r\n"), cts.Token);
+            using var ms = new MemoryStream();
+            await ns.CopyToAsync(ms, cts.Token);
+            string fullResp = Encoding.ASCII.GetString(ms.ToArray());
+            Assert.EndsWith("CLEAN_CLOSE", fullResp, StringComparison.Ordinal);
+        }
+
+        // 4. Reject rule returns 403
+        server.SetRoute(BrowserProxyServer.DefaultRouteKey, new BrowserProxyRoute(
+            Proxy: null,
+            Router: TrafficRouter.CreateFromData(
+                bypassLan: false,
+                bypassCn: false,
+                [new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "127.0.0.1/32", Action = RoutingAction.Reject }],
+                cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null));
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {validAuth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("403 Forbidden", hdr, StringComparison.Ordinal);
+        }
+
+        await serveEcho;
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_Socks5_SupportsMultiContainerRoutesWithPerContainerCredentials()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+
+        Task serveEcho = Task.Run(async () =>
+        {
+            using TcpClient c = await echoListener.AcceptTcpClientAsync(cts.Token);
+            using NetworkStream ns = c.GetStream();
+            byte[] buf = new byte[64];
+            int n = await ns.ReadAsync(buf, cts.Token);
+            await ns.WriteAsync(buf.AsMemory(0, n), cts.Token);
+        }, cts.Token);
+
+        using var server = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: null,
+            Router: TrafficRouter.CreateFromData(
+                bypassLan: false,
+                bypassCn: false,
+                [new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "127.0.0.1/32", Action = RoutingAction.Reject }],
+                cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null));
+
+        server.SetRoute("firefox-container-1", new BrowserProxyRoute(
+            Proxy: null,
+            Router: TrafficRouter.CreateFromData(
+                bypassLan: false,
+                bypassCn: false,
+                [new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "127.0.0.1/32", Action = RoutingAction.Direct }],
+                cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null));
+
+        // 1. Wrong password fails auth (0x01)
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            byte[] authRep = await Socks5AuthenticateAsync(ns, server.FormatUsername(), "wrong-password", cts.Token);
+            Assert.Equal(0x01, authRep[1]);
+        }
+
+        // 2. Default route rejects 127.0.0.1 (0x02)
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            byte[] authRep = await Socks5AuthenticateAsync(ns, server.FormatUsername(), server.Password, cts.Token);
+            Assert.Equal(0x00, authRep[1]);
+            byte rep = await Socks5ConnectIpv4Async(ns, IPAddress.Loopback, echoPort, cts.Token);
+            Assert.Equal(0x02, rep);
+        }
+
+        // 3. Container route allows 127.0.0.1 direct echo (0x00)
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            byte[] authRep = await Socks5AuthenticateAsync(ns, server.FormatUsername("firefox-container-1"), server.Password, cts.Token);
+            Assert.Equal(0x00, authRep[1]);
+            byte rep = await Socks5ConnectIpv4Async(ns, IPAddress.Loopback, echoPort, cts.Token);
+            Assert.Equal(0x00, rep);
+
+            byte[] payload = Encoding.ASCII.GetBytes("container-ok");
+            await ns.WriteAsync(payload, cts.Token);
+            byte[] resp = new byte[payload.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("container-ok", Encoding.ASCII.GetString(resp));
+        }
+
+        await serveEcho;
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_RejectsSelfLoopConnection()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var server = new BrowserProxyServer();
+        string validAuth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+
+        foreach (string target in new[] { $"127.0.0.1:{server.Port}", $"[::1]:{server.Port}", $"0.0.0.0:{server.Port}" })
+        {
+            using var c = new TcpClient();
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {validAuth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("403 Forbidden", hdr, StringComparison.Ordinal);
+        }
+        Assert.Equal(3, server.GetStats().RejectedCount);
+    }
+
+    [Fact]
+    public async Task NativeMessagingFraming_RoundTripsJsonAndRejectsOversizedFrames()
+    {
+        using var ms = new MemoryStream();
+        using var writeLock = new SemaphoreSlim(1, 1);
+        const string sample = """{"id":"1","ok":true,"data":{"msg":"你好"}}""";
+        await NativeMessagingFraming.WriteMessageAsync(ms, sample, writeLock, CancellationToken.None);
+        ms.Position = 0;
+
+        string? read = await NativeMessagingFraming.ReadMessageAsync(ms, CancellationToken.None);
+        Assert.Equal(sample, read);
+        Assert.Null(await NativeMessagingFraming.ReadMessageAsync(ms, CancellationToken.None));
+
+        byte[] badLen = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(badLen, NativeMessagingFraming.MaxMessageBytes + 1u);
+        using var badStream = new MemoryStream(badLen);
+        await Assert.ThrowsAsync<InvalidDataException>(() => NativeMessagingFraming.ReadMessageAsync(badStream, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task NativeMessagingHostRunner_HandlesStateRoutingAndSanitizesCredentials()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmHost_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfgSvc = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            var secretProxy = new ProxyProfile
+            {
+                Name = "SecretNode",
+                Protocol = ProxyProtocol.Socks5,
+                Host = "proxy.example.com",
+                Port = 1080,
+                Username = "secret-user",
+                Password = "super-secret-password",
+                Vless = new VlessSettings { Uuid = "11111111-2222-3333-4444-555555555555" }
+            };
+            cfgSvc.Save(new AppConfig { Proxies = [secretProxy], BypassGlobalTun = false });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+
+            string pingJson = await host.HandleMessageJsonAsync("""{"id":"1","type":"ping"}""");
+            using (JsonDocument doc = JsonDocument.Parse(pingJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("data").GetProperty("localProxy").GetProperty("port").GetInt32() > 0);
+            }
+
+            string stateJson = await host.HandleMessageJsonAsync("""{"id":"2","type":"getState"}""");
+            Assert.DoesNotContain("super-secret-password", stateJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("11111111-2222-3333-4444-555555555555", stateJson, StringComparison.Ordinal);
+            Assert.Contains("SecretNode", stateJson, StringComparison.Ordinal);
+
+            string setRouteJson = await host.HandleMessageJsonAsync($$"""
+                {"id":"3","type":"setRoute","routeKey":"firefox-container-2","enabled":true,"proxyId":"{{secretProxy.Id:D}}","bypassCn":true,"bypassLan":true}
+                """);
+            using (JsonDocument doc = JsonDocument.Parse(setRouteJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                string user = doc.RootElement.GetProperty("data").GetProperty("localProxy").GetProperty("username").GetString()!;
+                Assert.EndsWith(":firefox-container-2", user, StringComparison.Ordinal);
+                Assert.True(doc.RootElement.GetProperty("data").GetProperty("containerRoutes").TryGetProperty("firefox-container-2", out _));
+            }
+
+            string clearJson = await host.HandleMessageJsonAsync("""{"id":"4","type":"clearContainerRoute","routeKey":"firefox-container-2"}""");
+            using (JsonDocument doc = JsonDocument.Parse(clearJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.False(doc.RootElement.GetProperty("data").GetProperty("containerRoutes").TryGetProperty("firefox-container-2", out _));
+            }
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public void NativeMessagingRegistryService_RegisterAutoRepairsMovedPortableDirAndUnregisterRespectsOwnership()
+    {
+        string dirA = Path.Combine(Path.GetTempPath(), $"AppProxy_NmDirA_{Guid.NewGuid():N}");
+        string dirB = Path.Combine(Path.GetTempPath(), $"AppProxy_NmDirB_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        var store = new InMemoryRegistryStore();
+
+        try
+        {
+            NativeMessagingStatus regA = NativeMessagingRegistryService.Register(
+                dirA, ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], store);
+            Assert.True(regA.IsRegistered);
+            Assert.True(regA.IsPathCurrent);
+            Assert.Equal(4, store.Values.Count);
+
+            string chromiumJson = File.ReadAllText(AppPaths.GetNativeHostChromiumManifestPath(dirA));
+            Assert.Contains($"chrome-extension://{NativeMessagingRegistryService.DefaultChromiumExtensionId}/", chromiumJson);
+            Assert.Contains("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/", chromiumJson);
+
+            string firefoxJson = File.ReadAllText(AppPaths.GetNativeHostFirefoxManifestPath(dirA));
+            Assert.Contains(NativeMessagingRegistryService.DefaultFirefoxExtensionId, firefoxJson);
+
+            // Unregister from dirB with onlyIfOwnedByBaseDir=true must NOT remove dirA's registration
+            Assert.False(NativeMessagingRegistryService.Unregister(dirB, onlyIfOwnedByBaseDir: true, store));
+            Assert.Equal(4, store.Values.Count);
+
+            // Moving portable folder to dirB auto-repairs registry and preserves extra allowed origin
+            NativeMessagingStatus staleB = NativeMessagingRegistryService.GetStatus(dirB, store);
+            Assert.True(staleB.IsRegistered);
+            Assert.False(staleB.IsPathCurrent);
+
+            Assert.True(NativeMessagingRegistryService.SyncRegistrationIfMoved(dirB, store));
+            NativeMessagingStatus repairedB = NativeMessagingRegistryService.GetStatus(dirB, store);
+            Assert.True(repairedB.IsPathCurrent);
+            string repairedJson = File.ReadAllText(AppPaths.GetNativeHostChromiumManifestPath(dirB));
+            Assert.Contains("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/", repairedJson);
+
+            // Missing single browser key (Firefox) must report IsPathCurrent == false and Sync repairs all 4
+            store.DeleteKeyTree(NativeMessagingRegistryService.FirefoxRegistrySubKey);
+            NativeMessagingStatus partial = NativeMessagingRegistryService.GetStatus(dirB, store);
+            Assert.True(partial.IsRegistered);
+            Assert.False(partial.IsPathCurrent);
+            Assert.True(NativeMessagingRegistryService.SyncRegistrationIfMoved(dirB, store));
+            Assert.True(NativeMessagingRegistryService.GetStatus(dirB, store).IsPathCurrent);
+            Assert.Equal(4, store.Values.Count);
+
+            // Owned unregister removes keys and manifests
+            Assert.True(NativeMessagingRegistryService.Unregister(dirB, onlyIfOwnedByBaseDir: true, store));
+            Assert.Empty(store.Values);
+            Assert.False(File.Exists(AppPaths.GetNativeHostChromiumManifestPath(dirB)));
+            Assert.False(File.Exists(AppPaths.GetNativeHostFirefoxManifestPath(dirB)));
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(dirA);
+            TestProcessHelper.DeleteDirSafe(dirB);
+        }
+    }
+
+    [Fact]
+    public void ExtensionAssets_ManifestsAreValidAndMatchCoreConstants()
+    {
+        string repoRoot = TestProcessHelper.ResolveRepoRoot();
+        string chromiumDir = Path.Combine(repoRoot, "extension", "chromium");
+        string firefoxDir = Path.Combine(repoRoot, "extension", "firefox");
+
+        using (JsonDocument cDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(chromiumDir, "manifest.json"))))
+        {
+            JsonElement root = cDoc.RootElement;
+            Assert.Equal(3, root.GetProperty("manifest_version").GetInt32());
+            string keyB64 = root.GetProperty("key").GetString()!;
+            byte[] hash = SHA256.HashData(Convert.FromBase64String(keyB64));
+            var sb = new StringBuilder(32);
+            for (int i = 0; i < 16; i++)
+            {
+                sb.Append((char)('a' + ((hash[i] >> 4) & 0xF)));
+                sb.Append((char)('a' + (hash[i] & 0xF)));
+            }
+            Assert.Equal(NativeMessagingRegistryService.DefaultChromiumExtensionId, sb.ToString());
+
+            Assert.True(File.Exists(Path.Combine(chromiumDir, root.GetProperty("background").GetProperty("service_worker").GetString()!)));
+            Assert.True(File.Exists(Path.Combine(chromiumDir, root.GetProperty("action").GetProperty("default_popup").GetString()!)));
+            foreach (JsonProperty icon in root.GetProperty("icons").EnumerateObject())
+            {
+                Assert.True(File.Exists(Path.Combine(chromiumDir, icon.Value.GetString()!)));
+            }
+        }
+
+        using (JsonDocument fDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(firefoxDir, "manifest.json"))))
+        {
+            JsonElement root = fDoc.RootElement;
+            Assert.Equal(3, root.GetProperty("manifest_version").GetInt32());
+            string geckoId = root.GetProperty("browser_specific_settings").GetProperty("gecko").GetProperty("id").GetString()!;
+            Assert.Equal(NativeMessagingRegistryService.DefaultFirefoxExtensionId, geckoId);
+
+            foreach (JsonElement script in root.GetProperty("background").GetProperty("scripts").EnumerateArray())
+            {
+                Assert.True(File.Exists(Path.Combine(firefoxDir, script.GetString()!)));
+            }
+            Assert.True(File.Exists(Path.Combine(firefoxDir, root.GetProperty("action").GetProperty("default_popup").GetString()!)));
+            foreach (JsonProperty icon in root.GetProperty("icons").EnumerateObject())
+            {
+                Assert.True(File.Exists(Path.Combine(firefoxDir, icon.Value.GetString()!)));
+            }
+        }
+
+        // Neither extension may use innerHTML (AMO static review / XSS hardening)
+        foreach (string jsPath in new[]
+        {
+            Path.Combine(chromiumDir, "background.js"),
+            Path.Combine(chromiumDir, "popup.js"),
+            Path.Combine(firefoxDir, "background.js"),
+            Path.Combine(firefoxDir, "popup.js")
+        })
+        {
+            Assert.DoesNotContain("innerHTML", File.ReadAllText(jsPath), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public Task SettingsPageView_RendersBrowserExtensionCardWithoutBindingErrors() =>
+        WpfTestHost.WithViewModelAsync((vm, _) => WpfTestHost.WithBindingTraceGuard(() =>
+        {
+            var settingsView = new SettingsPageView();
+            Window win = WpfTestHost.CreateHiddenWindow(vm, settingsView);
+            try
+            {
+                win.Show();
+                WpfTestHost.UpdateLayout(win);
+                Assert.IsType<Wpf.Ui.Controls.Button>(settingsView.FindName("NativeHostRegisterButton"));
+                Assert.Empty(WpfTestHost.Descendants(settingsView).OfType<InfoBar>());
+            }
+            finally
+            {
+                win.Close();
+            }
+        }), seedEmptyConfig: true, prefix: "AppProxy_ExtSettings_");
+
+    private static async Task<string> ReadUntilDoubleCrlfAsync(Stream stream, CancellationToken ct)
+    {
+        var ms = new MemoryStream();
+        byte[] one = new byte[1];
+        while (ms.Length < 16384)
+        {
+            int n = await stream.ReadAsync(one, ct);
+            if (n <= 0) break;
+            ms.WriteByte(one[0]);
+            if (ms.Length >= 4)
+            {
+                byte[] buf = ms.GetBuffer();
+                long len = ms.Length;
+                if (buf[len - 4] == '\r' && buf[len - 3] == '\n' && buf[len - 2] == '\r' && buf[len - 1] == '\n')
+                {
+                    break;
+                }
+            }
+        }
+        return Encoding.ASCII.GetString(ms.ToArray());
+    }
+
+    private static async Task<byte[]> Socks5AuthenticateAsync(Stream stream, string user, string pass, CancellationToken ct)
+    {
+        await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x02 }, ct);
+        byte[] greet = new byte[2];
+        await TestProcessHelper.ReadExactAsync(stream, greet, ct);
+        Assert.Equal(0x02, greet[1]);
+
+        byte[] u = Encoding.UTF8.GetBytes(user);
+        byte[] p = Encoding.UTF8.GetBytes(pass);
+        byte[] auth = new byte[3 + u.Length + p.Length];
+        auth[0] = 0x01;
+        auth[1] = (byte)u.Length;
+        u.CopyTo(auth, 2);
+        auth[2 + u.Length] = (byte)p.Length;
+        p.CopyTo(auth, 3 + u.Length);
+        await stream.WriteAsync(auth, ct);
+
+        byte[] rep = new byte[2];
+        await TestProcessHelper.ReadExactAsync(stream, rep, ct);
+        return rep;
+    }
+
+    private static async Task<byte> Socks5ConnectIpv4Async(Stream stream, IPAddress ip, int port, CancellationToken ct)
+    {
+        byte[] req = new byte[10];
+        req[0] = 0x05;
+        req[1] = 0x01;
+        req[2] = 0x00;
+        req[3] = 0x01;
+        ip.GetAddressBytes().CopyTo(req, 4);
+        BinaryPrimitives.WriteUInt16BigEndian(req.AsSpan(8, 2), (ushort)port);
+        await stream.WriteAsync(req, ct);
+
+        byte[] rep = new byte[10];
+        await TestProcessHelper.ReadExactAsync(stream, rep, ct);
+        return rep[1];
+    }
+}

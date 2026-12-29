@@ -459,4 +459,13 @@
     <sys:String x:Key="Str_DlgRules_MoveDownTip">下移（降低优先级）</sys:String>
     <sys:String x:Key="Str_DlgRules_CloseBtn">关闭</sys:String>
 
+    <!-- Browser Extension (Native Messaging) -->
+    <sys:String x:Key="Str_Settings_ExtTitle">浏览器扩展伴侣 (Native Messaging)</sys:String>
+    <sys:String x:Key="Str_Settings_ExtDesc">向当前用户注册表 (HKCU，免管理员权限) 注册 com.appproxy.host，让 Chrome / Edge / Brave / Firefox 扩展按需自动拉起本地 Host，免 DLL 注入复用节点、Bypass CN、Xray 与全局 TUN 绕过。</sys:String>
+    <sys:String x:Key="Str_Settings_ExtRegister">注册浏览器支持</sys:String>
+    <sys:String x:Key="Str_Settings_ExtUpdatePath">更新注册路径</sys:String>
+    <sys:String x:Key="Str_Settings_ExtUnregister">取消注册</sys:String>
+    <sys:String x:Key="Str_Settings_ExtOpenDir">打开扩展目录</sys:String>
+    <sys:String x:Key="Str_Settings_ExtCopyId">复制扩展 ID</sys:String>
+
 </ResourceDictionary>

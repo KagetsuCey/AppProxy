@@ -384,6 +384,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _uiFlushTimer.Start();
         RefreshLocalizedStrings(refreshXrayAsync: false);
         RefreshCnRulesStatus();
+        if (startBridgeDiscovery)
+        {
+            try
+            {
+                NativeMessagingRegistryService.SyncRegistrationIfMoved();
+            }
+            catch
+            {
+            }
+        }
+        RefreshNativeHostStatus();
         _isInitializing = false;
         _ = RefreshXrayCoreStatusAsync();
 
@@ -489,6 +500,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             rule.NotifyLocalizationChanged();
         }
         RefreshCnRulesStatus();
+        RefreshNativeHostStatus();
         RefreshAppStats();
         RefreshProxyStatsAndSelection();
         RefreshBridgeSummary();

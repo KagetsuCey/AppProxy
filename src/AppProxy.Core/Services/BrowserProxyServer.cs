@@ -1,0 +1,924 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using AppProxy.Core.Models;
+
+namespace AppProxy.Core.Services;
+
+public sealed record BrowserProxyRoute(
+    ProxyProfile? Proxy,
+    TrafficRouter Router,
+    bool BypassGlobalTun,
+    bool DirectBypassGlobalTun,
+    string? PreferredOutboundInterface,
+    Func<ProxyProfile, CancellationToken, Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)>>? XrayTransportResolver = null);
+
+public sealed record BrowserProxyRequestLog(
+    DateTime TimestampUtc,
+    string Host,
+    int Port,
+    string Action,
+    string Reason,
+    string RouteKey);
+
+public sealed record BrowserProxyStats(
+    int ActiveConnections,
+    long TotalConnections,
+    long DirectCount,
+    long ProxyCount,
+    long RejectedCount,
+    IReadOnlyList<BrowserProxyRequestLog> RecentRequests);
+
+/// <summary>
+/// Loopback-only dual-protocol (HTTP/HTTPS CONNECT + RFC 1928/1929 SOCKS5) forwarding proxy
+/// with per-session cryptographic credentials, self-loop protection, and route-key multiplexing
+/// (supporting Chromium fixed_servers HTTP auth and Firefox multi-container SOCKS5 routing).
+/// </summary>
+public sealed class BrowserProxyServer : IDisposable
+{
+    public const string DefaultRouteKey = "default";
+    private const int MaxHttpHeaderBytes = 64 * 1024;
+    private const int MaxRecentLogs = 25;
+    private const int MaxRouteKeyLength = 128;
+
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _connectionSlots = new(256, 256);
+    private readonly ConcurrentDictionary<string, BrowserProxyRoute> _routes = new(StringComparer.Ordinal);
+    private readonly byte[] _tokenBytes;
+    private readonly byte[] _passwordBytes;
+    private readonly Queue<BrowserProxyRequestLog> _recentLogs = new(MaxRecentLogs);
+    private readonly object _logLock = new();
+
+    private int _activeConnections;
+    private long _totalConnections;
+    private long _directCount;
+    private long _proxyCount;
+    private long _rejectedCount;
+    private int _disposed;
+
+    public int Port { get; }
+    public string Token { get; }
+    public string Password { get; }
+
+    public BrowserProxyServer(BrowserProxyRoute? initialDefaultRoute = null)
+    {
+        Token = RandomNumberGenerator.GetHexString(16);
+        Password = RandomNumberGenerator.GetHexString(32);
+        _tokenBytes = Encoding.UTF8.GetBytes(Token);
+        _passwordBytes = Encoding.UTF8.GetBytes(Password);
+
+        if (initialDefaultRoute is not null)
+        {
+            _routes[DefaultRouteKey] = initialDefaultRoute;
+        }
+        else
+        {
+            _routes[DefaultRouteKey] = new BrowserProxyRoute(
+                Proxy: null,
+                Router: TrafficRouter.CreateFromData(bypassLan: true, bypassCn: false, customRules: null, cnData: null),
+                BypassGlobalTun: true,
+                DirectBypassGlobalTun: true,
+                PreferredOutboundInterface: null);
+        }
+
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start(128);
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        _ = AcceptLoopAsync(_cts.Token);
+    }
+
+    public string FormatUsername(string? routeKey = null)
+    {
+        string normalized = NormalizeRouteKey(routeKey);
+        return string.Equals(normalized, DefaultRouteKey, StringComparison.Ordinal)
+            ? Token
+            : $"{Token}:{normalized}";
+    }
+
+    public void SetRoute(string routeKey, BrowserProxyRoute route)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        string normalized = NormalizeRouteKey(routeKey);
+        _routes[normalized] = route;
+    }
+
+    public bool RemoveRoute(string routeKey)
+    {
+        string normalized = NormalizeRouteKey(routeKey);
+        if (string.Equals(normalized, DefaultRouteKey, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        return _routes.TryRemove(normalized, out _);
+    }
+
+    public BrowserProxyRoute GetEffectiveRoute(string routeKey)
+    {
+        if (_routes.TryGetValue(routeKey, out BrowserProxyRoute? specific))
+        {
+            return specific;
+        }
+        return _routes[DefaultRouteKey];
+    }
+
+    public BrowserProxyStats GetStats()
+    {
+        BrowserProxyRequestLog[] recent;
+        lock (_logLock)
+        {
+            recent = [.. _recentLogs];
+        }
+        return new BrowserProxyStats(
+            Volatile.Read(ref _activeConnections),
+            Interlocked.Read(ref _totalConnections),
+            Interlocked.Read(ref _directCount),
+            Interlocked.Read(ref _proxyCount),
+            Interlocked.Read(ref _rejectedCount),
+            recent);
+    }
+
+    private static string NormalizeRouteKey(string? routeKey)
+    {
+        if (string.IsNullOrWhiteSpace(routeKey))
+        {
+            return DefaultRouteKey;
+        }
+        string trimmed = routeKey.Trim();
+        if (trimmed.Length > MaxRouteKeyLength)
+        {
+            throw new ArgumentException($"Route key exceeds {MaxRouteKeyLength} characters.", nameof(routeKey));
+        }
+        foreach (char ch in trimmed)
+        {
+            if (ch < 0x21 || ch > 0x7E || ch == ':')
+            {
+                throw new ArgumentException("Route key contains invalid characters.", nameof(routeKey));
+            }
+        }
+        return trimmed;
+    }
+
+    private bool TryAuthenticateAndParseRoute(string username, string password, out string routeKey)
+    {
+        routeKey = DefaultRouteKey;
+        byte[] passBytes = Encoding.UTF8.GetBytes(password);
+        if (!CryptographicOperations.FixedTimeEquals(passBytes, _passwordBytes))
+        {
+            return false;
+        }
+
+        byte[] userBytes = Encoding.UTF8.GetBytes(username);
+        if (CryptographicOperations.FixedTimeEquals(userBytes, _tokenBytes))
+        {
+            routeKey = DefaultRouteKey;
+            return true;
+        }
+
+        if (userBytes.Length > _tokenBytes.Length + 1 &&
+            userBytes[_tokenBytes.Length] == (byte)':' &&
+            CryptographicOperations.FixedTimeEquals(userBytes.AsSpan(0, _tokenBytes.Length), _tokenBytes))
+        {
+            string candidate = Encoding.UTF8.GetString(userBytes.AsSpan(_tokenBytes.Length + 1));
+            if (candidate.Length == 0 || candidate.Length > MaxRouteKeyLength)
+            {
+                return false;
+            }
+            foreach (char ch in candidate)
+            {
+                if (ch < 0x21 || ch > 0x7E || ch == ':')
+                {
+                    return false;
+                }
+            }
+            routeKey = candidate;
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool IsSelfTarget(string host, int port, IPAddress? preResolvedIp)
+    {
+        if (port != Port) return false;
+        if (preResolvedIp is not null)
+        {
+            return IsLocalOrUnspecifiedAddress(preResolvedIp);
+        }
+
+        string trimmed = (host ?? string.Empty).Trim().Trim('[', ']');
+        if (IPAddress.TryParse(trimmed, out IPAddress? parsed))
+        {
+            return IsLocalOrUnspecifiedAddress(parsed);
+        }
+        return OutboundSocketConnector.IsLoopbackHostOrIp(trimmed);
+    }
+
+    private static bool IsLocalOrUnspecifiedAddress(IPAddress ip)
+    {
+        IPAddress norm = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        return IPAddress.IsLoopback(norm) || IPAddress.Any.Equals(norm) || IPAddress.IPv6Any.Equals(norm);
+    }
+
+    private void RecordRequest(string host, int port, RouteDecision decision, string routeKey)
+    {
+        switch (decision.Action)
+        {
+            case RoutingAction.Reject:
+                Interlocked.Increment(ref _rejectedCount);
+                break;
+            case RoutingAction.Direct:
+                Interlocked.Increment(ref _directCount);
+                break;
+            default:
+                Interlocked.Increment(ref _proxyCount);
+                break;
+        }
+
+        var entry = new BrowserProxyRequestLog(
+            DateTime.UtcNow,
+            host,
+            port,
+            decision.Action.ToString(),
+            decision.Reason,
+            routeKey);
+        lock (_logLock)
+        {
+            if (_recentLogs.Count >= MaxRecentLogs)
+            {
+                _recentLogs.Dequeue();
+            }
+            _recentLogs.Enqueue(entry);
+        }
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await _listener.AcceptTcpClientAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch
+            {
+                continue;
+            }
+
+            bool acquired;
+            try
+            {
+                acquired = _connectionSlots.Wait(0);
+            }
+            catch (ObjectDisposedException)
+            {
+                client.Dispose();
+                break;
+            }
+            if (!acquired)
+            {
+                client.Dispose();
+                continue;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                Interlocked.Increment(ref _activeConnections);
+                Interlocked.Increment(ref _totalConnections);
+                try
+                {
+                    await HandleClientAsync(client, ct);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _activeConnections);
+                    try { _connectionSlots.Release(); } catch (ObjectDisposedException) { }
+                }
+            }, CancellationToken.None);
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient localClient, CancellationToken ct)
+    {
+        try
+        {
+            localClient.NoDelay = true;
+            using NetworkStream localStream = localClient.GetStream();
+
+            using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            handshakeCts.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken hct = handshakeCts.Token;
+
+            byte[] firstByte = new byte[1];
+            int n = await localStream.ReadAsync(firstByte.AsMemory(0, 1), hct);
+            if (n <= 0)
+            {
+                return;
+            }
+
+            if (firstByte[0] == 0x05)
+            {
+                await HandleSocks5Async(localClient, localStream, hct, ct);
+            }
+            else
+            {
+                await HandleHttpAsync(localClient, localStream, firstByte[0], hct, ct);
+            }
+        }
+        catch
+        {
+            // Ignore abrupt disconnects and malformed local probes.
+        }
+        finally
+        {
+            localClient.Dispose();
+        }
+    }
+
+    private async Task HandleSocks5Async(
+        TcpClient localClient,
+        NetworkStream localStream,
+        CancellationToken hct,
+        CancellationToken ct)
+    {
+        byte[] nMethodsBuf = new byte[1];
+        await ReadExactAsync(localStream, nMethodsBuf, hct);
+        if (nMethodsBuf[0] == 0) return;
+
+        byte[] methods = new byte[nMethodsBuf[0]];
+        await ReadExactAsync(localStream, methods, hct);
+        if (Array.IndexOf(methods, (byte)0x02) < 0)
+        {
+            await localStream.WriteAsync(new byte[] { 0x05, 0xFF }, hct);
+            return;
+        }
+        await localStream.WriteAsync(new byte[] { 0x05, 0x02 }, hct);
+
+        // RFC 1929 username/password auth
+        byte[] authHeader = new byte[2];
+        await ReadExactAsync(localStream, authHeader, hct);
+        if (authHeader[0] != 0x01)
+        {
+            await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
+            return;
+        }
+
+        byte[] userBuf = new byte[authHeader[1]];
+        if (userBuf.Length > 0) await ReadExactAsync(localStream, userBuf, hct);
+        byte[] passLenBuf = new byte[1];
+        await ReadExactAsync(localStream, passLenBuf, hct);
+        byte[] passBuf = new byte[passLenBuf[0]];
+        if (passBuf.Length > 0) await ReadExactAsync(localStream, passBuf, hct);
+
+        string user = Encoding.UTF8.GetString(userBuf);
+        string pass = Encoding.UTF8.GetString(passBuf);
+        if (!TryAuthenticateAndParseRoute(user, pass, out string routeKey))
+        {
+            await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
+            return;
+        }
+        await localStream.WriteAsync(new byte[] { 0x01, 0x00 }, hct);
+
+        // Request: VER (1) + CMD (1) + RSV (1) + ATYP (1)
+        byte[] req = new byte[4];
+        await ReadExactAsync(localStream, req, hct);
+        if (req[0] != 0x05) return;
+        if (req[1] != 0x01) // CONNECT only
+        {
+            await SendSocks5ReplyAsync(localStream, 0x07, hct);
+            return;
+        }
+
+        string targetHost;
+        IPAddress? preResolvedIp = null;
+        switch (req[3])
+        {
+            case 0x01:
+            {
+                byte[] addr = new byte[4];
+                await ReadExactAsync(localStream, addr, hct);
+                preResolvedIp = new IPAddress(addr);
+                targetHost = preResolvedIp.ToString();
+                break;
+            }
+            case 0x03:
+            {
+                byte[] lenBuf = new byte[1];
+                await ReadExactAsync(localStream, lenBuf, hct);
+                byte[] domainBuf = new byte[lenBuf[0]];
+                if (domainBuf.Length > 0) await ReadExactAsync(localStream, domainBuf, hct);
+                targetHost = Encoding.UTF8.GetString(domainBuf);
+                if (IPAddress.TryParse(targetHost, out IPAddress? parsed))
+                {
+                    preResolvedIp = parsed;
+                }
+                break;
+            }
+            case 0x04:
+            {
+                byte[] addr = new byte[16];
+                await ReadExactAsync(localStream, addr, hct);
+                preResolvedIp = new IPAddress(addr);
+                targetHost = preResolvedIp.ToString();
+                break;
+            }
+            default:
+                await SendSocks5ReplyAsync(localStream, 0x08, hct);
+                return;
+        }
+
+        byte[] portBuf = new byte[2];
+        await ReadExactAsync(localStream, portBuf, hct);
+        int targetPort = BinaryPrimitives.ReadUInt16BigEndian(portBuf);
+
+        if (IsSelfTarget(targetHost, targetPort, preResolvedIp))
+        {
+            RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "SelfLoop"), routeKey);
+            await SendSocks5ReplyAsync(localStream, 0x02, hct);
+            return;
+        }
+
+        BrowserProxyRoute route = GetEffectiveRoute(routeKey);
+        RouteDecision decision = route.Router.Evaluate(
+            targetHost,
+            preResolvedIp,
+            isFakeIpDomain: false,
+            hasProxy: route.Proxy is not null);
+        RecordRequest(targetHost, targetPort, decision, routeKey);
+
+        if (decision.Action == RoutingAction.Reject)
+        {
+            await SendSocks5ReplyAsync(localStream, 0x02, hct);
+            return;
+        }
+
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        (TcpClient? upstreamClient, Stream? upstreamStream) = (null, null);
+        try
+        {
+            try
+            {
+                (upstreamClient, upstreamStream) = await ConnectUpstreamAsync(
+                    route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+            }
+            catch (SocketException sex)
+            {
+                byte rep = sex.SocketErrorCode switch
+                {
+                    SocketError.ConnectionRefused => 0x05,
+                    SocketError.NetworkUnreachable => 0x03,
+                    SocketError.HostUnreachable => 0x04,
+                    _ => 0x01
+                };
+                await SendSocks5ReplyAsync(localStream, rep, connectCts.Token);
+                return;
+            }
+            catch
+            {
+                await SendSocks5ReplyAsync(localStream, 0x01, connectCts.Token);
+                return;
+            }
+
+            await SendSocks5ReplyAsync(localStream, 0x00, connectCts.Token);
+            await RelayBidirectionalAsync(localClient.Client, localStream, upstreamClient.Client, upstreamStream, ct);
+        }
+        finally
+        {
+            if (upstreamStream is not null && upstreamClient is not null && !ReferenceEquals(upstreamStream, upstreamClient.GetStream()))
+            {
+                await upstreamStream.DisposeAsync();
+            }
+            upstreamClient?.Dispose();
+        }
+    }
+
+    private async Task HandleHttpAsync(
+        TcpClient localClient,
+        NetworkStream localStream,
+        byte firstByte,
+        CancellationToken hct,
+        CancellationToken ct)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(MaxHttpHeaderBytes);
+        try
+        {
+            buffer[0] = firstByte;
+            int totalRead = 1;
+            int headerEnd = -1;
+
+            while (totalRead < MaxHttpHeaderBytes)
+            {
+                int read = await localStream.ReadAsync(buffer.AsMemory(totalRead, MaxHttpHeaderBytes - totalRead), hct);
+                if (read <= 0) return;
+                totalRead += read;
+                headerEnd = FindHeaderEnd(buffer.AsSpan(0, totalRead));
+                if (headerEnd >= 0) break;
+            }
+
+            if (headerEnd < 0)
+            {
+                await SendHttpStatusAsync(localStream, "431 Request Header Fields Too Large", hct);
+                return;
+            }
+
+            string headerText = Encoding.ASCII.GetString(buffer, 0, headerEnd);
+            int bodyStart = headerEnd + 4;
+            int remainingLen = totalRead - bodyStart;
+            string[] lines = headerText.Split("\r\n", StringSplitOptions.None);
+            if (lines.Length == 0) return;
+
+            string[] requestParts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            if (requestParts.Length < 3)
+            {
+                await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                return;
+            }
+
+            string method = requestParts[0];
+            string target = requestParts[1];
+            string version = requestParts[2];
+
+            string? proxyAuthValue = null;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                int colon = lines[i].IndexOf(':');
+                if (colon <= 0) continue;
+                string name = lines[i][..colon].Trim();
+                if (string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase))
+                {
+                    proxyAuthValue = lines[i][(colon + 1)..].Trim();
+                    break;
+                }
+            }
+
+            if (!TryAuthenticateHttpHeader(proxyAuthValue, out string routeKey))
+            {
+                byte[] challenge = Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 407 Proxy Authentication Required\r\n" +
+                    "Proxy-Authenticate: Basic realm=\"AppProxy\"\r\n" +
+                    "Connection: close\r\nContent-Length: 0\r\n\r\n");
+                await localStream.WriteAsync(challenge, hct);
+                return;
+            }
+
+            bool isConnect = string.Equals(method, "CONNECT", StringComparison.OrdinalIgnoreCase);
+            string targetHost;
+            int targetPort;
+            string forwardPathAndQuery = "/";
+
+            if (isConnect)
+            {
+                if (!TryParseAuthority(target, defaultPort: 443, out targetHost, out targetPort))
+                {
+                    await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                    return;
+                }
+            }
+            else
+            {
+                if (!Uri.TryCreate(target, UriKind.Absolute, out Uri? uri) ||
+                    (uri.Scheme is not ("http" or "https")))
+                {
+                    await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                    return;
+                }
+                targetHost = uri.Host;
+                targetPort = uri.IsDefaultPort ? (uri.Scheme == "https" ? 443 : 80) : uri.Port;
+                forwardPathAndQuery = string.IsNullOrEmpty(uri.PathAndQuery) ? "/" : uri.PathAndQuery;
+            }
+
+            string trimmedHost = targetHost.Trim().Trim('[', ']');
+            IPAddress? preResolvedIp = IPAddress.TryParse(trimmedHost, out IPAddress? parsedIp) ? parsedIp : null;
+            if (IsSelfTarget(trimmedHost, targetPort, preResolvedIp))
+            {
+                RecordRequest(targetHost, targetPort, new RouteDecision(RoutingAction.Reject, "SelfLoop"), routeKey);
+                await SendHttpStatusAsync(localStream, "403 Forbidden", hct);
+                return;
+            }
+
+            BrowserProxyRoute route = GetEffectiveRoute(routeKey);
+            RouteDecision decision = route.Router.Evaluate(
+                targetHost,
+                preResolvedIp,
+                isFakeIpDomain: false,
+                hasProxy: route.Proxy is not null);
+            RecordRequest(targetHost, targetPort, decision, routeKey);
+
+            if (decision.Action == RoutingAction.Reject)
+            {
+                await SendHttpStatusAsync(localStream, "403 Forbidden", hct);
+                return;
+            }
+
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+            (TcpClient? upstreamClient, Stream? upstreamStream) = (null, null);
+            try
+            {
+                try
+                {
+                    (upstreamClient, upstreamStream) = await ConnectUpstreamAsync(
+                        route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+                }
+                catch
+                {
+                    await SendHttpStatusAsync(localStream, "502 Bad Gateway", connectCts.Token);
+                    return;
+                }
+
+                if (isConnect)
+                {
+                    byte[] ok = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                    await localStream.WriteAsync(ok, connectCts.Token);
+                    if (remainingLen > 0)
+                    {
+                        await upstreamStream.WriteAsync(buffer.AsMemory(bodyStart, remainingLen), connectCts.Token);
+                    }
+                }
+                else
+                {
+                    byte[] rewrittenHeader = BuildForwardedHttpHeader(
+                        method, forwardPathAndQuery, version, lines, targetHost, targetPort);
+                    await upstreamStream.WriteAsync(rewrittenHeader, connectCts.Token);
+                    if (remainingLen > 0)
+                    {
+                        await upstreamStream.WriteAsync(buffer.AsMemory(bodyStart, remainingLen), connectCts.Token);
+                    }
+                }
+
+                await RelayBidirectionalAsync(localClient.Client, localStream, upstreamClient.Client, upstreamStream, ct);
+            }
+            finally
+            {
+                if (upstreamStream is not null && upstreamClient is not null && !ReferenceEquals(upstreamStream, upstreamClient.GetStream()))
+                {
+                    await upstreamStream.DisposeAsync();
+                }
+                upstreamClient?.Dispose();
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private async Task<(TcpClient Client, Stream Stream)> ConnectUpstreamAsync(
+        BrowserProxyRoute route,
+        RouteDecision decision,
+        string targetHost,
+        int targetPort,
+        IPAddress? preResolvedIp,
+        CancellationToken ct)
+    {
+        if (decision.Action == RoutingAction.Direct || route.Proxy is null)
+        {
+            bool bypassTun = route.DirectBypassGlobalTun &&
+                             !OutboundSocketConnector.IsLoopbackHostOrIp(targetHost, preResolvedIp);
+            TcpClient direct = await OutboundSocketConnector.ConnectAsync(
+                targetHost,
+                targetPort,
+                preResolvedIp,
+                bypassTun,
+                route.PreferredOutboundInterface,
+                ct);
+            return (direct, direct.GetStream());
+        }
+
+        ProxyProfile transportProxy = route.Proxy;
+        bool effectiveBypass = route.BypassGlobalTun;
+        if (transportProxy.RequiresXrayCore)
+        {
+            if (route.XrayTransportResolver is null)
+            {
+                throw new InvalidOperationException("Xray-core transport resolver is not configured.");
+            }
+            (transportProxy, effectiveBypass) = await route.XrayTransportResolver(transportProxy, ct);
+        }
+
+        TcpClient upstream = await OutboundSocketConnector.ConnectAsync(
+            transportProxy.Host,
+            transportProxy.Port,
+            null,
+            effectiveBypass,
+            route.PreferredOutboundInterface,
+            ct);
+        try
+        {
+            Stream stream = upstream.GetStream();
+            if (transportProxy.Protocol == ProxyProtocol.Socks5)
+            {
+                await Socks5TunnelClient.ConnectAsync(stream, transportProxy, targetHost, targetPort, preResolvedIp, ct);
+            }
+            else
+            {
+                stream = await HttpConnectTunnelClient.ConnectAsync(stream, transportProxy, targetHost, targetPort, ct);
+            }
+            return (upstream, stream);
+        }
+        catch
+        {
+            upstream.Dispose();
+            throw;
+        }
+    }
+
+    private bool TryAuthenticateHttpHeader(string? headerValue, out string routeKey)
+    {
+        routeKey = DefaultRouteKey;
+        if (string.IsNullOrWhiteSpace(headerValue)) return false;
+        const string prefix = "Basic ";
+        if (!headerValue.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+
+        string b64 = headerValue[prefix.Length..].Trim();
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(b64);
+        }
+        catch
+        {
+            return false;
+        }
+
+        string creds = Encoding.UTF8.GetString(decoded);
+        int sep = creds.LastIndexOf(':');
+        if (sep <= 0) return false;
+        string user = creds[..sep];
+        string pass = creds[(sep + 1)..];
+        return TryAuthenticateAndParseRoute(user, pass, out routeKey);
+    }
+
+    private static byte[] BuildForwardedHttpHeader(
+        string method,
+        string pathAndQuery,
+        string version,
+        string[] lines,
+        string host,
+        int port)
+    {
+        var sb = new StringBuilder(512);
+        sb.Append(method).Append(' ').Append(pathAndQuery).Append(' ').Append(version).Append("\r\n");
+
+        bool hasHost = false;
+        for (int i = 1; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            int colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            string name = line[..colon].Trim();
+            if (string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "Proxy-Connection", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "Connection", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase))
+            {
+                hasHost = true;
+            }
+            sb.Append(line).Append("\r\n");
+        }
+
+        if (!hasHost)
+        {
+            string hostHeader = port == 80
+                ? host
+                : (host.Contains(':') && !host.StartsWith('[') ? $"[{host}]:{port}" : $"{host}:{port}");
+            sb.Append("Host: ").Append(hostHeader).Append("\r\n");
+        }
+
+        // Prevent HTTP/1.1 Keep-Alive reuse from smuggling a second request's Proxy-Authorization header upstream.
+        sb.Append("Connection: close\r\n\r\n");
+        return Encoding.ASCII.GetBytes(sb.ToString());
+    }
+
+    private static bool TryParseAuthority(string authority, int defaultPort, out string host, out int port)
+    {
+        host = string.Empty;
+        port = defaultPort;
+        if (string.IsNullOrWhiteSpace(authority)) return false;
+
+        if (authority.StartsWith('['))
+        {
+            int close = authority.IndexOf(']');
+            if (close <= 1) return false;
+            host = authority[1..close];
+            if (close + 1 < authority.Length)
+            {
+                if (authority[close + 1] != ':' ||
+                    !int.TryParse(authority[(close + 2)..], out port) ||
+                    port is <= 0 or > 65535)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        int colon = authority.LastIndexOf(':');
+        if (colon > 0)
+        {
+            host = authority[..colon];
+            if (!int.TryParse(authority[(colon + 1)..], out port) || port is <= 0 or > 65535)
+            {
+                return false;
+            }
+            return !string.IsNullOrWhiteSpace(host);
+        }
+
+        host = authority;
+        return !string.IsNullOrWhiteSpace(host);
+    }
+
+    private static int FindHeaderEnd(ReadOnlySpan<byte> span)
+    {
+        ReadOnlySpan<byte> delimiter = "\r\n\r\n"u8;
+        return span.IndexOf(delimiter);
+    }
+
+    private static async Task RelayBidirectionalAsync(
+        Socket localSocket,
+        Stream localStream,
+        Socket upstreamSocket,
+        Stream upstreamStream,
+        CancellationToken ct)
+    {
+        Task up = CopyStreamAsync(localStream, upstreamStream, upstreamSocket, ct);
+        Task down = CopyStreamAsync(upstreamStream, localStream, localSocket, ct);
+        await Task.WhenAll(up, down);
+    }
+
+    private static async Task CopyStreamAsync(Stream source, Stream destination, Socket destSocket, CancellationToken ct)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(32768);
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                int read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+                if (read <= 0) break;
+                await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+            try { destSocket.Shutdown(SocketShutdown.Send); } catch { }
+        }
+    }
+
+    private static Task SendHttpStatusAsync(Stream stream, string status, CancellationToken ct)
+    {
+        byte[] resp = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return stream.WriteAsync(resp, ct).AsTask();
+    }
+
+    private static Task SendSocks5ReplyAsync(Stream stream, byte rep, CancellationToken ct)
+    {
+        byte[] reply = [0x05, rep, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
+        return stream.WriteAsync(reply, ct).AsTask();
+    }
+
+    private static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken ct)
+    {
+        int offset = 0;
+        while (offset < buffer.Length)
+        {
+            int n = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), ct);
+            if (n <= 0) throw new EndOfStreamException();
+            offset += n;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _cts.Cancel();
+        try { _listener.Stop(); } catch { }
+        try { _cts.Dispose(); } catch { }
+        try { _connectionSlots.Dispose(); } catch { }
+    }
+}

@@ -13,12 +13,15 @@ public static class AppPaths
     public const string LogsFolderName = "logs";
     public const string CoresFolderName = "cores";
     public const string RulesFolderName = "rules";
+    public const string ExtensionFolderName = "extension";
     public const string NativeFolderName = "native";
     public const string BridgeExecutableName = "AppProxy.Bridge.exe";
     public const string XrayExecutableName = "xray.exe";
     public const string CnDomainsFileName = "cn-domains.txt";
     public const string CnIpv4FileName = "cn-ipv4.txt";
     public const string CnIpv6FileName = "cn-ipv6.txt";
+    public const string NativeHostChromiumManifestFileName = "com.appproxy.host.chromium.json";
+    public const string NativeHostFirefoxManifestFileName = "com.appproxy.host.firefox.json";
     public const string UiCrashLogFileName = "AppProxy.UI.crash.log";
     public const string BridgeCrashLogFileName = "AppProxy.Bridge.crash.log";
 
@@ -109,6 +112,15 @@ public static class AppPaths
 
     public static string GetCnIpv6FilePath(string? customBaseDir = null) =>
         Path.Combine(GetRulesDirectory(customBaseDir), CnIpv6FileName);
+
+    public static string GetExtensionDirectory(string? customBaseDir = null) =>
+        Path.Combine(ResolveBaseDirectory(customBaseDir), ExtensionFolderName);
+
+    public static string GetNativeHostChromiumManifestPath(string? customBaseDir = null) =>
+        Path.Combine(GetDataDirectory(customBaseDir), NativeHostChromiumManifestFileName);
+
+    public static string GetNativeHostFirefoxManifestPath(string? customBaseDir = null) =>
+        Path.Combine(GetDataDirectory(customBaseDir), NativeHostFirefoxManifestFileName);
 
     public static string GetDefaultXrayExePath(string? customBaseDir = null) =>
         Path.Combine(GetCoresDirectory(customBaseDir), XrayExecutableName);

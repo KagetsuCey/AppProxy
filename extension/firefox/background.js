@@ -1,0 +1,452 @@
+const HOST_NAME = "com.appproxy.host";
+const REQUEST_TIMEOUT_MS = 35000;
+
+const DEFAULT_PREFS = {
+  enabled: false,
+  proxyId: null,
+  bypassCn: false,
+  bypassLan: true,
+  webrtcProtect: true,
+  lang: "auto",
+  containerRoutes: {}
+};
+
+let nativePort = null;
+let hostConnected = false;
+let lastHostError = "";
+let intentionalDisconnect = false;
+let nextReqId = 1;
+const pending = new Map();
+
+let cachedPrefs = { ...DEFAULT_PREFS };
+let cachedLocalProxy = null;
+let containerUsernames = {};
+let initialized = false;
+
+async function getPrefs() {
+  const data = await browser.storage.local.get("prefs");
+  cachedPrefs = {
+    ...DEFAULT_PREFS,
+    ...(data.prefs || {}),
+    containerRoutes: { ...(data.prefs?.containerRoutes || {}) }
+  };
+  return cachedPrefs;
+}
+
+async function savePrefs(partial) {
+  const current = await getPrefs();
+  const next = {
+    ...current,
+    ...partial,
+    containerRoutes: partial.containerRoutes
+      ? { ...partial.containerRoutes }
+      : { ...current.containerRoutes }
+  };
+  cachedPrefs = next;
+  await browser.storage.local.set({ prefs: next });
+  return next;
+}
+
+function updateBadge(state) {
+  if (state === "error") {
+    browser.action.setBadgeText({ text: "!" });
+    browser.action.setBadgeBackgroundColor({ color: "#D13438" });
+  } else if (state === "on") {
+    browser.action.setBadgeText({ text: "ON" });
+    browser.action.setBadgeBackgroundColor({ color: "#107C10" });
+  } else {
+    browser.action.setBadgeText({ text: "" });
+  }
+}
+
+async function applyWebRtcPolicy(enabled) {
+  try {
+    if (enabled) {
+      await browser.privacy.network.webRTCIPHandlingPolicy.set({
+        value: "disable_non_proxied_udp"
+      });
+    } else {
+      await browser.privacy.network.webRTCIPHandlingPolicy.clear({});
+    }
+  } catch (err) {
+    console.warn("Failed to update WebRTC policy:", err);
+  }
+}
+
+function rejectAllPending(reason) {
+  for (const [id, entry] of pending.entries()) {
+    clearTimeout(entry.timer);
+    entry.reject(new Error(reason));
+    pending.delete(id);
+  }
+}
+
+function hasAnyEnabledRoute(prefs) {
+  if (!prefs) return false;
+  if (prefs.enabled) return true;
+  return Object.values(prefs.containerRoutes || {}).some((r) => r && r.enabled);
+}
+
+function disconnectPortSilently() {
+  if (!nativePort) return;
+  const port = nativePort;
+  intentionalDisconnect = true;
+  nativePort = null;
+  hostConnected = false;
+  lastHostError = "";
+  cachedLocalProxy = null;
+  containerUsernames = {};
+  rejectAllPending("Native messaging host disconnected.");
+  try {
+    port.disconnect();
+  } catch {
+    // ignore
+  }
+}
+
+function ensurePort() {
+  if (nativePort) return nativePort;
+
+  const port = browser.runtime.connectNative(HOST_NAME);
+  nativePort = port;
+  hostConnected = true;
+  lastHostError = "";
+
+  port.onMessage.addListener((msg) => {
+    if (!msg || typeof msg.id === "undefined") return;
+    const entry = pending.get(String(msg.id));
+    if (!entry) return;
+    pending.delete(String(msg.id));
+    clearTimeout(entry.timer);
+    if (msg.ok) {
+      entry.resolve(msg.data);
+    } else {
+      entry.reject(new Error(msg.error || "Native host error"));
+    }
+  });
+
+  port.onDisconnect.addListener(() => {
+    const wasIntentional = intentionalDisconnect;
+    intentionalDisconnect = false;
+    const errText = browser.runtime.lastError?.message || "Native messaging host disconnected.";
+    nativePort = null;
+    hostConnected = false;
+    cachedLocalProxy = null;
+    containerUsernames = {};
+    rejectAllPending(errText);
+    if (wasIntentional) {
+      lastHostError = "";
+      refreshBadge();
+      return;
+    }
+    lastHostError = errText;
+    updateBadge("error");
+  });
+
+  return port;
+}
+
+function sendNative(type, payload = {}) {
+  return new Promise((resolve, reject) => {
+    let port;
+    try {
+      port = ensurePort();
+    } catch (err) {
+      hostConnected = false;
+      lastHostError = err?.message || String(err);
+      updateBadge("error");
+      reject(new Error(lastHostError));
+      return;
+    }
+
+    const id = String(nextReqId++);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`Host command timed out: ${type}`));
+    }, REQUEST_TIMEOUT_MS);
+
+    pending.set(id, { resolve, reject, timer });
+    try {
+      port.postMessage({ id, type, ...payload });
+    } catch (err) {
+      clearTimeout(timer);
+      pending.delete(id);
+      reject(err);
+    }
+  });
+}
+
+function refreshBadge() {
+  if (!hostConnected && (cachedPrefs.enabled || Object.keys(cachedPrefs.containerRoutes).length > 0)) {
+    updateBadge("error");
+    return;
+  }
+  const hasAnyEnabled =
+    cachedPrefs.enabled ||
+    Object.values(cachedPrefs.containerRoutes || {}).some((r) => r && r.enabled);
+  updateBadge(hasAnyEnabled ? "on" : "off");
+}
+
+async function syncAllRoutesWithHost() {
+  const prefs = await getPrefs();
+  await applyWebRtcPolicy(prefs.webrtcProtect);
+
+  const defRes = await sendNative("setRoute", {
+    routeKey: "default",
+    enabled: Boolean(prefs.enabled),
+    proxyId: prefs.proxyId || null,
+    bypassCn: Boolean(prefs.bypassCn),
+    bypassLan: Boolean(prefs.bypassLan)
+  });
+  cachedLocalProxy = defRes?.localProxy || null;
+  containerUsernames = {};
+
+  for (const [key, route] of Object.entries(prefs.containerRoutes || {})) {
+    if (!route) continue;
+    try {
+      const cRes = await sendNative("setRoute", {
+        routeKey: key,
+        enabled: Boolean(route.enabled),
+        proxyId: route.proxyId || null,
+        bypassCn: Boolean(route.bypassCn),
+        bypassLan: route.bypassLan !== false
+      });
+      if (cRes?.localProxy?.username) {
+        containerUsernames[key] = cRes.localProxy.username;
+      }
+    } catch (err) {
+      console.warn(`Failed to sync container route ${key}:`, err);
+    }
+  }
+
+  refreshBadge();
+  return defRes;
+}
+
+function isLocalhostUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase();
+    return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+browser.proxy.onRequest.addListener(
+  async (details) => {
+    if (!initialized) {
+      try {
+        await initPromise;
+      } catch {
+        // fail open below
+      }
+    }
+    if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
+      return { type: "direct" };
+    }
+    if (isLocalhostUrl(details.url)) {
+      return { type: "direct" };
+    }
+
+    const cookieStoreId = details.cookieStoreId || "";
+    const containerRoute =
+      cookieStoreId && cachedPrefs.containerRoutes ? cachedPrefs.containerRoutes[cookieStoreId] : null;
+
+    if (containerRoute) {
+      if (!containerRoute.enabled) {
+        return { type: "direct" };
+      }
+      const user = containerUsernames[cookieStoreId] || cachedLocalProxy.username;
+      return {
+        type: "socks",
+        host: cachedLocalProxy.host || "127.0.0.1",
+        port: Number(cachedLocalProxy.port),
+        username: user,
+        password: cachedLocalProxy.password,
+        proxyDNS: true
+      };
+    }
+
+    if (!cachedPrefs.enabled) {
+      return { type: "direct" };
+    }
+
+    return {
+      type: "socks",
+      host: cachedLocalProxy.host || "127.0.0.1",
+      port: Number(cachedLocalProxy.port),
+      username: cachedLocalProxy.username,
+      password: cachedLocalProxy.password,
+      proxyDNS: true
+    };
+  },
+  { urls: ["<all_urls>"] }
+);
+
+async function listContainers() {
+  try {
+    if (!browser.contextualIdentities) return [];
+    const list = await browser.contextualIdentities.query({});
+    return list.map((c) => ({
+      id: c.cookieStoreId,
+      name: c.name,
+      color: c.colorCode || "#6B7280"
+    }));
+  } catch {
+    return [];
+  }
+}
+
+browser.runtime.onMessage.addListener((msg) => {
+  return (async () => {
+    try {
+      const prefs = await getPrefs();
+      switch (msg?.cmd) {
+        case "getPopupState": {
+          const containers = await listContainers();
+          let hostState = null;
+          let error = "";
+          try {
+            if (!hostConnected) {
+              await syncAllRoutesWithHost();
+            }
+            hostState = await sendNative("getState");
+            if (hostState?.localProxy) {
+              cachedLocalProxy = hostState.localProxy;
+            }
+            hostConnected = true;
+            lastHostError = "";
+          } catch (err) {
+            error = err?.message || lastHostError || "Failed to connect to AppProxy Native Host.";
+            hostConnected = false;
+            lastHostError = error;
+          }
+          refreshBadge();
+          return { ok: !error, error, hostConnected, prefs, hostState, containers };
+        }
+
+        case "updatePrefs": {
+          const routeKey = msg.routeKey || "default";
+          if (routeKey !== "default") {
+            const existing = prefs.containerRoutes[routeKey] || {
+              enabled: true,
+              proxyId: prefs.proxyId,
+              bypassCn: prefs.bypassCn,
+              bypassLan: true
+            };
+            const merged = { ...existing, ...(msg.partial || {}) };
+            const containerRoutes = { ...prefs.containerRoutes, [routeKey]: merged };
+            const nextPrefs = await savePrefs({ containerRoutes });
+            const routeRes = await sendNative("setRoute", {
+              routeKey,
+              enabled: Boolean(merged.enabled),
+              proxyId: merged.proxyId || null,
+              bypassCn: Boolean(merged.bypassCn),
+              bypassLan: merged.bypassLan !== false
+            });
+            if (routeRes?.localProxy?.username) {
+              containerUsernames[routeKey] = routeRes.localProxy.username;
+            }
+            if (!hasAnyEnabledRoute(nextPrefs)) {
+              disconnectPortSilently();
+            }
+            refreshBadge();
+            return { ok: true, prefs: nextPrefs, routeRes };
+          }
+
+          const nextPrefs = await savePrefs(msg.partial || {});
+          if (typeof msg.partial?.webrtcProtect === "boolean") {
+            await applyWebRtcPolicy(nextPrefs.webrtcProtect);
+          }
+          if (
+            "enabled" in (msg.partial || {}) ||
+            "proxyId" in (msg.partial || {}) ||
+            "bypassCn" in (msg.partial || {}) ||
+            "bypassLan" in (msg.partial || {})
+          ) {
+            const routeRes = await sendNative("setRoute", {
+              routeKey: "default",
+              enabled: Boolean(nextPrefs.enabled),
+              proxyId: nextPrefs.proxyId || null,
+              bypassCn: Boolean(nextPrefs.bypassCn),
+              bypassLan: Boolean(nextPrefs.bypassLan)
+            });
+            if (routeRes?.localProxy) cachedLocalProxy = routeRes.localProxy;
+            if (!hasAnyEnabledRoute(nextPrefs)) {
+              disconnectPortSilently();
+            }
+            refreshBadge();
+            return { ok: true, prefs: nextPrefs, routeRes };
+          }
+          return { ok: true, prefs: nextPrefs };
+        }
+
+        case "clearContainerRoute": {
+          const routeKey = msg.routeKey;
+          if (!routeKey || routeKey === "default") {
+            return { ok: false, error: "Invalid container route key." };
+          }
+          const containerRoutes = { ...prefs.containerRoutes };
+          delete containerRoutes[routeKey];
+          delete containerUsernames[routeKey];
+          const nextPrefs = await savePrefs({ containerRoutes });
+          if (hostConnected) {
+            await sendNative("clearContainerRoute", { routeKey });
+          }
+          refreshBadge();
+          return { ok: true, prefs: nextPrefs };
+        }
+
+        case "reloadConfig": {
+          const hostState = await sendNative("reloadConfig");
+          await syncAllRoutesWithHost();
+          return { ok: true, hostState, prefs: cachedPrefs };
+        }
+
+        case "testProxy": {
+          const data = await sendNative("testProxy", { proxyId: msg.proxyId });
+          return { ok: true, data };
+        }
+
+        case "detectExitIp": {
+          const data = await sendNative("detectExitIp", { proxyId: msg.proxyId });
+          return { ok: true, data };
+        }
+
+        case "updateCnRules": {
+          const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null });
+          return { ok: true, data };
+        }
+
+        case "getStats": {
+          const data = await sendNative("getStats");
+          return { ok: true, data };
+        }
+
+        default:
+          return { ok: false, error: `Unknown command: ${msg?.cmd}` };
+      }
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  })();
+});
+
+async function initialize() {
+  try {
+    const prefs = await getPrefs();
+    await applyWebRtcPolicy(prefs.webrtcProtect);
+    if (hasAnyEnabledRoute(prefs)) {
+      try {
+        await syncAllRoutesWithHost();
+      } catch {
+        updateBadge("error");
+      }
+    }
+  } finally {
+    initialized = true;
+  }
+}
+
+const initPromise = initialize();

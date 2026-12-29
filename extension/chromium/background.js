@@ -1,0 +1,434 @@
+const HOST_NAME = "com.appproxy.host";
+const KEEPALIVE_ALARM = "appproxy-keepalive";
+const REQUEST_TIMEOUT_MS = 35000;
+
+const DEFAULT_PREFS = {
+  enabled: false,
+  proxyId: null,
+  bypassCn: false,
+  bypassLan: true,
+  webrtcProtect: true,
+  lang: "auto"
+};
+
+let nativePort = null;
+let hostConnected = false;
+let lastHostError = "";
+let intentionalDisconnect = false;
+let nextReqId = 1;
+const pending = new Map();
+const authRetries = new Map();
+
+let cachedLocalProxy = null;
+let cachedEnabled = false;
+let initPromise = null;
+const sessionStore = chrome.storage.session || chrome.storage.local;
+
+async function getPrefs() {
+  const data = await chrome.storage.local.get("prefs");
+  return { ...DEFAULT_PREFS, ...(data.prefs || {}) };
+}
+
+async function savePrefs(partial) {
+  const current = await getPrefs();
+  const next = { ...current, ...partial };
+  await chrome.storage.local.set({ prefs: next });
+  return next;
+}
+
+async function getSessionState() {
+  if (cachedLocalProxy && cachedEnabled) {
+    return { enabled: cachedEnabled, localProxy: cachedLocalProxy };
+  }
+  const data = await sessionStore.get("proxySession");
+  if (data.proxySession) {
+    cachedEnabled = Boolean(data.proxySession.enabled);
+    cachedLocalProxy = data.proxySession.localProxy || null;
+  }
+  return { enabled: cachedEnabled, localProxy: cachedLocalProxy };
+}
+
+async function setSessionState(enabled, info) {
+  cachedEnabled = Boolean(enabled && info && info.port);
+  cachedLocalProxy = info || null;
+  if (cachedLocalProxy) {
+    await sessionStore.set({ proxySession: { enabled: cachedEnabled, localProxy: cachedLocalProxy } });
+  } else {
+    await sessionStore.remove("proxySession");
+  }
+}
+
+function disconnectPortSilently() {
+  if (!nativePort) return;
+  const port = nativePort;
+  intentionalDisconnect = true;
+  nativePort = null;
+  hostConnected = false;
+  lastHostError = "";
+  rejectAllPending("Native messaging host disconnected.");
+  try {
+    port.disconnect();
+  } catch {
+    // ignore
+  }
+}
+
+function updateBadge(state) {
+  if (state === "error") {
+    chrome.action.setBadgeText({ text: "!" });
+    chrome.action.setBadgeBackgroundColor({ color: "#D13438" });
+  } else if (state === "on") {
+    chrome.action.setBadgeText({ text: "ON" });
+    chrome.action.setBadgeBackgroundColor({ color: "#107C10" });
+  } else {
+    chrome.action.setBadgeText({ text: "" });
+  }
+}
+
+async function applyWebRtcPolicy(enabled) {
+  try {
+    if (enabled) {
+      await chrome.privacy.network.webRTCIPHandlingPolicy.set({
+        value: "disable_non_proxied_udp"
+      });
+    } else {
+      await chrome.privacy.network.webRTCIPHandlingPolicy.clear({});
+    }
+  } catch (err) {
+    console.warn("Failed to update WebRTC policy:", err);
+  }
+}
+
+async function applyBrowserProxy(enabled, localProxy) {
+  cachedEnabled = Boolean(enabled && localProxy && localProxy.port);
+  if (!cachedEnabled) {
+    await chrome.proxy.settings.clear({ scope: "regular" });
+    chrome.alarms.clear(KEEPALIVE_ALARM);
+    updateBadge(lastHostError ? "error" : "off");
+    return;
+  }
+
+  await chrome.proxy.settings.set({
+    value: {
+      mode: "fixed_servers",
+      rules: {
+        singleProxy: {
+          scheme: "http",
+          host: localProxy.host || "127.0.0.1",
+          port: Number(localProxy.port)
+        },
+        bypassList: ["<local>", "localhost", "127.0.0.1", "[::1]"]
+      }
+    },
+    scope: "regular"
+  });
+  chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+  updateBadge("on");
+}
+
+function rejectAllPending(reason) {
+  for (const [id, entry] of pending.entries()) {
+    clearTimeout(entry.timer);
+    entry.reject(new Error(reason));
+    pending.delete(id);
+  }
+}
+
+function ensurePort() {
+  if (nativePort) return nativePort;
+
+  const port = chrome.runtime.connectNative(HOST_NAME);
+  nativePort = port;
+  hostConnected = true;
+  lastHostError = "";
+
+  port.onMessage.addListener((msg) => {
+    if (!msg || typeof msg.id === "undefined") return;
+    const entry = pending.get(String(msg.id));
+    if (!entry) return;
+    pending.delete(String(msg.id));
+    clearTimeout(entry.timer);
+    if (msg.ok) {
+      entry.resolve(msg.data);
+    } else {
+      entry.reject(new Error(msg.error || "Native host error"));
+    }
+  });
+
+  port.onDisconnect.addListener(async () => {
+    const wasIntentional = intentionalDisconnect;
+    intentionalDisconnect = false;
+    const errText = chrome.runtime.lastError?.message || "Native messaging host disconnected.";
+    nativePort = null;
+    hostConnected = false;
+    rejectAllPending(errText);
+    if (wasIntentional) {
+      lastHostError = "";
+      return;
+    }
+
+    lastHostError = errText;
+    await setSessionState(false, null);
+
+    // Fail-open so browser traffic isn't stuck on a dead loopback port.
+    try {
+      await applyBrowserProxy(false, null);
+    } catch {
+      // ignore
+    }
+    updateBadge("error");
+  });
+
+  return port;
+}
+
+function sendNative(type, payload = {}) {
+  return new Promise((resolve, reject) => {
+    let port;
+    try {
+      port = ensurePort();
+    } catch (err) {
+      hostConnected = false;
+      lastHostError = err?.message || String(err);
+      updateBadge("error");
+      reject(new Error(lastHostError));
+      return;
+    }
+
+    const id = String(nextReqId++);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`Host command timed out: ${type}`));
+    }, REQUEST_TIMEOUT_MS);
+
+    pending.set(id, { resolve, reject, timer });
+    try {
+      port.postMessage({ id, type, ...payload });
+    } catch (err) {
+      clearTimeout(timer);
+      pending.delete(id);
+      reject(err);
+    }
+  });
+}
+
+async function syncRouteWithHost(prefsOverride) {
+  const prefs = prefsOverride || (await getPrefs());
+  await applyWebRtcPolicy(prefs.webrtcProtect);
+
+  const res = await sendNative("setRoute", {
+    routeKey: "default",
+    enabled: Boolean(prefs.enabled),
+    proxyId: prefs.proxyId || null,
+    bypassCn: Boolean(prefs.bypassCn),
+    bypassLan: Boolean(prefs.bypassLan)
+  });
+
+  if (prefs.enabled && res && res.localProxy) {
+    await setSessionState(true, res.localProxy);
+    await applyBrowserProxy(true, res.localProxy);
+  } else {
+    await setSessionState(false, null);
+    await applyBrowserProxy(false, null);
+    disconnectPortSilently();
+  }
+  return res;
+}
+
+// Always invoke callback() on every path so non-proxy HTTP 401 requests never hang!
+chrome.webRequest.onAuthRequired.addListener(
+  (details, callback) => {
+    if (!details || !details.isProxy) {
+      callback({});
+      return;
+    }
+
+    const reqKey = String(details.requestId || "");
+    const count = (authRetries.get(reqKey) || 0) + 1;
+    if (count > 2) {
+      authRetries.delete(reqKey);
+      callback({ cancel: true });
+      return;
+    }
+    authRetries.set(reqKey, count);
+    if (authRetries.size > 512) {
+      authRetries.clear();
+    }
+
+    const respond = (session) => {
+      const enabled = Boolean(session?.enabled);
+      const localProxy = session?.localProxy || null;
+      const challengerHost = details.challenger?.host || "";
+      const challengerPort = Number(details.challenger?.port || 0);
+      if (
+        enabled &&
+        localProxy &&
+        localProxy.username &&
+        localProxy.password &&
+        (challengerHost === "127.0.0.1" || challengerHost === (localProxy.host || "127.0.0.1")) &&
+        challengerPort === Number(localProxy.port)
+      ) {
+        callback({
+          authCredentials: {
+            username: localProxy.username,
+            password: localProxy.password
+          }
+        });
+      } else {
+        callback({});
+      }
+    };
+
+    if (cachedEnabled && cachedLocalProxy) {
+      respond({ enabled: cachedEnabled, localProxy: cachedLocalProxy });
+    } else {
+      getSessionState()
+        .then(respond)
+        .catch(() => callback({}));
+    }
+  },
+  { urls: ["<all_urls>"] },
+  ["asyncBlocking"]
+);
+
+chrome.webRequest.onCompleted.addListener(
+  (details) => {
+    if (details?.requestId) authRetries.delete(String(details.requestId));
+  },
+  { urls: ["<all_urls>"] }
+);
+
+chrome.webRequest.onErrorOccurred.addListener(
+  (details) => {
+    if (details?.requestId) authRetries.delete(String(details.requestId));
+  },
+  { urls: ["<all_urls>"] }
+);
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name !== KEEPALIVE_ALARM) return;
+  const prefs = await getPrefs();
+  if (!prefs.enabled) {
+    chrome.alarms.clear(KEEPALIVE_ALARM);
+    return;
+  }
+  try {
+    await sendNative("ping");
+  } catch {
+    // Reconnect happens automatically on next command or popup open.
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  (async () => {
+    const prefs = await getPrefs();
+    switch (msg?.cmd) {
+      case "getPopupState": {
+        let hostState = null;
+        let error = "";
+        try {
+          if (!hostConnected) {
+            await syncRouteWithHost(prefs);
+          }
+          hostState = await sendNative("getState");
+          if (hostState?.localProxy && prefs.enabled) {
+            await setSessionState(true, hostState.localProxy);
+          }
+          await applyBrowserProxy(prefs.enabled, hostState?.localProxy || cachedLocalProxy);
+          hostConnected = true;
+          lastHostError = "";
+        } catch (err) {
+          error = err?.message || lastHostError || "Failed to connect to AppProxy Native Host.";
+          hostConnected = false;
+          lastHostError = error;
+          updateBadge("error");
+        }
+        return { ok: !error, error, hostConnected, prefs, hostState };
+      }
+
+      case "updatePrefs": {
+        const nextPrefs = await savePrefs(msg.partial || {});
+        if (typeof msg.partial?.webrtcProtect === "boolean") {
+          await applyWebRtcPolicy(nextPrefs.webrtcProtect);
+        }
+        if (
+          "enabled" in (msg.partial || {}) ||
+          "proxyId" in (msg.partial || {}) ||
+          "bypassCn" in (msg.partial || {}) ||
+          "bypassLan" in (msg.partial || {})
+        ) {
+          const routeRes = await syncRouteWithHost(nextPrefs);
+          return { ok: true, prefs: nextPrefs, routeRes };
+        }
+        return { ok: true, prefs: nextPrefs };
+      }
+
+      case "reloadConfig": {
+        const hostState = await sendNative("reloadConfig");
+        await syncRouteWithHost(prefs);
+        return { ok: true, hostState, prefs };
+      }
+
+      case "testProxy": {
+        const data = await sendNative("testProxy", { proxyId: msg.proxyId });
+        return { ok: true, data };
+      }
+
+      case "detectExitIp": {
+        const data = await sendNative("detectExitIp", { proxyId: msg.proxyId });
+        return { ok: true, data };
+      }
+
+      case "updateCnRules": {
+        const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null });
+        return { ok: true, data };
+      }
+
+      case "getStats": {
+        const data = await sendNative("getStats");
+        return { ok: true, data };
+      }
+
+      default:
+        return { ok: false, error: `Unknown command: ${msg?.cmd}` };
+    }
+  })()
+    .then(sendResponse)
+    .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+  return true;
+});
+
+function initialize() {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const prefs = await getPrefs();
+    await applyWebRtcPolicy(prefs.webrtcProtect);
+    if (prefs.enabled) {
+      try {
+        await syncRouteWithHost(prefs);
+      } catch {
+        await setSessionState(false, null);
+        await applyBrowserProxy(false, null);
+        updateBadge("error");
+      }
+    } else {
+      await setSessionState(false, null);
+      await applyBrowserProxy(false, null);
+      updateBadge("off");
+    }
+  })().finally(() => {
+    initPromise = null;
+  });
+  return initPromise;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  void initialize();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void initialize();
+});
+
+// Rehydrate auth/enabled state whenever Chrome wakes the MV3 Service Worker.
+void initialize();
