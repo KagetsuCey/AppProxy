@@ -34,7 +34,9 @@ AppProxy.sln
 │   ├── AppProxy.Core/            # WPF-free core library (models, tunnels, TUN bypass, Xray sidecar, shared memory, groups & policies)
 │   ├── AppProxy.Bridge/          # Independent background bridge process
 │   └── AppProxy.UI/              # .NET 10 WPF-UI desktop app (4 PageViews + Themes/Strings.{zh-CN,en-US}.xaml + modular MainViewModel.*.cs)
-├── docs/SECURITY_GUIDE.md        # Security and privacy guide
+├── docs/
+│   ├── SECURITY_GUIDE.md         # Security and privacy guide
+│   └── ROADMAP.md                # Future roadmap (browser extension companion, Bypass CN routing, etc.)
 ├── .github/workflows/            # GitHub Actions CI & automated release workflows
 ├── installer/AppProxy.iss        # Inno Setup 7 installer script
 ├── tests/AppProxy.Tests/         # xUnit unit, ABI contract, and UI/integration regression tests
@@ -51,6 +53,7 @@ AppProxy.sln
    - `IgnoreSystemProxy` (recommended on): Ignores system proxy settings and environment variables such as `HTTP_PROXY`.
    - `RemoteDns` (recommended on): Uses Fake-IP to prevent local DNS leaks.
    - `BypassLan`: Connects LAN and loopback addresses directly (Fake-IP ranges are always proxied).
+   - `BypassCn` (off by default): Connects directly for built-in or online-updated CN domains/IP CIDRs (`data\rules\`, supports proxy updates without leaking unknown domains to local DNS); manage custom `Direct` / `Proxy` / `Reject` rules under **Settings → Custom Rules**.
    - `InjectChildren`: Automatically injects spawned child processes.
    - `EnableUdpProxy` (on by default) / `BlockPublicUdp` (takes precedence over forwarding, returning `WSAECONNREFUSED`).
    - `MaxInstances` (default `1`): Prevents single-instance apps from handing off to an already running uninjected process.

@@ -37,7 +37,8 @@ public sealed class AppLauncherService : IDisposable
         bool bypassGlobalTun = true,
         string? preferredOutboundInterface = null,
         string? xrayCorePath = null,
-        BrowserAccountProfile? account = null)
+        BrowserAccountProfile? account = null,
+        IEnumerable<RoutingRule>? routingRules = null)
     {
         if (string.IsNullOrWhiteSpace(app.ExePath) || !File.Exists(app.ExePath))
         {
@@ -60,7 +61,8 @@ public sealed class AppLauncherService : IDisposable
             bypassGlobalTun,
             preferredOutboundInterface,
             xrayCorePath,
-            baseDir);
+            baseDir,
+            routingRules);
 
         string? profileDirScope = request.ResolveInstanceProfileScope(baseDir);
         string? excludeProfileSubtree = request.ResolveExcludedProfileSubtree(baseDir);

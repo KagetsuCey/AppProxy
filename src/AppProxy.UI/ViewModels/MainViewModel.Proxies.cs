@@ -477,6 +477,10 @@ public partial class MainViewModel
         {
             XrayDownloadProxyId = Guid.Empty;
         }
+        if (!desiredIds.Contains(RulesDownloadProxyId))
+        {
+            RulesDownloadProxyId = Guid.Empty;
+        }
 
         SyncProxyChoices(XrayDownloadProxyChoices, desired, desiredIds);
     }

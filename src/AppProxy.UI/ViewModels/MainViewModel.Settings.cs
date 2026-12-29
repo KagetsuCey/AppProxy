@@ -12,6 +12,7 @@ namespace AppProxy.UI.ViewModels;
 public partial class MainViewModel
 {
     private CancellationTokenSource? _xrayDownloadCts;
+    private CancellationTokenSource? _cnRulesDownloadCts;
     private long _xrayRefreshGeneration;
 
     [ObservableProperty]
@@ -77,6 +78,38 @@ public partial class MainViewModel
 
     [ObservableProperty]
     private double _xrayDownloadProgressPercent;
+
+    [ObservableProperty]
+    private Guid _rulesDownloadProxyId = Guid.Empty;
+
+    [ObservableProperty]
+    private bool _isDownloadingCnRules;
+
+    [ObservableProperty]
+    private double _cnRulesDownloadProgressPercent;
+
+    [ObservableProperty]
+    private string _cnRulesDownloadStatusText = string.Empty;
+
+    [ObservableProperty]
+    private string _cnRulesState = "Baseline";
+
+    [ObservableProperty]
+    private string _cnRulesBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _cnRulesHeadline = string.Empty;
+
+    [ObservableProperty]
+    private string _cnRulesDetailText = string.Empty;
+
+    partial void OnRulesDownloadProxyIdChanged(Guid value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+        }
+    }
 
     partial void OnBypassGlobalTunChanged(bool value)
     {
@@ -466,6 +499,186 @@ public partial class MainViewModel
         catch (Exception ex)
         {
             StatusMessage = AppLocalization.T($"打开 Xray-core 目录失败: {ex.Message}", $"Failed to open Xray-core folder: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void RefreshCnRulesStatus()
+    {
+        CnRulesStatus status = CnRulesManager.GetStatus();
+        int customCount = RoutingRules.Count;
+        int enabledCustomCount = RoutingRules.Count(r => r.Enabled);
+
+        if (status.IsUsingDownloadedRules)
+        {
+            CnRulesState = "Ready";
+            CnRulesBadgeText = AppLocalization.T("✓ 已更新规则库", "✓ Updated Rules");
+            string updatedText = status.LastWriteUtc.HasValue
+                ? status.LastWriteUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                : AppLocalization.T("未知", "Unknown");
+            CnRulesHeadline = AppLocalization.T(
+                $"已加载在线 CN 规则 · 更新于 {updatedText}",
+                $"Loaded online CN rules · Updated {updatedText}");
+        }
+        else
+        {
+            CnRulesState = "Baseline";
+            CnRulesBadgeText = AppLocalization.T("内置精简基线", "Built-in Baseline");
+            CnRulesHeadline = AppLocalization.T(
+                "当前使用内置精简国内规则基线（建议点击上方「更新国内规则」获取完整规则库）",
+                "Using built-in CN baseline (update online for full coverage)");
+        }
+
+        CnRulesDetailText = AppLocalization.T(
+            $"域名: {status.DomainCount} · IPv4 CIDR: {status.Ipv4CidrCount} · IPv6 CIDR: {status.Ipv6CidrCount} · 自定义规则: {enabledCustomCount}/{customCount} 启用 · 目录: {status.RulesDirectory}",
+            $"Domains: {status.DomainCount} · IPv4 CIDR: {status.Ipv4CidrCount} · IPv6 CIDR: {status.Ipv6CidrCount} · Custom rules: {enabledCustomCount}/{customCount} enabled · Dir: {status.RulesDirectory}");
+    }
+
+    [RelayCommand]
+    private async Task DownloadCnRulesAsync()
+    {
+        if (IsDownloadingCnRules) return;
+
+        ProxyProfile? selectedProxy = RulesDownloadProxyId == Guid.Empty
+            ? null
+            : Proxies.FirstOrDefault(p => p.Id == RulesDownloadProxyId);
+        IsDownloadingCnRules = true;
+        CnRulesDownloadProgressPercent = 0;
+        CnRulesDownloadStatusText = selectedProxy is null
+            ? AppLocalization.T("正在准备更新国内规则库...", "Preparing to update CN rules...")
+            : AppLocalization.T($"正在通过代理「{selectedProxy.Name}」准备更新国内规则库...", $"Preparing to update CN rules via \"{selectedProxy.Name}\"...");
+        _cnRulesDownloadCts = new CancellationTokenSource();
+
+        var progress = new Progress<CnRulesDownloadProgress>(p =>
+        {
+            CnRulesDownloadProgressPercent = Math.Clamp(p.Percent, 0, 100);
+            CnRulesDownloadStatusText = p.Stage;
+        });
+
+        try
+        {
+            CnRulesDownloadResult result = await CnRulesManager.DownloadRulesAsync(
+                progress: progress,
+                ct: _cnRulesDownloadCts.Token,
+                downloadProxy: selectedProxy,
+                bypassGlobalTun: BypassGlobalTun,
+                preferredOutboundInterface: string.IsNullOrWhiteSpace(PreferredOutboundInterface) ? null : PreferredOutboundInterface,
+                existingXrayCorePath: XrayCorePath);
+
+            _config.CnRulesLastUpdatedUtc = result.UpdatedUtc;
+            SaveConfiguration();
+            RefreshCnRulesStatus();
+            CnRulesDownloadProgressPercent = 100;
+            string okMsg = AppLocalization.T(
+                $"国内规则库更新成功（域名 {result.DomainCount} 条，IPv4 {result.Ipv4CidrCount} 条，IPv6 {result.Ipv6CidrCount} 条）",
+                $"CN rules updated ({result.DomainCount} domains, {result.Ipv4CidrCount} IPv4, {result.Ipv6CidrCount} IPv6 CIDRs)");
+            CnRulesDownloadStatusText = okMsg;
+            StatusMessage = okMsg;
+        }
+        catch (OperationCanceledException)
+        {
+            CnRulesDownloadStatusText = AppLocalization.T("已取消更新国内规则库", "CN rules update canceled");
+            StatusMessage = CnRulesDownloadStatusText;
+        }
+        catch (Exception ex)
+        {
+            string err = AppLocalization.T($"更新国内规则库失败: {ex.Message}", $"CN rules update failed: {ex.Message}");
+            CnRulesDownloadStatusText = err;
+            StatusMessage = err;
+            System.Windows.MessageBox.Show(
+                AppLocalization.T(
+                    $"{err}\n\n如无法直连 GitHub，可在上方「规则更新代理」中选择已有节点后重试。",
+                    $"{err}\n\nIf GitHub is unreachable directly, choose a proxy under \"Rules Update Proxy\" and retry."),
+                AppLocalization.T("规则更新失败", "Rules Update Failed"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _cnRulesDownloadCts?.Dispose();
+            _cnRulesDownloadCts = null;
+            IsDownloadingCnRules = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelDownloadCnRules()
+    {
+        try
+        {
+            _cnRulesDownloadCts?.Cancel();
+        }
+        catch
+        {
+        }
+    }
+
+    [RelayCommand]
+    private void OpenRulesDirectory()
+    {
+        try
+        {
+            string rulesDir = AppPaths.GetRulesDirectory();
+            Directory.CreateDirectory(rulesDir);
+            var psi = new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(rulesDir);
+            Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T($"打开规则目录失败: {ex.Message}", $"Failed to open rules folder: {ex.Message}");
+        }
+    }
+
+    public void AddOrUpdateRoutingRule(RoutingRule edited)
+    {
+        ArgumentNullException.ThrowIfNull(edited);
+        RoutingRule? existing = RoutingRules.FirstOrDefault(r => r.Id == edited.Id);
+        if (existing is not null)
+        {
+            int idx = RoutingRules.IndexOf(existing);
+            RoutingRules[idx] = edited;
+        }
+        else
+        {
+            RoutingRules.Add(edited);
+        }
+
+        SaveRoutingRules();
+        StatusMessage = AppLocalization.T($"已保存分流规则: {edited.Pattern}", $"Saved routing rule: {edited.Pattern}");
+    }
+
+    public void DeleteRoutingRule(RoutingRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        if (RoutingRules.Remove(rule))
+        {
+            SaveRoutingRules();
+            StatusMessage = AppLocalization.T($"已删除分流规则: {rule.Pattern}", $"Deleted routing rule: {rule.Pattern}");
+        }
+    }
+
+    public void MoveRoutingRule(RoutingRule rule, int delta)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        int index = RoutingRules.IndexOf(rule);
+        if (index < 0) return;
+        int target = index + delta;
+        if (target < 0 || target >= RoutingRules.Count) return;
+        RoutingRules.Move(index, target);
+        SaveRoutingRules();
+    }
+
+    public void SaveRoutingRules()
+    {
+        RefreshCnRulesStatus();
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
         }
     }
 }

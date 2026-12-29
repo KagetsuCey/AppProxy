@@ -17,8 +17,10 @@ public sealed class SessionContext
     public bool BypassLan { get; set; } = true;
     public bool RemoteDns { get; set; } = true;
     public bool BypassGlobalTun { get; set; } = true;
+    public bool DirectBypassGlobalTun { get; set; } = true;
     public string? PreferredOutboundInterface { get; set; }
     public string? ProtocolDisplayOverride { get; set; }
+    public TrafficRouter? Router { get; set; }
 }
 
 public sealed class LocalProxyBridge : IDisposable
@@ -141,8 +143,16 @@ public sealed class LocalProxyBridge : IDisposable
             _sessions.TryGetValue(nat.SessionId, out SessionContext? session);
             ProxyProfile? proxy = session?.Proxy;
             bool bypassLan = session?.BypassLan ?? true;
+            bool isFakeIpDomain = nat.TargetType == NativeTargetAddrType.FakeIp;
 
-            bool shouldDirect = proxy is null || (bypassLan && nat.TargetIp is not null && IsLanOrLoopback(nat.TargetIp));
+            RouteDecision decision = session?.Router is not null
+                ? session.Router.Evaluate(nat.TargetHost, nat.TargetIp, isFakeIpDomain, hasProxy: proxy is not null)
+                : (proxy is null || (bypassLan && nat.TargetIp is not null && IsLanOrLoopback(nat.TargetIp))
+                    ? new RouteDecision(RoutingAction.Direct, proxy is null ? "Direct" : "LAN")
+                    : new RouteDecision(RoutingAction.Proxy, "Proxy"));
+
+            bool shouldReject = decision.Action == RoutingAction.Reject;
+            bool shouldDirect = decision.Action == RoutingAction.Direct;
             string processLabel = session is not null && !string.IsNullOrEmpty(session.AppName)
                 ? session.AppName
                 : ResolveProcessName(nat.Pid);
@@ -150,6 +160,17 @@ public sealed class LocalProxyBridge : IDisposable
             string targetDisplay = IPAddress.TryParse(nat.TargetHost, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetworkV6
                 ? $"[{nat.TargetHost}]:{nat.TargetPort}"
                 : $"{nat.TargetHost}:{nat.TargetPort}";
+
+            string proxyLabel = shouldReject
+                ? "Reject"
+                : shouldDirect
+                    ? decision.FormatTcpLabel()
+                    : proxy!.Name;
+            string protocolLabel = shouldReject
+                ? "Reject"
+                : shouldDirect
+                    ? decision.FormatTcpLabel()
+                    : (session?.ProtocolDisplayOverride ?? proxy!.ProtocolDisplay);
 
             record = new ConnectionRecord
             {
@@ -160,10 +181,18 @@ public sealed class LocalProxyBridge : IDisposable
                 Pid = nat.Pid,
                 TargetDisplay = targetDisplay,
                 FakeIp = nat.FakeIpString ?? string.Empty,
-                ProxyName = shouldDirect ? "Direct" : proxy!.Name,
-                Protocol = shouldDirect ? "Direct" : (session?.ProtocolDisplayOverride ?? proxy!.ProtocolDisplay),
-                Status = "Connecting"
+                ProxyName = proxyLabel,
+                Protocol = protocolLabel,
+                Status = shouldReject ? "Rejected" : "Connecting",
+                ErrorMessage = shouldReject ? "Blocked by routing rule" : string.Empty
             };
+            if (shouldReject)
+            {
+                record.UpdateState("Rejected", error: "Blocked by routing rule");
+                ConnectionCreated?.Invoke(record);
+                return;
+            }
+
             ConnectionCreated?.Invoke(record);
 
             var sw = Stopwatch.StartNew();
@@ -171,6 +200,7 @@ public sealed class LocalProxyBridge : IDisposable
             connectCts.CancelAfter(TimeSpan.FromSeconds(15));
 
             bool bypassGlobalTun = session?.BypassGlobalTun ?? true;
+            bool directBypassGlobalTun = session?.DirectBypassGlobalTun ?? bypassGlobalTun;
             string? preferredOutbound = session?.PreferredOutboundInterface;
 
             if (shouldDirect)
@@ -178,8 +208,8 @@ public sealed class LocalProxyBridge : IDisposable
                 upstreamClient = await OutboundSocketConnector.ConnectAsync(
                     nat.TargetHost,
                     nat.TargetPort,
-                    nat.TargetIp,
-                    bypassGlobalTun,
+                    isFakeIpDomain ? null : nat.TargetIp,
+                    directBypassGlobalTun,
                     preferredOutbound,
                     connectCts.Token);
                 upstreamStream = upstreamClient.GetStream();

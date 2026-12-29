@@ -43,4 +43,7 @@ public sealed class AppConfig
     public string? PreferredOutboundInterface { get; set; }
     public string? XrayCorePath { get; set; }
     public Guid? XrayDownloadProxyId { get; set; }
+    public List<RoutingRule> RoutingRules { get; set; } = new();
+    public Guid? RulesDownloadProxyId { get; set; }
+    public DateTime? CnRulesLastUpdatedUtc { get; set; }
 }

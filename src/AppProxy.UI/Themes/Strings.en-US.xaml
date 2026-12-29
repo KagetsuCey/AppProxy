@@ -101,6 +101,7 @@
     <sys:String x:Key="Str_Monitor_StatusConnecting">Connecting</sys:String>
     <sys:String x:Key="Str_Monitor_StatusClosed">Closed</sys:String>
     <sys:String x:Key="Str_Monitor_StatusError">Error</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusRejected">Rejected</sys:String>
     <sys:String x:Key="Str_Monitor_EventTip">Filter by event category</sys:String>
     <sys:String x:Key="Str_Monitor_EventAll">All Events</sys:String>
     <sys:String x:Key="Str_Monitor_EventInjection">Launch &amp; Inject</sys:String>
@@ -422,5 +423,40 @@
     <sys:String x:Key="Str_ProxyPicker_EmptyTitle">No matching proxy nodes</sys:String>
     <sys:String x:Key="Str_ProxyPicker_ClearFilter">Clear filter</sys:String>
     <sys:String x:Key="Str_ProxyPicker_QuickDirect">Direct</sys:String>
+
+    <!-- Traffic Routing & Bypass CN -->
+    <sys:String x:Key="Str_DlgApp_BypassCnTitle">Bypass Mainland China (Bypass CN)</sys:String>
+    <sys:String x:Key="Str_DlgApp_BypassCnDesc">Connect directly for CN domains/IP CIDRs (bypasses global TUN without leaking unknown domains to local DNS).</sys:String>
+
+    <sys:String x:Key="Str_Settings_RoutingTitle">Traffic Routing &amp; Bypass CN Rules</sys:String>
+    <sys:String x:Key="Str_Settings_RoutingDesc">Manage built-in or online-updated CN domain/IP CIDR rules (supports proxy updates) and custom Direct / Proxy / Reject rules.</sys:String>
+    <sys:String x:Key="Str_Settings_RulesDownloadProxy">Rules Update Proxy</sys:String>
+    <sys:String x:Key="Str_Settings_RulesDownloadProxyTip">Select the proxy used when updating CN rule lists (Direct, SOCKS5, HTTP/HTTPS, or ready Xray nodes)</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateRules">Update CN Rules</sys:String>
+    <sys:String x:Key="Str_Settings_CancelRulesDownload">Cancel Update</sys:String>
+    <sys:String x:Key="Str_Settings_ManageRules">Custom Rules</sys:String>
+    <sys:String x:Key="Str_Settings_OpenRulesDir">Open Rules Folder</sys:String>
+
+    <sys:String x:Key="Str_DlgRules_Title">Custom Routing Rules</sys:String>
+    <sys:String x:Key="Str_DlgRules_Subtitle">Custom rules are evaluated top-to-bottom before Bypass CN (LAN bypass still runs first).</sys:String>
+    <sys:String x:Key="Str_DlgRules_FormAdd">Add Routing Rule</sys:String>
+    <sys:String x:Key="Str_DlgRules_FormEdit">Edit Routing Rule</sys:String>
+    <sys:String x:Key="Str_DlgRules_Type">Type</sys:String>
+    <sys:String x:Key="Str_DlgRules_Pattern">Pattern</sys:String>
+    <sys:String x:Key="Str_DlgRules_PatternPlaceholder">e.g. example.com or 203.0.113.0/24</sys:String>
+    <sys:String x:Key="Str_DlgRules_Action">Action</sys:String>
+    <sys:String x:Key="Str_DlgRules_Comment">Comment (optional)</sys:String>
+    <sys:String x:Key="Str_DlgRules_CommentPlaceholder">Note</sys:String>
+    <sys:String x:Key="Str_DlgRules_AddBtn">Add</sys:String>
+    <sys:String x:Key="Str_DlgRules_SaveBtn">Save</sys:String>
+    <sys:String x:Key="Str_DlgRules_CancelEditBtn">Cancel</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterTitle">Rule Tester</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterPlaceholder">Enter domain or IP (e.g. baidu.com / google.com / 223.5.5.5)</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterBypassCn">Simulate Bypass CN</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterBtn">Test</sys:String>
+    <sys:String x:Key="Str_DlgRules_Empty">No custom routing rules yet. Rules added above apply to newly launched proxy sessions.</sys:String>
+    <sys:String x:Key="Str_DlgRules_MoveUpTip">Move up (higher priority)</sys:String>
+    <sys:String x:Key="Str_DlgRules_MoveDownTip">Move down (lower priority)</sys:String>
+    <sys:String x:Key="Str_DlgRules_CloseBtn">Close</sys:String>
 
 </ResourceDictionary>

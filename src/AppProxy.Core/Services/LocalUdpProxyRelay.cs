@@ -25,8 +25,8 @@ public sealed class LocalUdpProxyRelay : IDisposable
     private readonly Socket? _socketV6;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _backgroundLoops;
-    private readonly ConcurrentDictionary<(byte IpFamily, ushort LocalPort), UdpFlowEntry> _flows = new();
-    private readonly Dictionary<(byte IpFamily, ushort LocalPort), FlowGate> _flowGates = new();
+    private readonly ConcurrentDictionary<(byte IpFamily, ushort LocalPort, bool IsDirect), UdpFlowEntry> _flows = new();
+    private readonly Dictionary<(byte IpFamily, ushort LocalPort, bool IsDirect), FlowGate> _flowGates = new();
     private readonly HashSet<Task> _activeReceiveLoops = new();
     private readonly SemaphoreSlim _pendingOpenSlots = new(32, 32);
     private readonly object _flowLock = new();
@@ -140,12 +140,61 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
     }
 
+    private readonly record struct ResolvedUdpRoute(
+        NatLookupResult Nat,
+        SessionContext Session,
+        RouteDecision Decision,
+        bool IsDirect);
+
+    private bool TryResolveRoute(
+        byte ipFamily,
+        ushort localPort,
+        out ResolvedUdpRoute route)
+    {
+        route = default;
+        NatLookupResult? nat = _shm.LookupNatAndResolveTarget(localPort, ipFamily, NativeNatProtocol.Udp);
+        if (nat is null) return false;
+
+        SessionContext? session = _sessionLookup(nat.SessionId);
+        if (session is null) return false;
+
+        bool isFakeIp = nat.TargetType == NativeTargetAddrType.FakeIp;
+        RouteDecision decision = session.Router is not null
+            ? session.Router.Evaluate(nat.TargetHost, nat.TargetIp, isFakeIp, hasProxy: session.Proxy is not null)
+            : (session.BypassLan && !isFakeIp && nat.TargetIp is not null && LocalProxyBridge.IsLanOrLoopback(nat.TargetIp)
+                ? new RouteDecision(RoutingAction.Direct, "LAN")
+                : new RouteDecision(RoutingAction.Proxy, "Proxy"));
+
+        if (decision.Action == RoutingAction.Reject) return false;
+
+        bool isDirect;
+        if (decision.Action == RoutingAction.Direct)
+        {
+            // Preserve legacy behavior: LAN bypass skips the relay unless matched by a custom rule.
+            if (decision.Reason == "LAN") return false;
+            isDirect = true;
+        }
+        else
+        {
+            if (session.Proxy is not { Protocol: ProxyProtocol.Socks5 }) return false;
+            isDirect = false;
+        }
+
+        route = new ResolvedUdpRoute(nat, session, decision, isDirect);
+        return true;
+    }
+
     private async Task ForwardAsync(
         Socket socket, byte ipFamily, IPEndPoint client, ReadOnlyMemory<byte> payload, CancellationToken ct)
     {
         ushort localPort = (ushort)client.Port;
-        var key = (ipFamily, localPort);
-        if (_flows.TryGetValue(key, out UdpFlowEntry? fastEntry) && fastEntry.Association.IsAlive)
+        if (!TryResolveRoute(ipFamily, localPort, out ResolvedUdpRoute route))
+        {
+            return;
+        }
+
+        var key = (ipFamily, localPort, route.IsDirect);
+        if (_flows.TryGetValue(key, out UdpFlowEntry? fastEntry) && fastEntry.IsAlive)
         {
             FlowGate gate = RentGate(key);
             if (gate.Semaphore.Wait(0))
@@ -153,7 +202,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
                 bool needsOpen;
                 try
                 {
-                    needsOpen = await ForwardUnderHeldGateAsync(socket, key, client, payload, allowOpen: false, ct);
+                    needsOpen = await ForwardUnderHeldGateAsync(socket, key, client, route, payload, allowOpen: false, ct);
                 }
                 finally
                 {
@@ -173,17 +222,17 @@ public sealed class LocalUdpProxyRelay : IDisposable
             return;
         }
         byte[] payloadCopy = payload.ToArray();
-        TrackReceiveLoop(OpenAndForwardBackgroundAsync(socket, ipFamily, client, payloadCopy, ct));
+        TrackReceiveLoop(OpenAndForwardBackgroundAsync(socket, ipFamily, route, client, payloadCopy, ct));
     }
 
     private async Task OpenAndForwardBackgroundAsync(
-        Socket socket, byte ipFamily, IPEndPoint client, byte[] payload, CancellationToken ct)
+        Socket socket, byte ipFamily, ResolvedUdpRoute route, IPEndPoint client, byte[] payload, CancellationToken ct)
     {
         try
         {
             if (ct.IsCancellationRequested) return;
-            var key = (ipFamily, (ushort)client.Port);
-            await ForwardWithGateAsync(socket, key, client, payload, allowOpen: true, ct);
+            var key = (ipFamily, (ushort)client.Port, route.IsDirect);
+            await ForwardWithGateAsync(socket, key, client, route, payload, allowOpen: true, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -199,8 +248,8 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task ForwardWithGateAsync(
-        Socket socket, (byte IpFamily, ushort LocalPort) key, IPEndPoint client,
-        ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
+        Socket socket, (byte IpFamily, ushort LocalPort, bool IsDirect) key, IPEndPoint client,
+        ResolvedUdpRoute route, ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
     {
         FlowGate gate = RentGate(key);
         try
@@ -208,7 +257,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
             await gate.Semaphore.WaitAsync(ct);
             try
             {
-                await ForwardUnderHeldGateAsync(socket, key, client, payload, allowOpen, ct);
+                await ForwardUnderHeldGateAsync(socket, key, client, route, payload, allowOpen, ct);
             }
             finally
             {
@@ -222,23 +271,17 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task<bool> ForwardUnderHeldGateAsync(
-        Socket socket, (byte IpFamily, ushort LocalPort) key, IPEndPoint client,
-        ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
+        Socket socket, (byte IpFamily, ushort LocalPort, bool IsDirect) key, IPEndPoint client,
+        ResolvedUdpRoute route, ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        NatLookupResult? nat = _shm.LookupNatAndResolveTarget(key.LocalPort, key.IpFamily, NativeNatProtocol.Udp);
-        if (nat is null) return false;
-
-        SessionContext? session = _sessionLookup(nat.SessionId);
-        if (session?.Proxy is not { Protocol: ProxyProtocol.Socks5 } proxy) return false;
-        if (session.BypassLan && nat.TargetType != NativeTargetAddrType.FakeIp &&
-            nat.TargetIp is not null && LocalProxyBridge.IsLanOrLoopback(nat.TargetIp))
-        {
-            return false;
-        }
+        NatLookupResult nat = route.Nat;
+        SessionContext session = route.Session;
+        RouteDecision decision = route.Decision;
+        bool isFakeIp = nat.TargetType == NativeTargetAddrType.FakeIp;
 
         if (_flows.TryGetValue(key, out UdpFlowEntry? entry) &&
-            (!entry.Association.IsAlive || entry.SessionId != nat.SessionId || entry.Record.Pid != nat.Pid))
+            (!entry.IsAlive || entry.SessionId != nat.SessionId || entry.Record.Pid != nat.Pid))
         {
             CloseFlow(key, entry);
             entry = null;
@@ -247,18 +290,23 @@ public sealed class LocalUdpProxyRelay : IDisposable
         if (entry is null)
         {
             if (!allowOpen) return true;
-            entry = await OpenFlowAsync(key, socket, client, nat, session, proxy, ct);
+            entry = await OpenFlowAsync(key, socket, client, nat, session, decision, ct);
         }
         if (entry is null) return false;
 
         Interlocked.Exchange(ref entry.LastActivityTicks, Stopwatch.GetTimestamp());
         try
         {
-            await entry.Association.SendAsync(nat.TargetHost, nat.TargetPort, nat.TargetIp, payload, ct);
+            await entry.Transport.SendAsync(
+                nat.TargetHost,
+                nat.TargetPort,
+                isFakeIp ? null : nat.TargetIp,
+                payload,
+                ct);
         }
         catch (Exception ex)
         {
-            CloseFlow(key, entry, ct.IsCancellationRequested || !entry.Association.IsAlive ? null : ex.Message);
+            CloseFlow(key, entry, ct.IsCancellationRequested || !entry.IsAlive ? null : ex.Message);
             return false;
         }
 
@@ -267,13 +315,20 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task<UdpFlowEntry?> OpenFlowAsync(
-        (byte IpFamily, ushort LocalPort) key, Socket socket, IPEndPoint client, NatLookupResult nat,
-        SessionContext session, ProxyProfile proxy, CancellationToken ct)
+        (byte IpFamily, ushort LocalPort, bool IsDirect) key, Socket socket, IPEndPoint client, NatLookupResult nat,
+        SessionContext session, RouteDecision decision, CancellationToken ct)
     {
         string targetDisplay = IPAddress.TryParse(nat.TargetHost, out IPAddress? ip) &&
             ip.AddressFamily == AddressFamily.InterNetworkV6
             ? $"[{nat.TargetHost}]:{nat.TargetPort}"
             : $"{nat.TargetHost}:{nat.TargetPort}";
+        string proxyName = key.IsDirect
+            ? decision.FormatTcpLabel()
+            : session.Proxy!.Name;
+        string protocolLabel = key.IsDirect
+            ? decision.FormatUdpLabel()
+            : decision.FormatUdpLabel(session.ProtocolDisplayOverride);
+
         var record = new ConnectionRecord
         {
             Id = _nextConnId(),
@@ -285,15 +340,13 @@ public sealed class LocalUdpProxyRelay : IDisposable
             Pid = nat.Pid,
             TargetDisplay = targetDisplay,
             FakeIp = nat.FakeIpString ?? string.Empty,
-            ProxyName = proxy.Name,
-            Protocol = string.IsNullOrWhiteSpace(session.ProtocolDisplayOverride)
-                ? "SOCKS5/UDP"
-                : $"{session.ProtocolDisplayOverride}/UDP",
+            ProxyName = proxyName,
+            Protocol = protocolLabel,
             Status = "Connecting"
         };
 
         _onFlowOpened();
-        Socks5UdpAssociation? association = null;
+        IUdpRelayTransport? transport = null;
         UdpFlowEntry entry;
         try
         {
@@ -301,20 +354,34 @@ public sealed class LocalUdpProxyRelay : IDisposable
             var sw = Stopwatch.StartNew();
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             connectCts.CancelAfter(TimeSpan.FromSeconds(15));
-            association = await Socks5UdpAssociation.CreateAsync(
-                proxy, session.BypassGlobalTun, session.PreferredOutboundInterface, connectCts.Token);
+            if (key.IsDirect)
+            {
+                bool isLoopbackTarget =
+                    (nat.TargetIp is not null && IPAddress.IsLoopback(nat.TargetIp)) ||
+                    OutboundSocketConnector.IsLoopbackHostOrIp(nat.TargetHost);
+                transport = new DirectUdpTransport(
+                    key.IpFamily,
+                    session.DirectBypassGlobalTun && !isLoopbackTarget,
+                    session.PreferredOutboundInterface);
+            }
+            else
+            {
+                Socks5UdpAssociation association = await Socks5UdpAssociation.CreateAsync(
+                    session.Proxy!, session.BypassGlobalTun, session.PreferredOutboundInterface, connectCts.Token);
+                transport = new Socks5UdpTransport(association);
+            }
             record.UpdateState("Active", (int)sw.ElapsedMilliseconds);
             _onUpdated(record);
 
-            entry = new UdpFlowEntry(association, client, nat.SessionId, record);
-            ((byte IpFamily, ushort LocalPort) Key, UdpFlowEntry Entry)? evicted = null;
+            entry = new UdpFlowEntry(transport, client, nat.SessionId, record);
+            ((byte IpFamily, ushort LocalPort, bool IsDirect) Key, UdpFlowEntry Entry)? evicted = null;
             lock (_flowLock)
             {
                 if (_disposed) throw new OperationCanceledException(ct);
                 if (_flows.Count >= MaxActiveFlows && !_flows.ContainsKey(key))
                 {
                     long oldestTicks = long.MaxValue;
-                    (byte IpFamily, ushort LocalPort) oldestKey = default;
+                    (byte IpFamily, ushort LocalPort, bool IsDirect) oldestKey = default;
                     UdpFlowEntry? oldestEntry = null;
                     foreach (var kv in _flows)
                     {
@@ -340,7 +407,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
         catch (Exception ex)
         {
-            association?.Dispose();
+            transport?.Dispose();
             record.UpdateState("Error", error: ex.Message);
             try { _onUpdated(record); }
             finally { _onFlowClosed(); }
@@ -367,7 +434,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task ReceiveLoopAsync(
-        (byte IpFamily, ushort LocalPort) key, UdpFlowEntry entry, Socket socket, CancellationToken ct)
+        (byte IpFamily, ushort LocalPort, bool IsDirect) key, UdpFlowEntry entry, Socket socket, CancellationToken ct)
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(DatagramBufferSize);
         string? error = null;
@@ -375,8 +442,8 @@ public sealed class LocalUdpProxyRelay : IDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                int length = await entry.Association.ReceiveRawAsync(buffer.AsMemory(0, DatagramBufferSize), ct);
-                if (!TryGetReplyPayload(buffer, length, out ReadOnlyMemory<byte> reply)) continue;
+                ReadOnlyMemory<byte> reply = await entry.Transport.ReceivePayloadAsync(buffer.AsMemory(0, DatagramBufferSize), ct);
+                if (reply.IsEmpty) continue;
 
                 Interlocked.Exchange(ref entry.LastActivityTicks, Stopwatch.GetTimestamp());
                 await socket.SendToAsync(reply, SocketFlags.None, entry.ClientEndPoint, ct);
@@ -385,25 +452,13 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
         catch (Exception ex)
         {
-            if (!ct.IsCancellationRequested && entry.Association.IsAlive) error = ex.Message;
+            if (!ct.IsCancellationRequested && entry.IsAlive) error = ex.Message;
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
             CloseFlow(key, entry, error);
         }
-    }
-
-    private static bool TryGetReplyPayload(byte[] buffer, int length, out ReadOnlyMemory<byte> reply)
-    {
-        if (Socks5UdpClient.TryDecodeDatagram(buffer.AsSpan(0, length), out _, out _, out _, out var payload))
-        {
-            reply = buffer.AsMemory(length - payload.Length, payload.Length);
-            return true;
-        }
-
-        reply = default;
-        return false;
     }
 
     private async Task ReapIdleFlowsAsync(CancellationToken ct)
@@ -443,7 +498,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private FlowGate RentGate((byte IpFamily, ushort LocalPort) key)
+    private FlowGate RentGate((byte IpFamily, ushort LocalPort, bool IsDirect) key)
     {
         lock (_flowLock)
         {
@@ -457,7 +512,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
     }
 
-    private void ReturnGate((byte IpFamily, ushort LocalPort) key, FlowGate gate)
+    private void ReturnGate((byte IpFamily, ushort LocalPort, bool IsDirect) key, FlowGate gate)
     {
         lock (_flowLock)
         {
@@ -469,12 +524,12 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
     }
 
-    private void CloseFlow((byte IpFamily, ushort LocalPort) key, UdpFlowEntry entry, string? error = null)
+    private void CloseFlow((byte IpFamily, ushort LocalPort, bool IsDirect) key, UdpFlowEntry entry, string? error = null)
     {
         lock (_flowLock)
         {
             if (!_flows.TryGetValue(key, out UdpFlowEntry? current) || current != entry) return;
-            entry.Association.Dispose();
+            entry.Transport.Dispose();
             _flows.TryRemove(key, out _);
         }
 
@@ -562,10 +617,175 @@ public sealed class LocalUdpProxyRelay : IDisposable
         public int Users { get; set; }
     }
 
-    private sealed class UdpFlowEntry(
-        Socks5UdpAssociation association, IPEndPoint clientEndPoint, uint sessionId, ConnectionRecord record)
+    private interface IUdpRelayTransport : IDisposable
     {
-        public Socks5UdpAssociation Association { get; } = association;
+        bool IsAlive { get; }
+        Task SendAsync(string host, int port, IPAddress? preResolvedIp, ReadOnlyMemory<byte> payload, CancellationToken ct);
+        Task<ReadOnlyMemory<byte>> ReceivePayloadAsync(Memory<byte> buffer, CancellationToken ct);
+    }
+
+    private sealed class Socks5UdpTransport(Socks5UdpAssociation association) : IUdpRelayTransport
+    {
+        public bool IsAlive => association.IsAlive;
+
+        public Task SendAsync(string host, int port, IPAddress? preResolvedIp, ReadOnlyMemory<byte> payload, CancellationToken ct) =>
+            association.SendAsync(host, port, preResolvedIp, payload, ct);
+
+        public async Task<ReadOnlyMemory<byte>> ReceivePayloadAsync(Memory<byte> buffer, CancellationToken ct)
+        {
+            int length = await association.ReceiveRawAsync(buffer, ct);
+            if (Socks5UdpClient.TryDecodeDatagram(buffer.Span[..length], out _, out _, out _, out var payload))
+            {
+                return buffer.Slice(length - payload.Length, payload.Length);
+            }
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
+        public void Dispose() => association.Dispose();
+    }
+
+    private sealed class DirectUdpTransport : IUdpRelayTransport
+    {
+        private const int MaxDnsCacheEntries = 256;
+        private readonly Socket _socket;
+        private readonly AddressFamily _family;
+        private readonly bool _bypassGlobalTun;
+        private readonly string? _preferredInterface;
+        private readonly ConcurrentDictionary<string, (IPAddress Address, DateTime ExpiresUtc, long NetworkEpoch)> _dnsCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly EndPoint _anyEndPoint;
+        private int _disposed;
+
+        public bool IsAlive => Volatile.Read(ref _disposed) == 0;
+
+        public DirectUdpTransport(byte ipFamily, bool bypassGlobalTun, string? preferredInterface)
+        {
+            _family = ipFamily == 6 ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork;
+            _bypassGlobalTun = bypassGlobalTun;
+            _preferredInterface = preferredInterface;
+            _anyEndPoint = new IPEndPoint(_family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+
+            _socket = new Socket(_family, SocketType.Dgram, ProtocolType.Udp);
+            try
+            {
+                Socks5UdpClient.DisableUdpConnectionReset(_socket);
+                if (_bypassGlobalTun)
+                {
+                    OutboundInterfaceInfo? outbound = PhysicalNetworkSelector.ResolveBestOutboundInterface(_preferredInterface);
+                    if (outbound is not null)
+                    {
+                        OutboundSocketConnector.ApplyUnicastInterface(_socket, _family, outbound);
+                    }
+                }
+                _socket.Bind(_anyEndPoint);
+            }
+            catch
+            {
+                _socket.Dispose();
+                throw;
+            }
+        }
+
+        public async Task SendAsync(string host, int port, IPAddress? preResolvedIp, ReadOnlyMemory<byte> payload, CancellationToken ct)
+        {
+            IPAddress targetIp = preResolvedIp ?? await ResolveTargetAsync(host, ct);
+            if (_family == AddressFamily.InterNetwork && targetIp.IsIPv4MappedToIPv6)
+            {
+                targetIp = targetIp.MapToIPv4();
+            }
+            if (targetIp.AddressFamily != _family)
+            {
+                throw new SocketException((int)SocketError.AddressFamilyNotSupported);
+            }
+            await _socket.SendToAsync(payload, SocketFlags.None, new IPEndPoint(targetIp, port), ct);
+        }
+
+        public async Task<ReadOnlyMemory<byte>> ReceivePayloadAsync(Memory<byte> buffer, CancellationToken ct)
+        {
+            SocketReceiveFromResult received = await _socket.ReceiveFromAsync(buffer, SocketFlags.None, _anyEndPoint, ct);
+            return received.ReceivedBytes > 0 ? buffer[..received.ReceivedBytes] : ReadOnlyMemory<byte>.Empty;
+        }
+
+        private async Task<IPAddress> ResolveTargetAsync(string host, CancellationToken ct)
+        {
+            if (IPAddress.TryParse(host, out IPAddress? literal))
+            {
+                if (_family == AddressFamily.InterNetwork && literal.IsIPv4MappedToIPv6)
+                {
+                    literal = literal.MapToIPv4();
+                }
+                if (literal.AddressFamily != _family)
+                {
+                    throw new SocketException((int)SocketError.AddressFamilyNotSupported);
+                }
+                return literal;
+            }
+
+            long currentEpoch = PhysicalNetworkSelector.NetworkEpoch;
+            DateTime nowUtc = DateTime.UtcNow;
+            if (_dnsCache.TryGetValue(host, out var cached) &&
+                cached.ExpiresUtc > nowUtc &&
+                cached.NetworkEpoch == currentEpoch)
+            {
+                return cached.Address;
+            }
+
+            OutboundInterfaceInfo? outbound = _bypassGlobalTun && !OutboundSocketConnector.IsLoopbackHostOrIp(host)
+                ? PhysicalNetworkSelector.ResolveBestOutboundInterface(_preferredInterface)
+                : null;
+            IPAddress[] addresses = outbound is not null
+                ? await PhysicalDnsResolver.ResolveAsync(host, outbound, ct)
+                : await Dns.GetHostAddressesAsync(host, ct);
+
+            IPAddress? chosen = null;
+            foreach (IPAddress candidate in addresses)
+            {
+                IPAddress normalized = _family == AddressFamily.InterNetwork && candidate.IsIPv4MappedToIPv6
+                    ? candidate.MapToIPv4()
+                    : candidate;
+                if (normalized.AddressFamily == _family)
+                {
+                    chosen = normalized;
+                    break;
+                }
+            }
+            if (chosen is null)
+            {
+                throw new SocketException((int)SocketError.HostNotFound);
+            }
+
+            if (_dnsCache.Count >= MaxDnsCacheEntries && !_dnsCache.ContainsKey(host))
+            {
+                foreach (var kv in _dnsCache)
+                {
+                    if (kv.Value.ExpiresUtc <= nowUtc || kv.Value.NetworkEpoch != currentEpoch)
+                    {
+                        _dnsCache.TryRemove(kv.Key, out _);
+                    }
+                }
+                if (_dnsCache.Count >= MaxDnsCacheEntries)
+                {
+                    _dnsCache.Clear();
+                }
+            }
+
+            _dnsCache[host] = (chosen, nowUtc.AddMinutes(2), currentEpoch);
+            return chosen;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                _socket.Dispose();
+            }
+        }
+    }
+
+    private sealed class UdpFlowEntry(
+        IUdpRelayTransport transport, IPEndPoint clientEndPoint, uint sessionId, ConnectionRecord record)
+    {
+        public IUdpRelayTransport Transport { get; } = transport;
+        public bool IsAlive => Transport.IsAlive;
         public IPEndPoint ClientEndPoint { get; } = clientEndPoint;
         public uint SessionId { get; } = sessionId;
         public ConnectionRecord Record { get; } = record;

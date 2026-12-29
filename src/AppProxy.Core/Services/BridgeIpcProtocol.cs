@@ -26,6 +26,13 @@ public sealed class BridgeLaunchRequest
     [JsonPropertyName("bypassLan")]
     public bool BypassLan { get; set; } = true;
 
+    [JsonPropertyName("bypassCn")]
+    public bool BypassCn { get; set; }
+
+    [JsonPropertyName("routingRules")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<RoutingRule>? RoutingRules { get; set; }
+
     [JsonPropertyName("injectChildren")]
     public bool InjectChildren { get; set; } = true;
 
@@ -187,9 +194,19 @@ public sealed class BridgeLaunchRequest
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
         string? xrayCorePath,
-        string? baseDir = null)
+        string? baseDir = null,
+        IEnumerable<RoutingRule>? routingRules = null)
     {
         ArgumentNullException.ThrowIfNull(app);
+
+        List<RoutingRule>? enabledRules = routingRules?
+            .Where(r => r is not null && r.Enabled && !string.IsNullOrWhiteSpace(r.Pattern))
+            .Select(r => r.Clone())
+            .ToList();
+        if (enabledRules is { Count: 0 })
+        {
+            enabledRules = null;
+        }
 
         string appDisplayName = string.IsNullOrWhiteSpace(app.Name)
             ? Path.GetFileName(app.ExePath)
@@ -220,6 +237,8 @@ public sealed class BridgeLaunchRequest
                 WorkingDirectory = workingDir,
                 RemoteDns = app.RemoteDns,
                 BypassLan = app.BypassLan,
+                BypassCn = app.BypassCn,
+                RoutingRules = enabledRules,
                 InjectChildren = app.InjectChildren,
                 IgnoreSystemProxy = app.IgnoreSystemProxy,
                 BlockPublicUdp = app.BlockPublicUdp,
@@ -261,6 +280,8 @@ public sealed class BridgeLaunchRequest
             WorkingDirectory = workingDir,
             RemoteDns = app.RemoteDns,
             BypassLan = app.BypassLan,
+            BypassCn = app.BypassCn,
+            RoutingRules = enabledRules,
             InjectChildren = app.InjectChildren,
             IgnoreSystemProxy = app.IgnoreSystemProxy,
             BlockPublicUdp = app.BlockPublicUdp,

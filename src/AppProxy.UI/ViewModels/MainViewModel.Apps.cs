@@ -476,7 +476,13 @@ public partial class MainViewModel
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
-        var (ok, _, msg) = await _launcher.LaunchAppAsync(app, proxy, BypassGlobalTun, preferredNic, XrayCorePath);
+        var (ok, _, msg) = await _launcher.LaunchAppAsync(
+            app,
+            proxy,
+            BypassGlobalTun,
+            preferredNic,
+            XrayCorePath,
+            routingRules: RoutingRules);
         RefreshBridgeSummary();
         StatusMessage = msg;
         if (!ok)
@@ -595,7 +601,8 @@ public partial class MainViewModel
             BypassGlobalTun,
             preferredNic,
             XrayCorePath,
-            account);
+            account,
+            RoutingRules);
         RefreshBridgeSummary();
         StatusMessage = msg;
         if (!ok)

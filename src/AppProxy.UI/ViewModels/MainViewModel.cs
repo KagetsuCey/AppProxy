@@ -194,6 +194,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ProxyChoiceItem> ProxyChoices { get; } = new();
     public ObservableCollection<ProxyGroupFilterItem> ProxyGroupFilterChoices { get; } = new();
     public ObservableCollection<ProxyChoiceItem> XrayDownloadProxyChoices { get; } = new();
+    public ObservableCollection<RoutingRule> RoutingRules { get; } = new();
     public ObservableCollection<AppProfile> Apps { get; } = new();
     public ObservableCollection<ConnectionRecord> Connections { get; } = new();
     public ObservableCollection<ProcessEventRecord> ProcessEvents { get; } = new();
@@ -341,6 +342,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Subscriptions.Add(sub);
         }
         XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
+        RulesDownloadProxyId = _config.RulesDownloadProxyId ?? Guid.Empty;
+        foreach (RoutingRule rule in _config.RoutingRules ?? [])
+        {
+            RoutingRules.Add(rule);
+        }
         RefreshProxyChoices();
 
         foreach (var app in _config.Apps)
@@ -377,6 +383,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _uiFlushTimer.Tick += OnFlushTimerTick;
         _uiFlushTimer.Start();
         RefreshLocalizedStrings(refreshXrayAsync: false);
+        RefreshCnRulesStatus();
         _isInitializing = false;
         _ = RefreshXrayCoreStatusAsync();
 
@@ -477,6 +484,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ReTranslateStaticProxyTokens(proxy);
             proxy.NotifyLocalizationChanged();
         }
+        foreach (RoutingRule rule in RoutingRules)
+        {
+            rule.NotifyLocalizationChanged();
+        }
+        RefreshCnRulesStatus();
         RefreshAppStats();
         RefreshProxyStatsAndSelection();
         RefreshBridgeSummary();
@@ -594,6 +606,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ? null
             : XrayCorePath.Trim();
         _config.XrayDownloadProxyId = XrayDownloadProxyId == Guid.Empty ? null : XrayDownloadProxyId;
+        _config.RulesDownloadProxyId = RulesDownloadProxyId == Guid.Empty ? null : RulesDownloadProxyId;
+        _config.RoutingRules = RoutingRules.ToList();
         _configService.Save(_config);
     }
 
@@ -623,6 +637,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         CancelProxyBatch();
+        CancelDownloadCnRules();
         PhysicalNetworkSelector.NetworkChanged -= OnPhysicalNetworkChanged;
         Proxies.CollectionChanged -= OnProxiesCollectionChanged;
         foreach (ProxyProfile proxy in _observedProxies) proxy.PropertyChanged -= OnProxyItemPropertyChanged;

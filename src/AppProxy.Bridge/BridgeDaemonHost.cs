@@ -333,6 +333,12 @@ internal sealed class BridgeDaemonHost : IDisposable
             ? $"{Path.GetFileName(_request.ExePath)} [{_request.AccountName}]"
             : Path.GetFileName(_request.ExePath);
 
+        TrafficRouter router = TrafficRouter.Create(
+            _request.BypassLan,
+            _request.BypassCn,
+            _request.RoutingRules,
+            AppPaths.ResolveBaseDirectory());
+
         _bridge.RegisterSession(new SessionContext
         {
             SessionId = SessionId,
@@ -341,8 +347,10 @@ internal sealed class BridgeDaemonHost : IDisposable
             BypassLan = _request.BypassLan,
             RemoteDns = _request.RemoteDns,
             BypassGlobalTun = sessionBypassTun,
+            DirectBypassGlobalTun = _effectiveBypassTun,
             PreferredOutboundInterface = _request.PreferredOutboundInterface,
-            ProtocolDisplayOverride = protocolDisplayOverride
+            ProtocolDisplayOverride = protocolDisplayOverride,
+            Router = router
         });
     }
 
@@ -511,6 +519,14 @@ internal sealed class BridgeDaemonHost : IDisposable
             string tunTag = activeTunDetected ? "TUN Bypassed" : "Physical NIC";
             string nicTag = outboundIface is not null ? outboundIface.DisplaySummary : "System Default";
             launchMsg += $" [Outbound: {nicTag} ({tunTag})]";
+        }
+        if (_request.BypassCn)
+        {
+            launchMsg += " [BypassCN]";
+        }
+        if (_request.RoutingRules is { Count: > 0 } rules)
+        {
+            launchMsg += $" [Rules: {rules.Count}]";
         }
         if (warnSingleInstanceHandoff)
         {

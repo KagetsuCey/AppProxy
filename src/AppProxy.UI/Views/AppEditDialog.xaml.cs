@@ -50,6 +50,7 @@ public partial class AppEditDialog : FluentWindow
 
         RemoteDnsToggle.IsChecked = ResultApp.RemoteDns;
         BypassLanToggle.IsChecked = ResultApp.BypassLan;
+        BypassCnToggle.IsChecked = ResultApp.BypassCn;
         InjectChildrenToggle.IsChecked = ResultApp.InjectChildren;
         IgnoreSystemProxyToggle.IsChecked = ResultApp.IgnoreSystemProxy;
         EnableUdpProxyToggle.IsChecked = ResultApp.EnableUdpProxy;
@@ -317,6 +318,7 @@ public partial class AppEditDialog : FluentWindow
         ResultApp.ProxyProfileId = isBrowser ? null : (ProxyCombo.SelectedItem as ProxyChoiceItem)?.NullableId;
         ResultApp.RemoteDns = RemoteDnsToggle.IsChecked == true;
         ResultApp.BypassLan = BypassLanToggle.IsChecked == true;
+        ResultApp.BypassCn = BypassCnToggle.IsChecked == true;
         ResultApp.InjectChildren = InjectChildrenToggle.IsChecked == true;
         ResultApp.IgnoreSystemProxy = IgnoreSystemProxyToggle.IsChecked == true;
         ResultApp.EnableUdpProxy = EnableUdpProxyToggle.IsChecked == true;

@@ -510,6 +510,195 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Traffic Routing & Bypass CN Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
+                                    Background="{DynamicResource SemanticInfoBgBrush}">
+                                <ui:SymbolIcon Symbol="BranchFork24" FontSize="19" Foreground="{DynamicResource SemanticInfoBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{DynamicResource Str_Settings_RoutingTitle}"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="{DynamicResource Str_Settings_RoutingDesc}"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="2" Margin="8,0,0,0" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CnRulesState}" Value="Ready">
+                                                <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding CnRulesBadgeText}" FontSize="11" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CnRulesState}" Value="Ready">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                        </Grid>
+
+                        <Grid Margin="52,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_Settings_RulesDownloadProxy}"
+                                       VerticalAlignment="Center"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ComboBox x:Name="RulesDownloadProxySelector"
+                                      Grid.Column="2"
+                                      AutomationProperties.Name="{DynamicResource Str_Settings_RulesDownloadProxy}"
+                                      ItemsSource="{Binding XrayDownloadProxyChoices}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Id"
+                                      SelectedValue="{Binding RulesDownloadProxyId, Mode=TwoWay}"
+                                      ToolTip="{DynamicResource Str_Settings_RulesDownloadProxyTip}">
+                                <ComboBox.Style>
+                                    <Style TargetType="ComboBox" BasedOn="{StaticResource SearchableProxyComboBoxStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingCnRules}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ComboBox.Style>
+                            </ComboBox>
+                        </Grid>
+
+                        <WrapPanel Margin="52,10,0,0" Orientation="Horizontal">
+                            <ui:Button Content="{DynamicResource Str_Settings_UpdateRules}"
+                                       Icon="{ui:SymbolIcon ArrowDownload24}"
+                                       Appearance="Primary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding DownloadCnRulesCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingCnRules}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="{DynamicResource Str_Settings_CancelRulesDownload}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding CancelDownloadCnRulesCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingCnRules}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="{DynamicResource Str_Settings_ManageRules}"
+                                       Icon="{ui:SymbolIcon Settings24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,8,4"
+                                       Click="OnManageRoutingRulesClick" />
+                            <ui:Button Content="{DynamicResource Str_Settings_OpenRulesDir}"
+                                       Icon="{ui:SymbolIcon FolderOpen24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,0,4"
+                                       Command="{Binding OpenRulesDirectoryCommand}" />
+                        </WrapPanel>
+
+                        <StackPanel Margin="52,8,0,0">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDownloadingCnRules}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <ProgressBar Height="6"
+                                         Minimum="0"
+                                         Maximum="100"
+                                         Value="{Binding CnRulesDownloadProgressPercent, Mode=OneWay}" />
+                            <TextBlock Text="{Binding CnRulesDownloadStatusText}"
+                                       FontSize="11.5"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+
+                        <Border Margin="52,10,0,0" CornerRadius="8" Padding="12,10" BorderThickness="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource SemanticInfoBgBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SemanticInfoBorderBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CnRulesState}" Value="Ready">
+                                            <Setter Property="Background" Value="{DynamicResource SemanticSuccessBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SemanticSuccessBorderBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <TextBlock Text="{Binding CnRulesHeadline}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource SemanticInfoBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CnRulesState}" Value="Ready">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticSuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding CnRulesDetailText}"
+                                           FontSize="11.5"
+                                           Margin="0,4,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
                 <!-- Portable Config Card -->
                 <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
                     <StackPanel>

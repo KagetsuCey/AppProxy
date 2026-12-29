@@ -34,7 +34,9 @@ AppProxy.sln
 │   ├── AppProxy.Core/            # 无 WPF 依赖核心库（模型、隧道、TUN 绕过、Xray Sidecar、共享内存、分组与策略）
 │   ├── AppProxy.Bridge/          # 独立后台桥接进程
 │   └── AppProxy.UI/              # .NET 10 WPF-UI 桌面端（4 个 PageView + Themes/Strings.{zh-CN,en-US}.xaml + 模块化 MainViewModel.*.cs）
-├── docs/SECURITY_GUIDE.md        # 安全与隐私使用指南
+├── docs/
+│   ├── SECURITY_GUIDE.md         # 安全与隐私使用指南
+│   └── ROADMAP.md                # 后续待办与路线图（浏览器扩展伴侣模式、绕过国内分流等）
 ├── .github/workflows/            # GitHub Actions 自动构建、测试与发版工作流
 ├── installer/AppProxy.iss        # Inno Setup 7 安装脚本
 ├── tests/AppProxy.Tests/         # xUnit 单元测试、ABI 契约与 UI/集成回归测试
@@ -51,6 +53,7 @@ AppProxy.sln
    - `IgnoreSystemProxy`（推荐开启）：忽略系统代理与 `HTTP_PROXY` 等环境变量。
    - `RemoteDns`（推荐开启）：Fake-IP 防本地 DNS 泄漏。
    - `BypassLan`：内网与回环地址直连（Fake-IP 网段始终走代理）。
+   - `BypassCn`（默认关闭）：命中内置或在线更新的国内域名/IP CIDR 时直连（`data\rules\`，支持通过代理更新，不会把未知域名泄露给本地 DNS），并可在「系统设置 → 自定义规则」管理 `Direct` / `Proxy` / `Reject` 规则。
    - `InjectChildren`：自动注入派生子进程。
    - `EnableUdpProxy`（默认开启）/ `BlockPublicUdp`（优先于转发，返回 `WSAECONNREFUSED`）。
    - `MaxInstances`（默认 `1`）：防止单实例程序被已有未注入进程接管。

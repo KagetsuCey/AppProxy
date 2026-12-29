@@ -183,6 +183,7 @@
                         <ComboBoxItem Content="{DynamicResource Str_Monitor_StatusConnecting}" Tag="Connecting" />
                         <ComboBoxItem Content="{DynamicResource Str_Monitor_StatusClosed}" Tag="Closed" />
                         <ComboBoxItem Content="{DynamicResource Str_Monitor_StatusError}" Tag="Error" />
+                        <ComboBoxItem Content="{DynamicResource Str_Monitor_StatusRejected}" Tag="Rejected" />
                     </ComboBox>
 
                     <ComboBox Grid.Column="2"
@@ -376,6 +377,10 @@
                                                                 <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
                                                                 <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
                                                             </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Status}" Value="Rejected">
+                                                                <Setter Property="Background" Value="{DynamicResource SemanticErrorBgBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource SemanticErrorBorderBrush}" />
+                                                            </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Border.Style>
@@ -391,6 +396,9 @@
                                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticWarningBrush}" />
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding Status}" Value="Error">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding Status}" Value="Rejected">
                                                                     <Setter Property="Foreground" Value="{DynamicResource SemanticErrorBrush}" />
                                                                 </DataTrigger>
                                                             </Style.Triggers>

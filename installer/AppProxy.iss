@@ -74,10 +74,12 @@ Name: "{app}\data"; Check: not IsAdminInstallMode
 Name: "{app}\data\profiles"; Check: not IsAdminInstallMode
 Name: "{app}\data\logs"; Check: not IsAdminInstallMode
 Name: "{app}\data\cores"; Check: not IsAdminInstallMode
+Name: "{app}\data\rules"; Check: not IsAdminInstallMode
 Name: "{app}\data"; Permissions: users-modify; Check: IsAdminInstallMode
 Name: "{app}\data\profiles"; Permissions: users-modify; Check: IsAdminInstallMode
 Name: "{app}\data\logs"; Permissions: users-modify; Check: IsAdminInstallMode
 Name: "{app}\data\cores"; Permissions: users-modify; Check: IsAdminInstallMode
+Name: "{app}\data\rules"; Permissions: users-modify; Check: IsAdminInstallMode
 
 [Icons]
 Name: "{autoprograms}\AppProxy"; Filename: "{app}\AppProxy.UI.exe"

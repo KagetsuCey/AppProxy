@@ -73,6 +73,10 @@ public partial class AppProfile : ObservableObject
     private bool _bypassLan = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactPolicyTooltip))]
+    private bool _bypassCn;
+
+    [ObservableProperty]
     private bool _injectChildren = true;
 
     [ObservableProperty]
@@ -301,6 +305,7 @@ public partial class AppProfile : ObservableObject
             string binding = ShowBrowserAccountsPanel ? BrowserAccountCountDisplay : BoundProxyName;
             var policies = new List<string> { RemoteDns ? "Fake-IP" : AppLocalization.T("本地 DNS", "Local DNS") };
             if (BypassLan) policies.Add(AppLocalization.T("绕过局域网", "Bypass LAN"));
+            if (BypassCn) policies.Add(AppLocalization.T("绕过国内", "Bypass CN"));
             policies.Add(IgnoreSystemProxy
                 ? AppLocalization.T("忽略系统代理", "Ignore Sys Proxy")
                 : AppLocalization.T("跟随系统代理", "Follow Sys Proxy"));
@@ -333,6 +338,7 @@ public partial class AppProfile : ObservableObject
             ProxyProfileId = ProxyProfileId,
             RemoteDns = RemoteDns,
             BypassLan = BypassLan,
+            BypassCn = BypassCn,
             InjectChildren = InjectChildren,
             IgnoreSystemProxy = IgnoreSystemProxy,
             BlockPublicUdp = BlockPublicUdp,

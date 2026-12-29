@@ -101,6 +101,7 @@
     <sys:String x:Key="Str_Monitor_StatusConnecting">连接中</sys:String>
     <sys:String x:Key="Str_Monitor_StatusClosed">已关闭</sys:String>
     <sys:String x:Key="Str_Monitor_StatusError">异常 (Error)</sys:String>
+    <sys:String x:Key="Str_Monitor_StatusRejected">已阻断 (Rejected)</sys:String>
     <sys:String x:Key="Str_Monitor_EventTip">按事件类别筛选</sys:String>
     <sys:String x:Key="Str_Monitor_EventAll">全部事件</sys:String>
     <sys:String x:Key="Str_Monitor_EventInjection">启动与注入</sys:String>
@@ -422,5 +423,40 @@
     <sys:String x:Key="Str_ProxyPicker_EmptyTitle">未找到匹配的代理节点</sys:String>
     <sys:String x:Key="Str_ProxyPicker_ClearFilter">清除筛选</sys:String>
     <sys:String x:Key="Str_ProxyPicker_QuickDirect">切回直连</sys:String>
+
+    <!-- Traffic Routing & Bypass CN -->
+    <sys:String x:Key="Str_DlgApp_BypassCnTitle">绕过国内网站 (Bypass CN)</sys:String>
+    <sys:String x:Key="Str_DlgApp_BypassCnDesc">命中内置或已更新的国内域名/IP CIDR 时直连（绕过全局 TUN，且不会泄露未知域名至本地 DNS）。</sys:String>
+
+    <sys:String x:Key="Str_Settings_RoutingTitle">流量分流与国内直连规则 (Bypass CN)</sys:String>
+    <sys:String x:Key="Str_Settings_RoutingDesc">管理内置/在线更新的中国大陆域名与 IP CIDR 规则库（支持使用代理更新），以及全局自定义直连 / 代理 / 阻断规则。</sys:String>
+    <sys:String x:Key="Str_Settings_RulesDownloadProxy">规则更新代理</sys:String>
+    <sys:String x:Key="Str_Settings_RulesDownloadProxyTip">选择更新国内规则库时使用的代理节点（支持直连、SOCKS5、HTTP/HTTPS 与已就绪的 Xray 节点）</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateRules">更新国内规则</sys:String>
+    <sys:String x:Key="Str_Settings_CancelRulesDownload">取消更新</sys:String>
+    <sys:String x:Key="Str_Settings_ManageRules">自定义规则</sys:String>
+    <sys:String x:Key="Str_Settings_OpenRulesDir">打开规则目录</sys:String>
+
+    <sys:String x:Key="Str_DlgRules_Title">自定义分流规则</sys:String>
+    <sys:String x:Key="Str_DlgRules_Subtitle">自定义规则按列表顺序优先于「绕过国内」生效（局域网绕过仍最先匹配）。</sys:String>
+    <sys:String x:Key="Str_DlgRules_FormAdd">添加分流规则</sys:String>
+    <sys:String x:Key="Str_DlgRules_FormEdit">编辑分流规则</sys:String>
+    <sys:String x:Key="Str_DlgRules_Type">类型</sys:String>
+    <sys:String x:Key="Str_DlgRules_Pattern">匹配内容</sys:String>
+    <sys:String x:Key="Str_DlgRules_PatternPlaceholder">例如 example.com 或 203.0.113.0/24</sys:String>
+    <sys:String x:Key="Str_DlgRules_Action">动作</sys:String>
+    <sys:String x:Key="Str_DlgRules_Comment">备注（可选）</sys:String>
+    <sys:String x:Key="Str_DlgRules_CommentPlaceholder">规则说明</sys:String>
+    <sys:String x:Key="Str_DlgRules_AddBtn">添加</sys:String>
+    <sys:String x:Key="Str_DlgRules_SaveBtn">保存修改</sys:String>
+    <sys:String x:Key="Str_DlgRules_CancelEditBtn">取消编辑</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterTitle">规则测试器</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterPlaceholder">输入域名或 IP（如 baidu.com / google.com / 223.5.5.5）</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterBypassCn">模拟开启 Bypass CN</sys:String>
+    <sys:String x:Key="Str_DlgRules_TesterBtn">测试</sys:String>
+    <sys:String x:Key="Str_DlgRules_Empty">暂未添加自定义分流规则。在上方添加后将立即对新启动的代理会话生效。</sys:String>
+    <sys:String x:Key="Str_DlgRules_MoveUpTip">上移（提高优先级）</sys:String>
+    <sys:String x:Key="Str_DlgRules_MoveDownTip">下移（降低优先级）</sys:String>
+    <sys:String x:Key="Str_DlgRules_CloseBtn">关闭</sys:String>
 
 </ResourceDictionary>

@@ -12,9 +12,13 @@ public static class AppPaths
     public const string AccountsFolderName = "accounts";
     public const string LogsFolderName = "logs";
     public const string CoresFolderName = "cores";
+    public const string RulesFolderName = "rules";
     public const string NativeFolderName = "native";
     public const string BridgeExecutableName = "AppProxy.Bridge.exe";
     public const string XrayExecutableName = "xray.exe";
+    public const string CnDomainsFileName = "cn-domains.txt";
+    public const string CnIpv4FileName = "cn-ipv4.txt";
+    public const string CnIpv6FileName = "cn-ipv6.txt";
     public const string UiCrashLogFileName = "AppProxy.UI.crash.log";
     public const string BridgeCrashLogFileName = "AppProxy.Bridge.crash.log";
 
@@ -93,6 +97,18 @@ public static class AppPaths
 
     public static string GetCoresDirectory(string? customBaseDir = null) =>
         Path.Combine(GetDataDirectory(customBaseDir), CoresFolderName);
+
+    public static string GetRulesDirectory(string? customBaseDir = null) =>
+        Path.Combine(GetDataDirectory(customBaseDir), RulesFolderName);
+
+    public static string GetCnDomainsFilePath(string? customBaseDir = null) =>
+        Path.Combine(GetRulesDirectory(customBaseDir), CnDomainsFileName);
+
+    public static string GetCnIpv4FilePath(string? customBaseDir = null) =>
+        Path.Combine(GetRulesDirectory(customBaseDir), CnIpv4FileName);
+
+    public static string GetCnIpv6FilePath(string? customBaseDir = null) =>
+        Path.Combine(GetRulesDirectory(customBaseDir), CnIpv6FileName);
 
     public static string GetDefaultXrayExePath(string? customBaseDir = null) =>
         Path.Combine(GetCoresDirectory(customBaseDir), XrayExecutableName);

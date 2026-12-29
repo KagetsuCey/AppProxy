@@ -127,7 +127,8 @@ internal static class Program
                     proxy,
                     cfg.BypassGlobalTun,
                     cfg.PreferredOutboundInterface,
-                    cfg.XrayCorePath);
+                    cfg.XrayCorePath,
+                    routingRules: cfg.RoutingRules);
             }
             else if (launchFromStdin)
             {

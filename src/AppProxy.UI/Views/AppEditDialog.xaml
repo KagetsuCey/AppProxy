@@ -215,6 +215,19 @@
 
                         <Border Height="1" Margin="0,0,0,10" Background="{DynamicResource SubtleDividerBrush}" />
 
+                        <Grid Margin="0,0,0,10">
+                            <StackPanel Margin="0,0,64,0">
+                                <TextBlock Text="{DynamicResource Str_DlgApp_BypassCnTitle}" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_DlgApp_BypassCnDesc}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="BypassCnToggle" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Margin="0,0,0,10" Background="{DynamicResource SubtleDividerBrush}" />
+
                         <TextBlock Text="{DynamicResource Str_DlgApp_RuntimePolicyHeader}"
                                    FontSize="11.5"
                                    FontWeight="SemiBold"
