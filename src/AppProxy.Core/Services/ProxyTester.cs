@@ -18,7 +18,8 @@ public static class ProxyTester
         bool bypassGlobalTun = true,
         string? preferredOutboundInterface = null,
         string? xrayCorePath = null,
-        ProxyProfile? resolvedTransportOverride = null)
+        ProxyProfile? resolvedTransportOverride = null,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null)
     {
         proxy.IsTesting = true;
         proxy.LastLatencyMs = null;
@@ -32,8 +33,9 @@ public static class ProxyTester
 
             ProxyProfile transportProxy = proxy;
             bool effectiveBypass = bypassGlobalTun;
+            bool requiresXray = ProxyChainResolver.RequiresXrayCore(proxy, upstreamHops);
 
-            if (proxy.RequiresXrayCore)
+            if (requiresXray)
             {
                 if (resolvedTransportOverride is not null)
                 {
@@ -53,54 +55,50 @@ public static class ProxyTester
                         proxy,
                         bypassGlobalTun,
                         preferredOutboundInterface,
-                        timeoutCts.Token);
+                        timeoutCts.Token,
+                        enableUdp: false,
+                        upstreamHops: upstreamHops);
                     transportProxy = sidecar.PrimaryLocalSocksProfile;
                 }
                 effectiveBypass = false;
             }
 
+            IReadOnlyList<ProxyProfile> hops = (!requiresXray && upstreamHops is { Count: > 0 })
+                ? [.. upstreamHops, proxy]
+                : [transportProxy];
+
             bool requireEndToEndProbe =
-                proxy.RequiresXrayCore ||
+                requiresXray ||
                 resolvedTransportOverride is not null ||
-                IsLoopbackHost(transportProxy.Host);
+                IsLoopbackHost(hops[^1].Host);
 
             var sw = Stopwatch.StartNew();
-            using TcpClient tcp = await OutboundSocketConnector.ConnectAsync(
-                transportProxy.Host,
-                transportProxy.Port,
-                null,
+            (TcpClient tcp, Stream stream) = await ProxyTunnelConnector.ConnectChainAsync(
+                hops,
+                probeHost,
+                probePort,
+                targetIp: null,
                 effectiveBypass,
                 preferredOutboundInterface,
                 timeoutCts.Token);
 
-            Stream? ownedTunnelStream = null;
-            try
+            using (tcp)
             {
-                Stream stream = tcp.GetStream();
-                if (transportProxy.Protocol == ProxyProtocol.Socks5)
+                Stream? ownedTunnelStream = ReferenceEquals(stream, tcp.GetStream()) ? null : stream;
+                try
                 {
-                    await Socks5TunnelClient.ConnectAsync(stream, transportProxy, probeHost, probePort, null, timeoutCts.Token);
-                }
-                else
-                {
-                    stream = await HttpConnectTunnelClient.ConnectAsync(stream, transportProxy, probeHost, probePort, timeoutCts.Token);
-                    if (!ReferenceEquals(stream, tcp.GetStream()))
+                    if (requireEndToEndProbe)
                     {
-                        ownedTunnelStream = stream;
+                        await SendEndToEndProbeAsync(stream, probeHost, probePort, timeoutCts.Token);
                     }
+                    sw.Stop();
                 }
-
-                if (requireEndToEndProbe)
+                finally
                 {
-                    await SendEndToEndProbeAsync(stream, probeHost, probePort, timeoutCts.Token);
-                }
-                sw.Stop();
-            }
-            finally
-            {
-                if (ownedTunnelStream is not null)
-                {
-                    await ownedTunnelStream.DisposeAsync();
+                    if (ownedTunnelStream is not null)
+                    {
+                        await ownedTunnelStream.DisposeAsync();
+                    }
                 }
             }
 

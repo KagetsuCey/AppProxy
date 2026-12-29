@@ -53,6 +53,10 @@ public sealed partial class ActiveBridgeItem : ObservableObject
 
     public void UpdateFrom(BridgeStatusDto dto)
     {
+        uint prevTargetPid = TargetPid;
+        string prevEndpoint = EndpointDisplay;
+        int prevActive = ActiveConnections;
+
         TargetPid = dto.TargetPid;
         AppName = dto.AppName;
         AccountName = dto.AccountName;
@@ -76,8 +80,14 @@ public sealed partial class ActiveBridgeItem : ObservableObject
             }
         }
 
-        OnPropertyChanged(nameof(BridgeMetaDisplay));
-        OnPropertyChanged(nameof(ActiveConnsDisplay));
+        if (TargetPid != prevTargetPid || !string.Equals(EndpointDisplay, prevEndpoint, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(BridgeMetaDisplay));
+        }
+        if (ActiveConnections != prevActive)
+        {
+            OnPropertyChanged(nameof(ActiveConnsDisplay));
+        }
     }
 }
 

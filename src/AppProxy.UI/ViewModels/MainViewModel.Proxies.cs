@@ -1014,6 +1014,17 @@ public partial class MainViewModel
         }
     }
 
+    private IReadOnlyList<ProxyProfile>? ResolveUpstreamHopsSnapshot(
+        ProxyProfile proxy,
+        IReadOnlyDictionary<Guid, ProxyProfile>? lookupOverride = null)
+    {
+        IReadOnlyDictionary<Guid, ProxyProfile> lookup = lookupOverride ?? ProxyChainResolver.BuildLookup(Proxies);
+        IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out _);
+        return chain.Count > 1
+            ? chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList()
+            : null;
+    }
+
     [RelayCommand]
     private async Task DetectProxyExitIpAsync(ProxyProfile? proxy)
     {
@@ -1021,11 +1032,13 @@ public partial class MainViewModel
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
+        IReadOnlyList<ProxyProfile>? upstreamHops = ResolveUpstreamHopsSnapshot(proxy);
         ProxyExitIpInfo? info = await ProxyExitIpDetector.DetectAsync(
             proxy,
             BypassGlobalTun,
             preferredNic,
-            xrayCorePath: XrayCorePath);
+            xrayCorePath: XrayCorePath,
+            upstreamHops: upstreamHops);
         if (info is not null)
         {
             SaveConfiguration();
@@ -1070,9 +1083,23 @@ public partial class MainViewModel
         CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
+        IReadOnlyDictionary<Guid, ProxyProfile> chainLookup = ProxyChainResolver.BuildLookup(Proxies);
+        var upstreamByProxyId = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
+        foreach (ProxyProfile item in list)
+        {
+            IReadOnlyList<ProxyProfile>? hops = ResolveUpstreamHopsSnapshot(item, chainLookup);
+            if (hops is { Count: > 0 })
+            {
+                upstreamByProxyId[item.Id] = hops;
+            }
+        }
         try
         {
-            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsDetectingExitIp && p.ValidateXraySettings(out _)).ToList();
+            var vlessProxies = list.Where(p =>
+                !p.IsDetectingExitIp &&
+                ProxyChainResolver.RequiresXrayCore(p, upstreamByProxyId.GetValueOrDefault(p.Id)) &&
+                (!p.RequiresXrayCore || p.ValidateXraySettings(out _)) &&
+                (upstreamByProxyId.GetValueOrDefault(p.Id)?.All(h => !h.RequiresXrayCore || h.ValidateXraySettings(out _)) ?? true)).ToList();
             string? xrayExe = XrayCoreManager.ResolveXrayPath(XrayCorePath);
             if (vlessProxies.Count > 1 && xrayExe is not null)
             {
@@ -1083,7 +1110,9 @@ public partial class MainViewModel
                         vlessProxies,
                         BypassGlobalTun,
                         preferredNic,
-                        ct);
+                        ct,
+                        enableUdp: false,
+                        upstreamChainsByProxyId: upstreamByProxyId.Count > 0 ? upstreamByProxyId : null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -1122,7 +1151,8 @@ public partial class MainViewModel
                             preferredNic,
                             ct: ct,
                             xrayCorePath: XrayCorePath,
-                            resolvedTransportOverride: transportOverride);
+                            resolvedTransportOverride: transportOverride,
+                            upstreamHops: upstreamByProxyId.GetValueOrDefault(proxy.Id));
                         if (info is not null)
                         {
                             Interlocked.Increment(ref succeeded);
@@ -1652,6 +1682,7 @@ public partial class MainViewModel
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
+        IReadOnlyList<ProxyProfile>? upstreamHops = ResolveUpstreamHopsSnapshot(proxy);
         await ProxyTester.TestProxyAsync(
             proxy,
             TestProbeHost,
@@ -1659,7 +1690,8 @@ public partial class MainViewModel
             default,
             BypassGlobalTun,
             preferredNic,
-            XrayCorePath);
+            XrayCorePath,
+            upstreamHops: upstreamHops);
         if (string.Equals(ProxySortMode, "Latency", StringComparison.Ordinal))
         {
             FilteredProxies.Refresh();
@@ -1696,9 +1728,23 @@ public partial class MainViewModel
         CancellationToken ct = batchCts.Token;
 
         XraySidecarSession? batchSidecar = null;
+        IReadOnlyDictionary<Guid, ProxyProfile> chainLookup = ProxyChainResolver.BuildLookup(Proxies);
+        var upstreamByProxyId = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
+        foreach (ProxyProfile item in list)
+        {
+            IReadOnlyList<ProxyProfile>? hops = ResolveUpstreamHopsSnapshot(item, chainLookup);
+            if (hops is { Count: > 0 })
+            {
+                upstreamByProxyId[item.Id] = hops;
+            }
+        }
         try
         {
-            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTesting && p.ValidateXraySettings(out _)).ToList();
+            var vlessProxies = list.Where(p =>
+                !p.IsTesting &&
+                ProxyChainResolver.RequiresXrayCore(p, upstreamByProxyId.GetValueOrDefault(p.Id)) &&
+                (!p.RequiresXrayCore || p.ValidateXraySettings(out _)) &&
+                (upstreamByProxyId.GetValueOrDefault(p.Id)?.All(h => !h.RequiresXrayCore || h.ValidateXraySettings(out _)) ?? true)).ToList();
             string? xrayExe = XrayCoreManager.ResolveXrayPath(XrayCorePath);
             if (vlessProxies.Count > 1 && xrayExe is not null)
             {
@@ -1709,7 +1755,9 @@ public partial class MainViewModel
                         vlessProxies,
                         BypassGlobalTun,
                         preferredNic,
-                        ct);
+                        ct,
+                        enableUdp: false,
+                        upstreamChainsByProxyId: upstreamByProxyId.Count > 0 ? upstreamByProxyId : null);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -1744,7 +1792,8 @@ public partial class MainViewModel
                         if (!p.IsTesting && !ct.IsCancellationRequested)
                         {
                             ProxyProfile? transportOverride = batchSidecar?.GetLocalSocksProfile(p.Id);
-                            bool needsFallbackXrayGate = p.RequiresXrayCore && transportOverride is null;
+                            IReadOnlyList<ProxyProfile>? hops = upstreamByProxyId.GetValueOrDefault(p.Id);
+                            bool needsFallbackXrayGate = ProxyChainResolver.RequiresXrayCore(p, hops) && transportOverride is null;
                             if (needsFallbackXrayGate)
                             {
                                 await singleXrayGate.WaitAsync(ct);
@@ -1759,7 +1808,8 @@ public partial class MainViewModel
                                     BypassGlobalTun,
                                     preferredNic,
                                     XrayCorePath,
-                                    transportOverride);
+                                    transportOverride,
+                                    hops);
                             }
                             finally
                             {

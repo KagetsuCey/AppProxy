@@ -642,9 +642,11 @@ public class NativeMessagingTests
         {
             NativeMessagingStatus regA = NativeMessagingRegistryService.Register(
                 dirA, ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], store);
+            int expectedKeyCount = NativeMessagingRegistryService.ChromiumRegistrySubKeys.Length +
+                                   NativeMessagingRegistryService.FirefoxRegistrySubKeys.Length;
             Assert.True(regA.IsRegistered);
             Assert.True(regA.IsPathCurrent);
-            Assert.Equal(4, store.Values.Count);
+            Assert.Equal(expectedKeyCount, store.Values.Count);
 
             string chromiumJson = File.ReadAllText(AppPaths.GetNativeHostChromiumManifestPath(dirA));
             Assert.Contains($"chrome-extension://{NativeMessagingRegistryService.DefaultChromiumExtensionId}/", chromiumJson);
@@ -655,7 +657,7 @@ public class NativeMessagingTests
 
             // Unregister from dirB with onlyIfOwnedByBaseDir=true must NOT remove dirA's registration
             Assert.False(NativeMessagingRegistryService.Unregister(dirB, onlyIfOwnedByBaseDir: true, store));
-            Assert.Equal(4, store.Values.Count);
+            Assert.Equal(expectedKeyCount, store.Values.Count);
 
             // Moving portable folder to dirB auto-repairs registry and preserves extra allowed origin
             NativeMessagingStatus staleB = NativeMessagingRegistryService.GetStatus(dirB, store);
@@ -668,14 +670,14 @@ public class NativeMessagingTests
             string repairedJson = File.ReadAllText(AppPaths.GetNativeHostChromiumManifestPath(dirB));
             Assert.Contains("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/", repairedJson);
 
-            // Missing single browser key (Firefox) must report IsPathCurrent == false and Sync repairs all 4
+            // Missing single browser key (Firefox) must report IsPathCurrent == false and Sync repairs all expected keys
             store.DeleteKeyTree(NativeMessagingRegistryService.FirefoxRegistrySubKey);
             NativeMessagingStatus partial = NativeMessagingRegistryService.GetStatus(dirB, store);
             Assert.True(partial.IsRegistered);
             Assert.False(partial.IsPathCurrent);
             Assert.True(NativeMessagingRegistryService.SyncRegistrationIfMoved(dirB, store));
             Assert.True(NativeMessagingRegistryService.GetStatus(dirB, store).IsPathCurrent);
-            Assert.Equal(4, store.Values.Count);
+            Assert.Equal(expectedKeyCount, store.Values.Count);
 
             // Owned unregister removes keys and manifests
             Assert.True(NativeMessagingRegistryService.Unregister(dirB, onlyIfOwnedByBaseDir: true, store));
@@ -1761,6 +1763,104 @@ public class NativeMessagingTests
             AppConfig afterSave = cfgService.Load();
             Assert.Contains(afterSave.RoutingRules, r => r.Pattern == "external-ext.example" && r.Action == RoutingAction.Direct);
         }, seedEmptyConfig: true, prefix: "AppProxy_SaveRace_");
+
+    [Fact]
+    public async Task NativeMessagingHost_TestProxyAndDetectExitIp_CacheResultsInStateSnapshot()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmCache_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var probeListener = new TcpListener(IPAddress.Loopback, 0);
+            probeListener.Start();
+            int probePort = ((IPEndPoint)probeListener.LocalEndpoint).Port;
+
+            using var socksListener = new TcpListener(IPAddress.Loopback, 0);
+            socksListener.Start();
+            int socksPort = ((IPEndPoint)socksListener.LocalEndpoint).Port;
+
+            Task serveProbe = Task.Run(async () =>
+            {
+                using TcpClient c = await probeListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream s = c.GetStream();
+                byte[] buf = new byte[512];
+                _ = await s.ReadAsync(buf, cts.Token);
+                await s.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"), cts.Token);
+            }, cts.Token);
+
+            Task serveSocks = Task.Run(async () =>
+            {
+                using TcpClient c = await socksListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream s = c.GetStream();
+                await ServeMinimalSocks5OnceAsync(s, cts.Token);
+            }, cts.Token);
+
+            var node = new ProxyProfile { Name = "CacheNode", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = socksPort };
+            var cfgService = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            cfgService.Save(new AppConfig
+            {
+                BypassGlobalTun = false,
+                TestProbeHost = "127.0.0.1",
+                TestProbePort = probePort,
+                Proxies = [node]
+            });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+            string testResp = await host.HandleMessageJsonAsync(
+                JsonSerializer.Serialize(new { id = "1", type = "testProxy", proxyId = node.Id.ToString("D") }),
+                cts.Token);
+            int? testedLatency;
+            using (JsonDocument doc = JsonDocument.Parse(testResp))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean(), testResp);
+                testedLatency = doc.RootElement.GetProperty("data").GetProperty("latencyMs").GetInt32();
+                Assert.True(testedLatency > 0);
+            }
+
+            string stateResp = await host.HandleMessageJsonAsync("""{"id":"2","type":"getState"}""", cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(stateResp))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean(), stateResp);
+                JsonElement cachedNode = doc.RootElement.GetProperty("data").GetProperty("proxies")
+                    .EnumerateArray()
+                    .First(p => p.GetProperty("id").GetString() == node.Id.ToString("D"));
+                Assert.Equal(testedLatency, cachedNode.GetProperty("latencyMs").GetInt32());
+            }
+
+            await Task.WhenAll(serveSocks, serveProbe);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void NativeMessagingRegistryService_RegistersExtendedChromiumAndFirefoxBrowsers()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_RegExt_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new InMemoryRegistryStore();
+            NativeMessagingStatus status = NativeMessagingRegistryService.Register(tempDir, null, store);
+            Assert.True(status.IsRegistered);
+            Assert.True(status.IsPathCurrent);
+
+            Assert.Contains(store.Values.Keys, k => k.Contains(@"Software\Chromium\", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(store.Values.Keys, k => k.Contains(@"Software\Vivaldi\", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(store.Values.Keys, k => k.Contains(@"Software\LibreWolf\", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(store.Values.Keys, k => k.Contains(@"Software\Waterfox\", StringComparison.OrdinalIgnoreCase));
+
+            Assert.True(NativeMessagingRegistryService.Unregister(tempDir, onlyIfOwnedByBaseDir: true, store));
+            Assert.Empty(store.Values);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 
     [Fact]
     public Task MainViewModel_SharedProxy_SyncWritesBackGeneratedCredentials() =>

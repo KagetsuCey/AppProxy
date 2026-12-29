@@ -143,4 +143,36 @@ public class CredentialProtectorTests
         Assert.Single(parsed.Proxies);
         Assert.Equal("ExportSecretPassword", parsed.Proxies[0].Password);
     }
+
+    [Fact]
+    public Task MainViewModel_ShowsWarningStatusWhenDpapiDecryptionFails() =>
+        WpfTestHost.RunAsync(() =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_DpapiWarn_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            string cfgPath = Path.Combine(tempDir, "config.json");
+            try
+            {
+                string rawJson = """
+                    {
+                      "EncryptCredentialsWithDpapi": true,
+                      "SharedProxyPassword": "dpapi:v1:invalid-base64!!!",
+                      "Proxies": []
+                    }
+                    """;
+                File.WriteAllText(cfgPath, rawJson);
+
+                var svc = new ConfigService(cfgPath);
+                using var vm = new AppProxy.UI.ViewModels.MainViewModel(svc, startBridgeDiscovery: false);
+                Assert.True(svc.LastLoadDecryptionFailures > 0);
+                Assert.True(
+                    vm.StatusMessage.Contains("解密", StringComparison.Ordinal) ||
+                    vm.StatusMessage.Contains("decrypted", StringComparison.OrdinalIgnoreCase),
+                    $"Unexpected status message: {vm.StatusMessage}");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
 }

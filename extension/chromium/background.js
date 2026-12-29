@@ -317,15 +317,21 @@ chrome.webRequest.onAuthRequired.addListener(
     }
 
     const reqKey = String(details.requestId || "");
-    const count = (authRetries.get(reqKey) || 0) + 1;
+    const now = Date.now();
+    const prev = authRetries.get(reqKey);
+    const count = (prev ? prev.count : 0) + 1;
     if (count > 2) {
       authRetries.delete(reqKey);
       callback({ cancel: true });
       return;
     }
-    authRetries.set(reqKey, count);
-    if (authRetries.size > 512) {
-      authRetries.clear();
+    authRetries.set(reqKey, { count, ts: now });
+    if (authRetries.size > 64) {
+      for (const [k, entry] of authRetries.entries()) {
+        if (!entry || now - entry.ts > 60000) {
+          authRetries.delete(k);
+        }
+      }
     }
 
     const respond = (session) => {

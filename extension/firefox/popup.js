@@ -43,7 +43,10 @@ const I18N = {
     siteReset: "清除规则",
     siteDecision: (a, r) => a === "Reject" ? "阻断" : (a === "Direct" ? (r === "CN" ? "直连(CN)" : r === "Rule" ? "直连(规则)" : r === "LAN" ? "直连(LAN)" : "直连") : (r === "Rule" ? "代理(规则)" : "代理")),
     statsLine: (st) => `活跃 ${st.activeConnections} · 代理 ${st.proxyCount} · 直连 ${st.directCount} · 阻断 ${st.rejectedCount}`,
-    needXray: "需 Xray"
+    needXray: "需 Xray",
+    exitFailed: "出口检测失败",
+    chainBadge: "链式",
+    failoverBadge: "主备"
   },
   en: {
     connecting: "Connecting...",
@@ -89,7 +92,10 @@ const I18N = {
     siteReset: "Clear",
     siteDecision: (a, r) => a === "Reject" ? "Reject" : (a === "Direct" ? (r === "CN" ? "Direct (CN)" : r === "Rule" ? "Direct (Rule)" : r === "LAN" ? "Direct (LAN)" : "Direct") : (r === "Rule" ? "Proxy (Rule)" : "Proxy")),
     statsLine: (st) => `Active ${st.activeConnections} · Proxy ${st.proxyCount} · Direct ${st.directCount} · Reject ${st.rejectedCount}`,
-    needXray: "Needs Xray"
+    needXray: "Needs Xray",
+    exitFailed: "Exit check failed",
+    chainBadge: "Chain",
+    failoverBadge: "Failover"
   }
 };
 
@@ -362,6 +368,19 @@ function renderNodes() {
     protoBadge.textContent = p.protocol;
     badges.appendChild(protoBadge);
 
+    if (p.hasChain) {
+      const chainBadge = document.createElement("span");
+      chainBadge.className = "badge";
+      chainBadge.textContent = s.chainBadge;
+      badges.appendChild(chainBadge);
+    }
+    if (p.hasFailover) {
+      const foBadge = document.createElement("span");
+      foBadge.className = "badge";
+      foBadge.textContent = s.failoverBadge;
+      badges.appendChild(foBadge);
+    }
+
     if (p.requiresXray && !state.hostState?.xrayAvailable) {
       const warnBadge = document.createElement("span");
       warnBadge.className = "badge err";
@@ -376,6 +395,11 @@ function renderNodes() {
       const errBadge = document.createElement("span");
       errBadge.className = "badge err";
       errBadge.textContent = p.testError;
+      badges.appendChild(errBadge);
+    } else if (p.exitError) {
+      const errBadge = document.createElement("span");
+      errBadge.className = "badge err";
+      errBadge.textContent = p.exitError;
       badges.appendChild(errBadge);
     }
     top.appendChild(badges);
@@ -418,6 +442,10 @@ function renderNodes() {
       if (res.ok && res.data?.ip) {
         p.exitIp = res.data.ip;
         p.exitCountryCode = res.data.countryCode || "";
+        p.exitError = "";
+      } else {
+        p.exitError = res.data?.error || res.error || s.exitFailed;
+        $("footerMeta").textContent = p.exitError;
       }
       renderNodes();
     });
@@ -679,6 +707,21 @@ async function updateGlobalPrefs(partial) {
   }
 }
 
+let statsPollTimer = null;
+
+function setStatsPolling(open) {
+  if (statsPollTimer !== null) {
+    clearInterval(statsPollTimer);
+    statsPollTimer = null;
+  }
+  if (open) {
+    void refreshStats();
+    statsPollTimer = setInterval(() => {
+      void refreshStats();
+    }, 2000);
+  }
+}
+
 async function refreshStats() {
   if (!state.statsOpen) return;
   const res = await sendMsg({ cmd: "getStats" });
@@ -726,8 +769,9 @@ document.addEventListener("DOMContentLoaded", () => {
     state.statsOpen = !state.statsOpen;
     $("statsDetails").classList.toggle("hidden", !state.statsOpen);
     $("statsArrow").textContent = state.statsOpen ? "▴" : "▾";
-    if (state.statsOpen) refreshStats();
+    setStatsPolling(state.statsOpen);
   });
+  window.addEventListener("unload", () => setStatsPolling(false));
   $("subsToggle").addEventListener("click", () => {
     state.subsOpen = !state.subsOpen;
     renderSubscriptionsPanel();

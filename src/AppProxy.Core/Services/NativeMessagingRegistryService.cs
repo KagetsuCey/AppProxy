@@ -37,10 +37,19 @@ public static class NativeMessagingRegistryService
     [
         @"Software\Google\Chrome\NativeMessagingHosts\" + HostName,
         @"Software\Microsoft\Edge\NativeMessagingHosts\" + HostName,
-        @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\" + HostName
+        @"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\" + HostName,
+        @"Software\Chromium\NativeMessagingHosts\" + HostName,
+        @"Software\Vivaldi\NativeMessagingHosts\" + HostName
     ];
 
     internal const string FirefoxRegistrySubKey = @"Software\Mozilla\NativeMessagingHosts\" + HostName;
+
+    internal static readonly string[] FirefoxRegistrySubKeys =
+    [
+        FirefoxRegistrySubKey,
+        @"Software\LibreWolf\NativeMessagingHosts\" + HostName,
+        @"Software\Waterfox\NativeMessagingHosts\" + HostName
+    ];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -65,8 +74,11 @@ public static class NativeMessagingRegistryService
             string? val = store.GetDefaultValue(subKey);
             return !string.IsNullOrWhiteSpace(val) && PathsEqual(val, chromiumManifest);
         });
-        string? firefoxVal = store.GetDefaultValue(FirefoxRegistrySubKey);
-        bool firefoxCurrent = !string.IsNullOrWhiteSpace(firefoxVal) && PathsEqual(firefoxVal, firefoxManifest);
+        bool firefoxCurrent = FirefoxRegistrySubKeys.All(subKey =>
+        {
+            string? val = store.GetDefaultValue(subKey);
+            return !string.IsNullOrWhiteSpace(val) && PathsEqual(val, firefoxManifest);
+        });
 
         bool isPathCurrent = isRegistered &&
                              allChromiumCurrent &&
@@ -148,7 +160,10 @@ public static class NativeMessagingRegistryService
         {
             store.SetDefaultValue(subKey, chromiumManifestPath);
         }
-        store.SetDefaultValue(FirefoxRegistrySubKey, firefoxManifestPath);
+        foreach (string subKey in FirefoxRegistrySubKeys)
+        {
+            store.SetDefaultValue(subKey, firefoxManifestPath);
+        }
 
         return GetStatus(baseDir, store);
     }
@@ -164,7 +179,7 @@ public static class NativeMessagingRegistryService
         string currentExe = NormalizeFullPath(AppPaths.GetBridgeExePath(baseDir));
         bool removedAny = false;
 
-        foreach (string subKey in ChromiumRegistrySubKeys.Append(FirefoxRegistrySubKey))
+        foreach (string subKey in ChromiumRegistrySubKeys.Concat(FirefoxRegistrySubKeys))
         {
             string? manifestPath = store.GetDefaultValue(subKey);
             if (string.IsNullOrWhiteSpace(manifestPath)) continue;
@@ -233,7 +248,12 @@ public static class NativeMessagingRegistryService
             string? val = store.GetDefaultValue(subKey);
             if (!string.IsNullOrWhiteSpace(val)) return val;
         }
-        return store.GetDefaultValue(FirefoxRegistrySubKey);
+        foreach (string subKey in FirefoxRegistrySubKeys)
+        {
+            string? val = store.GetDefaultValue(subKey);
+            if (!string.IsNullOrWhiteSpace(val)) return val;
+        }
+        return null;
     }
 
     private static string? TryReadManifestHostPath(string manifestPath)
@@ -319,6 +339,7 @@ public static class NativeMessagingRegistryService
         try
         {
             File.WriteAllText(tempPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            ConfigService.TryRestrictFileToCurrentUser(tempPath);
             File.Move(tempPath, targetPath, overwrite: true);
         }
         finally

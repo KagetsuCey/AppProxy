@@ -280,4 +280,32 @@ public class BridgeHotSwitchTests
         });
         return Task.FromResult(server);
     }
+
+    [Fact]
+    public void ActiveBridgeItem_UpdateFrom_SuppressesRedundantDisplayNotifications()
+    {
+        var item = new AppProxy.UI.ViewModels.ActiveBridgeItem { BridgePid = 42 };
+        var changed = new List<string?>();
+        item.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        var dto = new BridgeStatusDto
+        {
+            BridgePid = 42,
+            TargetPid = 1001,
+            AppName = "Demo.exe",
+            PortV4 = 12345,
+            PortV6 = 0,
+            ActiveConnections = 3,
+            CurrentProxyName = "Direct"
+        };
+
+        item.UpdateFrom(dto);
+        Assert.Contains(nameof(AppProxy.UI.ViewModels.ActiveBridgeItem.BridgeMetaDisplay), changed);
+        Assert.Contains(nameof(AppProxy.UI.ViewModels.ActiveBridgeItem.ActiveConnsDisplay), changed);
+
+        changed.Clear();
+        item.UpdateFrom(dto);
+        Assert.DoesNotContain(nameof(AppProxy.UI.ViewModels.ActiveBridgeItem.BridgeMetaDisplay), changed);
+        Assert.DoesNotContain(nameof(AppProxy.UI.ViewModels.ActiveBridgeItem.ActiveConnsDisplay), changed);
+    }
 }

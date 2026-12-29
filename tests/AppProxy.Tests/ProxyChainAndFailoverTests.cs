@@ -209,6 +209,59 @@ public class ProxyChainAndFailoverTests
         }
     }
 
+    [Fact]
+    public async Task ProxyTester_And_ProxyExitIpDetector_FollowTwoHopNativeChain()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var httpListener = new TcpListener(IPAddress.Loopback, 0);
+        httpListener.Start();
+        int httpPort = ((IPEndPoint)httpListener.LocalEndpoint).Port;
+
+        Task serveHttp = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                using TcpClient c = await httpListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream s = c.GetStream();
+                byte[] req = new byte[1024];
+                _ = await s.ReadAsync(req, cts.Token);
+                const string body = "{\"status\":\"success\",\"query\":\"203.0.113.7\",\"country\":\"Testland\",\"countryCode\":\"TL\",\"city\":\"TestCity\",\"isp\":\"TestISP\"}";
+                string resp = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                await s.WriteAsync(Encoding.ASCII.GetBytes(resp), cts.Token);
+            }
+        }, cts.Token);
+
+        await using var hop2 = await StartMockSocks5ServerAsync("H2", cts.Token);
+        await using var hop1 = await StartMockSocks5ServerAsync("H1", cts.Token);
+
+        var hop1Profile = new ProxyProfile { Name = "Hop1", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = hop1.Port };
+        var hop2Profile = new ProxyProfile { Name = "Hop2", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = hop2.Port, UpstreamProxyId = hop1Profile.Id };
+
+        await ProxyTester.TestProxyAsync(
+            hop2Profile,
+            probeHost: "127.0.0.1",
+            probePort: httpPort,
+            ct: cts.Token,
+            bypassGlobalTun: false,
+            upstreamHops: [hop1Profile]);
+        Assert.Equal("OK", hop2Profile.LastTestStatus);
+        Assert.NotNull(hop2Profile.LastLatencyMs);
+
+        ProxyExitIpInfo? info = await ProxyExitIpDetector.DetectAsync(
+            hop2Profile,
+            [new GeoProbeEndpoint("ip-api", "127.0.0.1", httpPort, false, "/json")],
+            bypassGlobalTun: false,
+            ct: cts.Token,
+            upstreamHops: [hop1Profile]);
+        Assert.NotNull(info);
+        Assert.Equal("203.0.113.7", info!.Ip);
+        Assert.Equal("TL", info.CountryCode);
+
+        Assert.Equal(2, hop1.AcceptCount);
+        Assert.Equal(2, hop2.AcceptCount);
+        await serveHttp;
+    }
+
     private static int GetUnusedPort()
     {
         var l = new TcpListener(IPAddress.Loopback, 0);

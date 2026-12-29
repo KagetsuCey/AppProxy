@@ -424,13 +424,24 @@ public sealed class NativeMessagingHostRunner : IDisposable
             ?? throw new InvalidOperationException("proxyId is required.");
 
         ProxyProfile proxyClone;
+        IReadOnlyList<ProxyProfile>? upstreamHops = null;
         AppConfig cfg;
         await _stateLock.WaitAsync(ct);
         try
         {
             await ReloadConfigIfChangedUnderLockAsync(ct);
-            ProxyProfile original = _config.Proxies.FirstOrDefault(p => p.Id == proxyId)
+            IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
+            ProxyProfile original = lookup.GetValueOrDefault(proxyId)
                 ?? throw new InvalidOperationException("Proxy node not found.");
+            IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(original, lookup, out string? chainError);
+            if (!string.IsNullOrEmpty(chainError))
+            {
+                throw new InvalidOperationException(chainError);
+            }
+            if (chain.Count > 1)
+            {
+                upstreamHops = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+            }
             proxyClone = original.Clone();
             cfg = _config;
         }
@@ -449,11 +460,27 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 ct,
                 cfg.BypassGlobalTun,
                 string.IsNullOrWhiteSpace(cfg.PreferredOutboundInterface) ? null : cfg.PreferredOutboundInterface,
-                cfg.XrayCorePath);
+                cfg.XrayCorePath,
+                upstreamHops: upstreamHops);
         }
         finally
         {
             _probeSlots.Release();
+        }
+
+        await _stateLock.WaitAsync(ct);
+        try
+        {
+            ProxyProfile? live = _config.Proxies.FirstOrDefault(p => p.Id == proxyId);
+            if (live is not null)
+            {
+                live.LastLatencyMs = proxyClone.LastLatencyMs;
+                live.LastTestStatus = proxyClone.LastTestStatus;
+            }
+        }
+        finally
+        {
+            _stateLock.Release();
         }
 
         return new
@@ -470,13 +497,24 @@ public sealed class NativeMessagingHostRunner : IDisposable
             ?? throw new InvalidOperationException("proxyId is required.");
 
         ProxyProfile proxyClone;
+        IReadOnlyList<ProxyProfile>? upstreamHops = null;
         AppConfig cfg;
         await _stateLock.WaitAsync(ct);
         try
         {
             await ReloadConfigIfChangedUnderLockAsync(ct);
-            ProxyProfile original = _config.Proxies.FirstOrDefault(p => p.Id == proxyId)
+            IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
+            ProxyProfile original = lookup.GetValueOrDefault(proxyId)
                 ?? throw new InvalidOperationException("Proxy node not found.");
+            IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(original, lookup, out string? chainError);
+            if (!string.IsNullOrEmpty(chainError))
+            {
+                throw new InvalidOperationException(chainError);
+            }
+            if (chain.Count > 1)
+            {
+                upstreamHops = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+            }
             proxyClone = original.Clone();
             cfg = _config;
         }
@@ -494,11 +532,37 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 cfg.BypassGlobalTun,
                 string.IsNullOrWhiteSpace(cfg.PreferredOutboundInterface) ? null : cfg.PreferredOutboundInterface,
                 ct,
-                cfg.XrayCorePath);
+                cfg.XrayCorePath,
+                upstreamHops: upstreamHops);
         }
         finally
         {
             _probeSlots.Release();
+        }
+
+        await _stateLock.WaitAsync(ct);
+        try
+        {
+            ProxyProfile? live = _config.Proxies.FirstOrDefault(p => p.Id == proxyId);
+            if (live is not null)
+            {
+                if (info is not null)
+                {
+                    live.ExitIp = proxyClone.ExitIp;
+                    live.ExitCountryCode = proxyClone.ExitCountryCode;
+                    live.ExitLocation = proxyClone.ExitLocation;
+                    live.ExitIsp = proxyClone.ExitIsp;
+                    live.ExitDetectError = string.Empty;
+                }
+                else
+                {
+                    live.ExitDetectError = proxyClone.ExitDetectError;
+                }
+            }
+        }
+        finally
+        {
+            _stateLock.Release();
         }
 
         return new

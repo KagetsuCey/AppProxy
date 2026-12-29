@@ -73,8 +73,9 @@ public static class ProxyExitIpDetector
         string? preferredOutboundInterface = null,
         CancellationToken ct = default,
         string? xrayCorePath = null,
-        ProxyProfile? resolvedTransportOverride = null) =>
-        DetectAsync(proxy, GetDefaultEndpoints(), bypassGlobalTun, preferredOutboundInterface, ct, xrayCorePath, resolvedTransportOverride);
+        ProxyProfile? resolvedTransportOverride = null,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null) =>
+        DetectAsync(proxy, GetDefaultEndpoints(), bypassGlobalTun, preferredOutboundInterface, ct, xrayCorePath, resolvedTransportOverride, upstreamHops);
 
     public static async Task<ProxyExitIpInfo?> DetectAsync(
         ProxyProfile proxy,
@@ -83,7 +84,8 @@ public static class ProxyExitIpDetector
         string? preferredOutboundInterface = null,
         CancellationToken ct = default,
         string? xrayCorePath = null,
-        ProxyProfile? resolvedTransportOverride = null)
+        ProxyProfile? resolvedTransportOverride = null,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null)
     {
         ArgumentNullException.ThrowIfNull(proxy);
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -98,8 +100,9 @@ public static class ProxyExitIpDetector
         {
             ProxyProfile transportProxy = proxy;
             bool effectiveBypass = bypassGlobalTun;
+            bool requiresXray = ProxyChainResolver.RequiresXrayCore(proxy, upstreamHops);
 
-            if (proxy.RequiresXrayCore)
+            if (requiresXray)
             {
                 if (resolvedTransportOverride is not null)
                 {
@@ -119,11 +122,17 @@ public static class ProxyExitIpDetector
                         proxy,
                         bypassGlobalTun,
                         preferredOutboundInterface,
-                        ct);
+                        ct,
+                        enableUdp: false,
+                        upstreamHops: upstreamHops);
                     transportProxy = sidecar.PrimaryLocalSocksProfile;
                 }
                 effectiveBypass = false;
             }
+
+            IReadOnlyList<ProxyProfile> hops = (!requiresXray && upstreamHops is { Count: > 0 })
+                ? [.. upstreamHops, proxy]
+                : [transportProxy];
 
             foreach (GeoProbeEndpoint endpoint in endpoints)
             {
@@ -135,7 +144,7 @@ public static class ProxyExitIpDetector
                     providerCts.CancelAfter(TimeSpan.FromSeconds(8));
 
                     ProxyExitIpInfo? info = await ProbeSingleEndpointAsync(
-                        transportProxy,
+                        hops,
                         endpoint,
                         effectiveBypass,
                         preferredOutboundInterface,
@@ -291,29 +300,22 @@ public static class ProxyExitIpDetector
     }
 
     private static async Task<ProxyExitIpInfo?> ProbeSingleEndpointAsync(
-        ProxyProfile proxy,
+        IReadOnlyList<ProxyProfile> hops,
         GeoProbeEndpoint endpoint,
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
         CancellationToken ct)
     {
-        using TcpClient tcp = await OutboundSocketConnector.ConnectAsync(
-            proxy.Host,
-            proxy.Port,
-            null,
+        (TcpClient tcp, Stream tunnelStream) = await ProxyTunnelConnector.ConnectChainAsync(
+            hops,
+            endpoint.Host,
+            endpoint.Port,
+            targetIp: null,
             bypassGlobalTun,
             preferredOutboundInterface,
             ct);
-
-        Stream tunnelStream = tcp.GetStream();
-        if (proxy.Protocol == ProxyProtocol.Socks5)
+        using (tcp)
         {
-            await Socks5TunnelClient.ConnectAsync(tunnelStream, proxy, endpoint.Host, endpoint.Port, null, ct);
-        }
-        else
-        {
-            tunnelStream = await HttpConnectTunnelClient.ConnectAsync(tunnelStream, proxy, endpoint.Host, endpoint.Port, ct);
-        }
 
         Stream appStream = tunnelStream;
         SslStream? targetSsl = null;
@@ -360,6 +362,7 @@ public static class ProxyExitIpDetector
             {
                 await tunnelStream.DisposeAsync();
             }
+        }
         }
     }
 

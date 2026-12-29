@@ -187,7 +187,7 @@ public sealed class ConfigService
         return null;
     }
 
-    private static void TryRestrictFileToCurrentUser(string path)
+    internal static void TryRestrictFileToCurrentUser(string path)
     {
         try
         {

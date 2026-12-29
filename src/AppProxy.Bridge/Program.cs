@@ -57,7 +57,8 @@ internal static class Program
                 (args.Length >= 1 &&
                  !args[0].StartsWith("--", StringComparison.Ordinal) &&
                  (args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) ||
-                  args[0].EndsWith(".json", StringComparison.OrdinalIgnoreCase)));
+                  (args[0].EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                   Path.GetFileName(args[0]).Contains(NativeMessagingRegistryService.HostName, StringComparison.OrdinalIgnoreCase))));
 
             if (isNativeHostMode)
             {

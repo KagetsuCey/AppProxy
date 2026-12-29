@@ -423,7 +423,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         _ = RefreshXrayCoreStatusAsync();
 
-        if (migration.MigratedAppsCount > 0)
+        if (_configService.LastLoadDecryptionFailures > 0)
+        {
+            StatusMessage = BuildDpapiDecryptionWarning(_configService.LastLoadDecryptionFailures);
+        }
+        else if (migration.MigratedAppsCount > 0)
         {
             string summary = AppLocalization.T(
                 $"已将 {migration.MigratedAppsCount} 个已有浏览器配置迁移至独立账户 {BrowserAccountMigrationService.DefaultMigratedAccountName}",
@@ -437,6 +441,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             StatusMessage = summary;
         }
     }
+
+    private static string BuildDpapiDecryptionWarning(int count) =>
+        AppLocalization.T(
+            $"警告：有 {count} 项加密凭据无法在当前系统/用户下解密，请检查并重新输入相关密码。",
+            $"Warning: {count} encrypted credential(s) could not be decrypted on this machine/user; please re-enter affected passwords.");
 
     partial void OnIsDarkThemeChanged(bool value)
     {
@@ -869,10 +878,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 RoutingRules.Add(rule);
             }
 
+            EncryptCredentialsWithDpapi = fresh.EncryptCredentialsWithDpapi;
             _config.Proxies = Proxies.ToList();
             _config.Subscriptions = fresh.Subscriptions ?? [];
             _config.RoutingRules = fresh.RoutingRules ?? [];
             _config.CnRulesLastUpdatedUtc = fresh.CnRulesLastUpdatedUtc;
+            _config.EncryptCredentialsWithDpapi = fresh.EncryptCredentialsWithDpapi;
         }
         finally
         {
@@ -888,9 +899,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RefreshProxyViewAfterCollectionChange();
         RefreshCnRulesStatus();
         SyncSharedProxyRoutingIfRunning();
-        StatusMessage = AppLocalization.T(
-            "已自动同步外部配置变更（节点 / 订阅 / 分流规则）",
-            "Auto-synced external config changes (nodes / subscriptions / rules)");
+        StatusMessage = _configService.LastLoadDecryptionFailures > 0
+            ? BuildDpapiDecryptionWarning(_configService.LastLoadDecryptionFailures)
+            : AppLocalization.T(
+                "已自动同步外部配置变更（节点 / 订阅 / 分流规则）",
+                "Auto-synced external config changes (nodes / subscriptions / rules)");
         return true;
     }
 

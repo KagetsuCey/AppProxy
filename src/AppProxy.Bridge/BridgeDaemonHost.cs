@@ -937,5 +937,6 @@ internal sealed class BridgeDaemonHost : IDisposable
         _xraySidecar?.Dispose();
         _shm.Dispose();
         _jobTracker.Dispose();
+        try { _switchLock.Dispose(); } catch { }
     }
 }
