@@ -588,6 +588,8 @@ public class ProxyBatchAndExitIpTests
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
         using var cts = new CancellationTokenSource();
+        using var serverCts = new CancellationTokenSource();
+        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var proxy = new ProxyProfile
         {
             Name = "SlowMock",
@@ -600,8 +602,9 @@ public class ProxyBatchAndExitIpTests
         {
             try
             {
-                using TcpClient client = await listener.AcceptTcpClientAsync(cts.Token);
-                await Task.Delay(5000, cts.Token);
+                using TcpClient client = await listener.AcceptTcpClientAsync(serverCts.Token);
+                accepted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, serverCts.Token);
             }
             catch
             {
@@ -609,10 +612,17 @@ public class ProxyBatchAndExitIpTests
         });
 
         Task testTask = ProxyTester.TestProxyAsync(proxy, "example.com", 443, cts.Token, bypassGlobalTun: false);
-        await Task.Delay(80);
-        cts.Cancel();
-        await testTask;
-        await serverTask;
+        try
+        {
+            await accepted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cts.Cancel();
+            await testTask;
+        }
+        finally
+        {
+            serverCts.Cancel();
+            await serverTask;
+        }
 
         Assert.Equal("Canceled", proxy.LastTestStatus);
         Assert.Equal("Untested", proxy.LatencyLevel);

@@ -107,7 +107,7 @@ public static class ProxyTester
             proxy.LastLatencyMs = Math.Max(1, (int)sw.ElapsedMilliseconds);
             proxy.LastTestStatus = "OK";
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
             proxy.LastLatencyMs = null;
             proxy.LastTestStatus = "Canceled";

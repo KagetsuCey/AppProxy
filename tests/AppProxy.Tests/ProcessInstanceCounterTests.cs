@@ -325,7 +325,7 @@ public class ProcessInstanceCounterTests
                 BridgeHandshakeResponse? handshake = BridgeIpcCodec.DeserializeLine<BridgeHandshakeResponse>(bridgeStdout.Trim());
                 Assert.NotNull(handshake);
                 Assert.False(handshake!.Ok);
-                Assert.Contains("超过配置的最大实例数 (1)", handshake.Error);
+                AssertExceedsMaxInstancesMessage(handshake.Error, 1);
                 Assert.Equal(1, ProcessInstanceCounter.CountRunningInstances(exeA));
             }
 
@@ -409,7 +409,7 @@ public class ProcessInstanceCounterTests
                         BridgeIpcCodec.DeserializeLine<BridgeHandshakeResponse>(secondBridgeOut.Trim());
                     Assert.NotNull(secondHandshake);
                     Assert.False(secondHandshake!.Ok);
-                    Assert.Contains("超过配置的最大实例数 (1)", secondHandshake.Error);
+                    AssertExceedsMaxInstancesMessage(secondHandshake.Error, 1);
                     Assert.Equal(1, ProcessInstanceCounter.CountRunningInstances(exeA));
 
                     try
@@ -569,6 +569,14 @@ public class ProcessInstanceCounterTests
 
     private static void KillTreeSafe(Process p) =>
         TestProcessHelper.KillProcessTreeSafe(p);
+
+    private static void AssertExceedsMaxInstancesMessage(string? message, int maxInstances)
+    {
+        Assert.False(string.IsNullOrWhiteSpace(message));
+        bool matchesZh = message!.Contains($"超过配置的最大实例数 ({maxInstances})", StringComparison.Ordinal);
+        bool matchesEn = message.Contains($"exceeding the max limit of {maxInstances}", StringComparison.Ordinal);
+        Assert.True(matchesZh || matchesEn, $"Unexpected max-instances error message: {message}");
+    }
 
     [Fact]
     public async Task AcquireLaunchLockAsync_SerializesAcrossAwaitAndCreatesNoLockFiles()
