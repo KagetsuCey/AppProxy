@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using AppProxy.UI.Services;
+using AppProxy.UI.ViewModels;
 using Wpf.Ui.Controls;
 
 namespace AppProxy.UI.Views;
@@ -14,6 +15,7 @@ public partial class ProxyEditDialog : FluentWindow
 {
     private readonly bool _xrayAvailable;
     private readonly bool _allowXrayOptions;
+    private readonly List<ProxyProfile> _availableProxies;
     private string _streamHeaderType = "none";
     private string _ssPlugin = string.Empty;
 
@@ -23,13 +25,38 @@ public partial class ProxyEditDialog : FluentWindow
         ProxyProfile? existing,
         bool isCloneMode = false,
         bool xrayAvailable = false,
-        IEnumerable<string>? existingGroups = null)
+        IEnumerable<string>? existingGroups = null,
+        IEnumerable<ProxyProfile>? availableProxies = null)
     {
         _xrayAvailable = xrayAvailable;
+        _availableProxies = availableProxies?.Where(p => p is not null).ToList() ?? [];
         InitializeComponent();
         GroupCombo.ItemsSource = existingGroups;
 
         ResultProxy = existing?.Clone() ?? new ProxyProfile();
+
+        var upstreamChoices = new List<ProxyChoiceItem>
+        {
+            ProxyChoiceItem.CreateDirect(AppLocalization.T("无 (直连目标节点)", "None (Direct to Node)"))
+        };
+        var failoverChoices = new List<ProxyChoiceItem>
+        {
+            ProxyChoiceItem.CreateDirect(AppLocalization.T("无 (不启用故障转移)", "None (No Failover)"))
+        };
+        foreach (ProxyProfile candidate in _availableProxies)
+        {
+            if (candidate.Id == ResultProxy.Id) continue;
+            string label = $"{candidate.Name} ({candidate.ProtocolDisplay} {candidate.EndpointDisplay})";
+            upstreamChoices.Add(ProxyChoiceItem.CreateForProxy(candidate, label));
+            failoverChoices.Add(ProxyChoiceItem.CreateForProxy(candidate, label));
+        }
+        UpstreamProxyCombo.ItemsSource = upstreamChoices;
+        FailoverProxyCombo.ItemsSource = failoverChoices;
+        UpstreamProxyCombo.SelectedValue = ResultProxy.UpstreamProxyId;
+        if (UpstreamProxyCombo.SelectedItem is null) UpstreamProxyCombo.SelectedIndex = 0;
+        FailoverProxyCombo.SelectedValue = ResultProxy.FailoverProxyId;
+        if (FailoverProxyCombo.SelectedItem is null) FailoverProxyCombo.SelectedIndex = 0;
+        FailoverTimeoutBox.Text = ResultProxy.FailoverTimeoutSeconds.ToString();
 
         _allowXrayOptions = _xrayAvailable || ResultProxy.RequiresXrayCore;
         if (!_allowXrayOptions)
@@ -557,6 +584,29 @@ public partial class ProxyEditDialog : FluentWindow
             ResultProxy.ExitIsp = string.Empty;
             ResultProxy.ExitDetectError = string.Empty;
             ResultProxy.IsExitIpCopied = false;
+        }
+
+        Guid? selectedUpstreamId = (UpstreamProxyCombo.SelectedItem as ProxyChoiceItem)?.NullableId;
+        Guid? selectedFailoverId = (FailoverProxyCombo.SelectedItem as ProxyChoiceItem)?.NullableId;
+        int failoverTimeout = int.TryParse(FailoverTimeoutBox.Text.Trim(), out int parsedTimeout)
+            ? Math.Clamp(parsedTimeout, 1, 60)
+            : 5;
+
+        Guid? prevUpstream = ResultProxy.UpstreamProxyId;
+        Guid? prevFailover = ResultProxy.FailoverProxyId;
+        int prevTimeout = ResultProxy.FailoverTimeoutSeconds;
+
+        ResultProxy.UpstreamProxyId = selectedUpstreamId;
+        ResultProxy.FailoverProxyId = selectedFailoverId;
+        ResultProxy.FailoverTimeoutSeconds = failoverTimeout;
+
+        if (!ProxyChainResolver.ValidateReferences(ResultProxy, _availableProxies, out string chainErr))
+        {
+            ResultProxy.UpstreamProxyId = prevUpstream;
+            ResultProxy.FailoverProxyId = prevFailover;
+            ResultProxy.FailoverTimeoutSeconds = prevTimeout;
+            System.Windows.MessageBox.Show(this, chainErr, AppLocalization.T("链式/故障转移配置无效", "Invalid Chain / Failover"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            return;
         }
 
         DialogResult = true;

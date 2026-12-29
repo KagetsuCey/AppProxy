@@ -73,6 +73,13 @@
                             <ComboBoxItem Content="{DynamicResource Str_DlgExport_FormatUri}" Tag="Uri" IsSelected="True" />
                             <ComboBoxItem Content="{DynamicResource Str_DlgExport_FormatJson}" Tag="Json" />
                         </ComboBox>
+                        <CheckBox x:Name="EncryptCredentialsCheck"
+                                  Content="{DynamicResource Str_DlgExport_EncryptDpapi}"
+                                  Margin="14,0,0,0"
+                                  VerticalAlignment="Center"
+                                  Visibility="Collapsed"
+                                  Checked="OnOptionChanged"
+                                  Unchecked="OnOptionChanged" />
                     </StackPanel>
 
                     <Border Grid.Column="2"

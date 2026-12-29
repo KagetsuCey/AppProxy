@@ -63,9 +63,10 @@
 
 ---
 
-## 4. 其他长期演进（待做）
+## 4. 其他长期演进（已完成）
 
-- [ ] **运行中应用热切换代理节点**：通过 `AppProxy_Ui_<pid>` 控制管道实现免重启切换节点与活跃 Bridge 管理。
-- [ ] **系统托盘常驻与快速启动菜单**：关闭主窗口最小化至托盘，托盘右键快速启动应用与查看活跃会话数。
-- [ ] **链式代理与节点主备 Failover**：支持前置中转代理与主节点超时自动切换备用节点。
-- [ ] **敏感凭据可选 DPAPI 加密**：为 `data\config.json` 中的代理凭据提供可选本机 DPAPI 加密存储（导出备份可选加密/明文）。
+- [x] **UI 单实例保护与自动唤起**：通过 `SingleInstanceGuard`（命名 `Mutex` + 当前用户 ACL 命名管道）确保桌面端仅保留单个实例，重复启动时自动唤起并前置已有主窗口。
+- [x] **运行中应用热切换代理节点**：将 `AppProxy_Ui_<pid>` 升级为全双工控制管道（保持当前用户 ACL），支持在「实时监控 → 活跃桥接」免重启热切换节点（含链式/故障转移与 Xray sidecar 预热替换）及一键停止对应进程树。
+- [x] **系统托盘常驻与快速启动菜单**：关闭主窗口默认最小化至托盘（可在「系统设置」关闭），基于原生 `Shell_NotifyIconW`（零额外依赖）支持右键快速启动应用/浏览器账户、启停共享代理与彻底退出。
+- [x] **链式代理与节点主备 Failover**：支持最多 4 跳前置中转链与最多 4 级主备故障转移（含循环引用校验、冷却窗口与 `xray-core` `dialerProxy` 链式支持），覆盖 `LocalProxyBridge`、`LocalUdpProxyRelay`、`BrowserProxyServer` 与 `SharedProxyHostService`。
+- [x] **敏感凭据可选 DPAPI 加密**：通过 `CredentialProtector`（Windows `CurrentUser` DPAPI）为 `data\config.json`（密码、UUID、公钥、ShortId、订阅 URL 与共享代理密码）及 JSON 导出备份提供可选加密存储，兼容明文配置平滑读取。

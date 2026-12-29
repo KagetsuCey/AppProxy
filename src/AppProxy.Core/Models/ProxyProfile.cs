@@ -134,6 +134,36 @@ public partial class ProxyProfile : ObservableObject
     private Guid? _subscriptionId;
 
     [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [NotifyPropertyChangedFor(nameof(HasUpstreamProxy))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
+    private Guid? _upstreamProxyId;
+
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [NotifyPropertyChangedFor(nameof(HasFailoverProxy))]
+    [NotifyPropertyChangedFor(nameof(CompactDetailsTooltip))]
+    private Guid? _failoverProxyId;
+
+    private int _failoverTimeoutSeconds = 5;
+
+    public int FailoverTimeoutSeconds
+    {
+        get => _failoverTimeoutSeconds is >= 1 and <= 60 ? _failoverTimeoutSeconds : 5;
+        set
+        {
+            int clamped = Math.Clamp(value, 1, 60);
+            SetProperty(ref _failoverTimeoutSeconds, clamped);
+        }
+    }
+
+    [JsonIgnore]
+    public bool HasUpstreamProxy => UpstreamProxyId.HasValue && UpstreamProxyId.Value != Guid.Empty;
+
+    [JsonIgnore]
+    public bool HasFailoverProxy => FailoverProxyId.HasValue && FailoverProxyId.Value != Guid.Empty;
+
+    [ObservableProperty]
     [property: JsonIgnore]
     private bool _isSelected;
 
@@ -603,6 +633,9 @@ public partial class ProxyProfile : ObservableObject
         Trojan = Trojan?.Clone(),
         Vmess = Vmess?.Clone(),
         Shadowsocks = Shadowsocks?.Clone(),
+        UpstreamProxyId = UpstreamProxyId,
+        FailoverProxyId = FailoverProxyId,
+        FailoverTimeoutSeconds = FailoverTimeoutSeconds,
         ExitIp = string.Empty,
         ExitCountryCode = string.Empty,
         ExitLocation = string.Empty,
@@ -636,6 +669,9 @@ public partial class ProxyProfile : ObservableObject
         Trojan = Trojan?.Clone(),
         Vmess = Vmess?.Clone(),
         Shadowsocks = Shadowsocks?.Clone(),
+        UpstreamProxyId = UpstreamProxyId,
+        FailoverProxyId = FailoverProxyId,
+        FailoverTimeoutSeconds = FailoverTimeoutSeconds,
         ExitIp = ExitIp,
         ExitCountryCode = ExitCountryCode,
         ExitLocation = ExitLocation,

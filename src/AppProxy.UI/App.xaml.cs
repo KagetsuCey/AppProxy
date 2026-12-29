@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using AppProxy.Core.Services;
 using AppProxy.UI.Services;
 using AppProxy.UI.ViewModels;
+using AppProxy.UI.Views;
 using Wpf.Ui.Appearance;
 
 namespace AppProxy.UI;
@@ -12,6 +13,7 @@ public partial class App : Application
 {
     public static MainViewModel ViewModel { get; private set; } = null!;
 
+    private SingleInstanceGuard? _singleInstanceGuard;
     private int _fatalReported;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -22,9 +24,34 @@ public partial class App : Application
         try
         {
             base.OnStartup(e);
+
+            _singleInstanceGuard = new SingleInstanceGuard();
+            if (!_singleInstanceGuard.IsPrimaryInstance)
+            {
+                _singleInstanceGuard.SignalPrimaryInstance();
+                _singleInstanceGuard.Dispose();
+                _singleInstanceGuard = null;
+                Shutdown(0);
+                return;
+            }
+
             ViewModel = new MainViewModel();
             ApplyThemeSafe(ViewModel.IsDarkTheme);
             ThemeTokenHelper.ApplySemanticTokens(ViewModel.IsDarkTheme);
+
+            var mainWindow = new MainWindow();
+            MainWindow = mainWindow;
+            _singleInstanceGuard.ActivationRequested += () =>
+            {
+                try
+                {
+                    Dispatcher.BeginInvoke(() => mainWindow.BringToForeground());
+                }
+                catch
+                {
+                }
+            };
+            mainWindow.Show();
         }
         catch (Exception ex)
         {
@@ -37,6 +64,8 @@ public partial class App : Application
     {
         DispatcherUnhandledException -= OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+        _singleInstanceGuard?.Dispose();
+        _singleInstanceGuard = null;
         ViewModel?.Dispose();
         base.OnExit(e);
     }

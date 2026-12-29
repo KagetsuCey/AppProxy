@@ -46,7 +46,13 @@ public static class ProxyBatchParser
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         ShadowsocksSettings? Shadowsocks = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? GroupName = null);
+        string? GroupName = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? UpstreamProxyId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? FailoverProxyId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        int? FailoverTimeoutSeconds = null);
 
     public static ProxyBatchParseResult Parse(
         string? input,
@@ -515,22 +521,34 @@ public static class ProxyBatchParser
         }
     }
 
-    public static string ExportToJson(IEnumerable<ProxyProfile> proxies)
+    public static string ExportToJson(IEnumerable<ProxyProfile> proxies, bool encryptCredentials = false)
     {
         ArgumentNullException.ThrowIfNull(proxies);
         var items = proxies
-            .Select(p => new ExportProxyDto(
-                p.Name ?? string.Empty,
-                p.Protocol,
-                (p.Host ?? string.Empty).Trim(),
-                p.Port,
-                p.Username ?? string.Empty,
-                p.Password ?? string.Empty,
-                p.Protocol == ProxyProtocol.Vless ? p.Vless?.Clone() : null,
-                p.Protocol == ProxyProtocol.Trojan ? p.Trojan?.Clone() : null,
-                p.Protocol == ProxyProtocol.Vmess ? p.Vmess?.Clone() : null,
-                p.Protocol == ProxyProtocol.Shadowsocks ? p.Shadowsocks?.Clone() : null,
-                string.IsNullOrWhiteSpace(p.GroupName) ? null : p.GroupName.Trim()))
+            .Select(p =>
+            {
+                ProxyProfile source = encryptCredentials ? p.Clone() : p;
+                if (encryptCredentials)
+                {
+                    CredentialProtector.ProtectProxyInPlace(source);
+                }
+
+                return new ExportProxyDto(
+                    source.Name ?? string.Empty,
+                    source.Protocol,
+                    (source.Host ?? string.Empty).Trim(),
+                    source.Port,
+                    source.Username ?? string.Empty,
+                    source.Password ?? string.Empty,
+                    source.Protocol == ProxyProtocol.Vless ? source.Vless?.Clone() : null,
+                    source.Protocol == ProxyProtocol.Trojan ? source.Trojan?.Clone() : null,
+                    source.Protocol == ProxyProtocol.Vmess ? source.Vmess?.Clone() : null,
+                    source.Protocol == ProxyProtocol.Shadowsocks ? source.Shadowsocks?.Clone() : null,
+                    string.IsNullOrWhiteSpace(source.GroupName) ? null : source.GroupName.Trim(),
+                    source.UpstreamProxyId,
+                    source.FailoverProxyId,
+                    source.FailoverProxyId.HasValue ? source.FailoverTimeoutSeconds : null);
+            })
             .ToList();
         return JsonSerializer.Serialize(items, IndentedJsonOptions);
     }
@@ -572,6 +590,14 @@ public static class ProxyBatchParser
             for (int i = 0; i < rawList.Count; i++)
             {
                 ProxyProfile item = rawList[i];
+                int decryptFailures = CredentialProtector.UnprotectProxyInPlace(item);
+                if (decryptFailures > 0)
+                {
+                    errors.Add(new ProxyBatchParseError(i + 1, $"{item.Host}:{item.Port}",
+                        AppLocalization.T("DPAPI 凭据解密失败（可能来自其他 Windows 用户或设备）", "Failed to decrypt DPAPI credentials (may originate from another Windows user or machine)")));
+                    continue;
+                }
+
                 string host = NormalizeHost(item.Host);
                 if (string.IsNullOrWhiteSpace(host) || item.Port is < 1 or > 65535)
                 {
@@ -607,7 +633,10 @@ public static class ProxyBatchParser
                     Vless = item.Protocol == ProxyProtocol.Vless ? item.Vless!.Clone() : null,
                     Trojan = item.Protocol == ProxyProtocol.Trojan ? item.Trojan!.Clone() : null,
                     Vmess = item.Protocol == ProxyProtocol.Vmess ? item.Vmess!.Clone() : null,
-                    Shadowsocks = item.Protocol == ProxyProtocol.Shadowsocks ? item.Shadowsocks!.Clone() : null
+                    Shadowsocks = item.Protocol == ProxyProtocol.Shadowsocks ? item.Shadowsocks!.Clone() : null,
+                    UpstreamProxyId = item.UpstreamProxyId,
+                    FailoverProxyId = item.FailoverProxyId,
+                    FailoverTimeoutSeconds = item.FailoverTimeoutSeconds
                 };
                 fresh.Name = string.IsNullOrWhiteSpace(item.Name)
                     ? $"{fresh.ProtocolDisplay} {fresh.Host}:{fresh.Port}"

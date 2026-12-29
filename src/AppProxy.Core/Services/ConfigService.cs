@@ -22,6 +22,7 @@ public sealed class ConfigService
     private readonly object _fileLock = new();
 
     public string ConfigPath => _configPath;
+    public int LastLoadDecryptionFailures { get; private set; }
 
     public ConfigService(string? customPath = null)
     {
@@ -83,7 +84,14 @@ public sealed class ConfigService
 
                     string json = File.ReadAllText(_configPath);
                     var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
-                    return cfg ?? CreateDefaultConfig();
+                    if (cfg is null)
+                    {
+                        LastLoadDecryptionFailures = 0;
+                        return CreateDefaultConfig();
+                    }
+
+                    LastLoadDecryptionFailures = CredentialProtector.UnprotectConfigInPlace(cfg);
+                    return cfg;
                 }
                 catch (JsonException)
                 {
@@ -129,7 +137,10 @@ public sealed class ConfigService
                 Directory.CreateDirectory(dir);
             }
 
-            string json = JsonSerializer.Serialize(config, JsonOptions);
+            AppConfig toPersist = config.EncryptCredentialsWithDpapi
+                ? CredentialProtector.CloneWithProtectedCredentials(config)
+                : config;
+            string json = JsonSerializer.Serialize(toPersist, JsonOptions);
             string tempPath = $"{_configPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
             try
             {

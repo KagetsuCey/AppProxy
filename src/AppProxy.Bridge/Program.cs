@@ -174,7 +174,8 @@ internal static class Program
                     cfg.BypassGlobalTun,
                     cfg.PreferredOutboundInterface,
                     cfg.XrayCorePath,
-                    routingRules: cfg.RoutingRules);
+                    routingRules: cfg.RoutingRules,
+                    allProxies: cfg.Proxies);
             }
             else if (launchFromStdin)
             {

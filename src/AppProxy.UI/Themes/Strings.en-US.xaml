@@ -486,4 +486,26 @@
     <sys:String x:Key="Str_Settings_SharedProxyCopyBash">Copy Bash / WSL</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyGit">Copy Git</sys:String>
 
+    <!-- System Tray & DPAPI -->
+    <sys:String x:Key="Str_Settings_TrayTitle">Minimize to System Tray on Close</sys:String>
+    <sys:String x:Key="Str_Settings_TrayDesc">Keep AppProxy running in the notification area when closing the main window with quick-launch menu; re-launching AppProxy activates the existing instance.</sys:String>
+    <sys:String x:Key="Str_Settings_DpapiTitle">Encrypt Credentials with Windows DPAPI</sys:String>
+    <sys:String x:Key="Str_Settings_DpapiDesc">Protect proxy passwords, UUIDs, public keys, subscription URLs, and shared proxy password in data\config.json using CurrentUser DPAPI. Encrypted files can only be decrypted by this Windows user on this PC.</sys:String>
+    <sys:String x:Key="Str_DlgExport_EncryptDpapi">Encrypt credentials with DPAPI (this user only)</sys:String>
+
+    <!-- Proxy Chaining & Failover -->
+    <sys:String x:Key="Str_DlgProxy_ChainSection">Proxy Chaining &amp; Failover (Optional)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Upstream">Upstream Hop (Chain)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Failover">Backup Node (Failover)</sys:String>
+    <sys:String x:Key="Str_DlgProxy_FailoverTimeout">Timeout (sec)</sys:String>
+    <sys:String x:Key="Str_Proxies_ChainBadge">Chain</sys:String>
+    <sys:String x:Key="Str_Proxies_FailoverBadge">Failover</sys:String>
+
+    <!-- Active Bridges & Hot-Switch -->
+    <sys:String x:Key="Str_Monitor_TabBridges">Active Bridges</sys:String>
+    <sys:String x:Key="Str_Monitor_StopBridge">Stop</sys:String>
+    <sys:String x:Key="Str_Monitor_SwitchProxyTip">Hot-switch proxy node for this running app without restarting (applies to new connections)</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyBridgesTitle">No Active Bridge Instances</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyBridgesDesc">Launch an app from Apps to hot-switch its proxy node or terminate its process tree here.</sys:String>
+
 </ResourceDictionary>

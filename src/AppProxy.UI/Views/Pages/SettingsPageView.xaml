@@ -44,6 +44,38 @@
                     </Grid>
                 </Border>
 
+                <!-- Tray Residency Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0"
+                                Width="38"
+                                Height="38"
+                                CornerRadius="9"
+                                Margin="0,0,14,0"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource SemanticTealBorderBrush}"
+                                Background="{DynamicResource SemanticTealBgBrush}">
+                            <ui:SymbolIcon Symbol="Window24" FontSize="19" Foreground="{DynamicResource SemanticTealBrush}" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="{DynamicResource Str_Settings_TrayTitle}" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="{DynamicResource Str_Settings_TrayDesc}"
+                                       FontSize="12"
+                                       Margin="0,2,0,0"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <ui:ToggleSwitch Grid.Column="2"
+                                         IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}"
+                                         VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
                 <!-- Language Card -->
                 <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
                     <Grid>
@@ -1125,6 +1157,26 @@
                                            TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
+
+                        <Border Height="1" Margin="52,12,0,12" Background="{DynamicResource SubtleDividerBrush}" />
+
+                        <Grid Margin="52,0,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Text="{DynamicResource Str_Settings_DpapiTitle}" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_DpapiDesc}"
+                                           FontSize="11.5"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ui:ToggleSwitch Grid.Column="1"
+                                             IsChecked="{Binding EncryptCredentialsWithDpapi, Mode=TwoWay}"
+                                             VerticalAlignment="Center" />
+                        </Grid>
                     </StackPanel>
                 </Border>
             </StackPanel>

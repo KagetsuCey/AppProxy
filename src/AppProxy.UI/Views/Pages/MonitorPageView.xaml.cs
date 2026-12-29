@@ -84,6 +84,26 @@ public partial class MonitorPageView : UserControl
         PopulateEventMenu(menu, vm, ev);
     }
 
+    private void OnActiveBridgesKpiClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ViewModel is { } vm)
+        {
+            vm.OpenActiveBridgesTabCommand.Execute(null);
+        }
+    }
+
+    private async void OnActiveBridgeProxyChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || ViewModel is not { } vm || vm.IsRefreshingProxyChoices) return;
+        if (sender is not ComboBox combo || !combo.IsLoaded) return;
+        if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
+        if (combo.DataContext is ActiveBridgeItem item && !item.IsSyncingSelection && !item.IsSwitching)
+        {
+            Guid selectedId = combo.SelectedValue is Guid g ? g : Guid.Empty;
+            await vm.SwitchActiveBridgeProxyAsync(item, selectedId);
+        }
+    }
+
     private static void CopyToStatus(MainViewModel vm, string text, string labelZh, string labelEn)
     {
         vm.StatusMessage = ClipboardHelper.TrySetText(text, out string? error)

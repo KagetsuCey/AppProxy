@@ -59,5 +59,5 @@
 ## 7. 自检与凭据安全
 
 - **上线前自检**：确认「实时监控」中出现 `Launched` / `Injected` / `HookInit`（及 `XrayCore`）事件，活跃连接协议符合预期（如 `VLESS (REALITY)`、`TROJAN (TLS)`、`VMESS (TLS)`、`SS (SS-2022)`），并通过在线 IP / DNS / WebRTC 测试页复核，关闭窗口后确认桥接优雅退出。
-- **本机敏感数据**：节点凭据与 Cookie 位于相对 `data\` 目录（`config.json`、`profiles\`、`logs\`），严禁打包外发或提交至 Git；若凭据曾暴露，请及时在服务端轮换密钥/密码。
-- **进程与管道隔离**：UI 通过 `--launch-stdin`、Xray 通过 `stdin:` 内存管道传参（不落盘、不进命令行），遥测管道限制当前用户 ACL，子进程采用句柄白名单隔离，日志管道限长 16 KB 并校验父子 PID。
+- **本机敏感数据**：节点凭据与 Cookie 位于相对 `data\` 目录（`config.json`、`profiles\`、`logs\`），严禁打包外发或提交至 Git；可在「系统设置」开启 **Windows DPAPI 凭据加密**（`CurrentUser` 作用域，保护 `config.json` 中的密码、UUID、公钥、订阅链接及共享代理密码），并在 JSON 导出时勾选 DPAPI 加密。若凭据曾暴露，请及时在服务端轮换密钥/密码。
+- **进程与管道隔离**：UI 通过 `--launch-stdin`、Xray 通过 `stdin:` 内存管道传参（不落盘、不进命令行），UI 控制/遥测管道（`AppProxy_Ui_<pid>` 全双工，支持热切换与终止）与单实例唤起管道均限制当前用户 ACL，子进程采用句柄白名单隔离，日志管道限长 16 KB 并校验父子 PID。

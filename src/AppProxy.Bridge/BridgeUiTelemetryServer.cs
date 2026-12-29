@@ -116,6 +116,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
 
     private readonly uint _bridgePid;
     private readonly Func<bool, BridgeStatusDto> _buildStatusDto;
+    private readonly Func<UiBridgeCommand, CancellationToken, Task<UiBridgeCommandResult>>? _onCommandReceived;
     private readonly ConcurrentQueue<BridgeEventDto> _recentEvents = new();
     private readonly ConcurrentDictionary<long, ConnectionRecord> _trackedConnections = new();
     private readonly ConcurrentQueue<long> _trackedConnectionOrder = new();
@@ -124,10 +125,14 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
     private int _nextSubscriberId;
     private int _disposed;
 
-    public BridgeUiTelemetryServer(uint bridgePid, Func<bool, BridgeStatusDto> buildStatusDto)
+    public BridgeUiTelemetryServer(
+        uint bridgePid,
+        Func<bool, BridgeStatusDto> buildStatusDto,
+        Func<UiBridgeCommand, CancellationToken, Task<UiBridgeCommandResult>>? onCommandReceived = null)
     {
         _bridgePid = bridgePid;
         _buildStatusDto = buildStatusDto;
+        _onCommandReceived = onCommandReceived;
     }
 
     public bool HasSubscribers => !_uiSubscribers.IsEmpty;
@@ -337,7 +342,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
 
                 return NamedPipeServerStreamAcl.Create(
                     pipeName,
-                    PipeDirection.Out,
+                    PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous,
@@ -353,7 +358,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
 
         return new NamedPipeServerStream(
             pipeName,
-            PipeDirection.Out,
+            PipeDirection.InOut,
             NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -372,6 +377,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                     server = CreateUiTelemetryPipeServer(pipeName);
 
                     await server.WaitForConnectionAsync(ct);
+                    NamedPipeServerStream serverRefForCommands = server;
                     var sub = new UiSubscriber(server);
                     server = null;
 
@@ -392,6 +398,10 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                         break;
                     }
                     _ = SendInitialSnapshotAsync(id, sub, ct);
+                    if (_onCommandReceived is not null)
+                    {
+                        _ = ReadCommandsLoopAsync(id, serverRefForCommands, sub, ct);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -477,6 +487,138 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
             {
                 rem.Dispose();
             }
+        }
+    }
+
+    private async Task ReadCommandsLoopAsync(
+        int subscriberId,
+        NamedPipeServerStream pipe,
+        UiSubscriber sub,
+        CancellationToken ct)
+    {
+        const int MaxCommandLineBytes = 256 * 1024;
+        using var lineBuffer = new MemoryStream(1024);
+        byte[] chunk = new byte[4096];
+        int chunkOffset = 0;
+        int chunkLen = 0;
+
+        try
+        {
+            while (!ct.IsCancellationRequested && !sub.IsDisposed && pipe.IsConnected)
+            {
+                string? line;
+                try
+                {
+                    (line, chunkOffset, chunkLen) = await ReadBoundedLineAsync(
+                        pipe, lineBuffer, chunk, chunkOffset, chunkLen, MaxCommandLineBytes, ct);
+                }
+                catch
+                {
+                    break;
+                }
+
+                if (line is null) break;
+                if (string.IsNullOrWhiteSpace(line)) continue;
+
+                UiBridgeCommand? cmd;
+                try
+                {
+                    cmd = BridgeIpcCodec.DeserializeLine<UiBridgeCommand>(line);
+                }
+                catch
+                {
+                    continue;
+                }
+                if (cmd is null || string.IsNullOrWhiteSpace(cmd.CommandId)) continue;
+
+                UiBridgeCommandResult result;
+                try
+                {
+                    result = await _onCommandReceived!(cmd, ct);
+                }
+                catch (Exception ex)
+                {
+                    result = new UiBridgeCommandResult
+                    {
+                        CommandId = cmd.CommandId,
+                        Ok = false,
+                        Message = ex.Message
+                    };
+                }
+
+                if (string.IsNullOrEmpty(result.CommandId))
+                {
+                    result.CommandId = cmd.CommandId;
+                }
+
+                string respLine = BridgeIpcCodec.SerializeLine(new UiBridgeEnvelope
+                {
+                    Type = "commandResult",
+                    BridgePid = _bridgePid,
+                    CommandResult = result
+                });
+                if (!await sub.TrySendLineAsync(respLine, ct, timeoutMs: 3000))
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            // Only remove and dispose the subscriber if the pipe actually errored/disconnected
+            // on an active session — NOT when ct is canceled during graceful shutdown
+            // (so BroadcastShutdownAsync can still deliver Alive=false to healthy readers!).
+            if (!ct.IsCancellationRequested &&
+                _uiSubscribers.TryRemove(subscriberId, out var rem))
+            {
+                rem.Dispose();
+            }
+        }
+    }
+
+    private static async Task<(string? Line, int Offset, int Length)> ReadBoundedLineAsync(
+        Stream stream,
+        MemoryStream lineBuffer,
+        byte[] chunk,
+        int chunkOffset,
+        int chunkLen,
+        int maxLineBytes,
+        CancellationToken ct)
+    {
+        lineBuffer.SetLength(0);
+        while (true)
+        {
+            if (chunkOffset >= chunkLen)
+            {
+                chunkOffset = 0;
+                chunkLen = await stream.ReadAsync(chunk, ct);
+                if (chunkLen <= 0)
+                {
+                    return lineBuffer.Length == 0
+                        ? (null, 0, 0)
+                        : (Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length).TrimEnd('\r'), 0, 0);
+                }
+            }
+
+            int nl = Array.IndexOf(chunk, (byte)'\n', chunkOffset, chunkLen - chunkOffset);
+            if (nl >= 0)
+            {
+                int seg = nl - chunkOffset;
+                if (lineBuffer.Length + seg > maxLineBytes)
+                {
+                    throw new InvalidDataException($"UI command line exceeded {maxLineBytes} bytes.");
+                }
+                if (seg > 0) lineBuffer.Write(chunk, chunkOffset, seg);
+                return (Encoding.UTF8.GetString(lineBuffer.GetBuffer(), 0, (int)lineBuffer.Length).TrimEnd('\r'), nl + 1, chunkLen);
+            }
+
+            int rem = chunkLen - chunkOffset;
+            if (lineBuffer.Length + rem > maxLineBytes)
+            {
+                throw new InvalidDataException($"UI command line exceeded {maxLineBytes} bytes.");
+            }
+            lineBuffer.Write(chunk, chunkOffset, rem);
+            chunkOffset = chunkLen;
         }
     }
 

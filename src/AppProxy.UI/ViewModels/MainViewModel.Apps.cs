@@ -482,7 +482,8 @@ public partial class MainViewModel
             BypassGlobalTun,
             preferredNic,
             XrayCorePath,
-            routingRules: RoutingRules);
+            routingRules: RoutingRules,
+            allProxies: Proxies);
         RefreshBridgeSummary();
         StatusMessage = msg;
         if (!ok)
@@ -602,7 +603,8 @@ public partial class MainViewModel
             preferredNic,
             XrayCorePath,
             account,
-            RoutingRules);
+            RoutingRules,
+            Proxies);
         RefreshBridgeSummary();
         StatusMessage = msg;
         if (!ok)

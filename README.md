@@ -18,7 +18,8 @@ Windows Fluent WPF 应用级代理注入启动工具。启动应用时拉起独�
   - **多语言（i18n）**：支持简体中文 / English / 跟随系统实时切换（零额外卫星语言目录）。
   - **应用与多账户浏览器**：拖放 `.exe` / `.lnk`、卡片/紧凑双视图与虚拟化、置顶/筛选/排序、最大实例上限、浏览器强制多账户隔离与免 UI 桌面快捷方式。
   - **代理节点与托管 `xray-core`**：订阅导入/同步、批量导入导出、分组与 6 策略自动分组、延迟/出口 IP/UDP 能力检测与进度取消；可选配置或下载 `xray.exe` 以解锁 `VLESS` / `Trojan` / `VMess` / `Shadowsocks`。
-  - **实时监控与便携目录**：活跃连接与事件日志双视图筛选、暂停刷新、右键复制/按进程过滤、窗口状态记忆；全部用户数据存于程序相对 `data\`。
+  - **实时监控与便携目录**：活跃连接、事件日志与活跃桥接三标签页视图（支持运行中应用免重启热切换节点与停止进程树）、暂停刷新、右键复制/按进程过滤、窗口状态记忆；支持 UI 单实例自动唤起与关闭最小化至系统托盘（右键快速启动）；全部用户数据存于程序相对 `data\`（支持可选 Windows DPAPI 加密 `config.json` 与 JSON 导出凭据）。
+  - **链式代理与主备故障转移**：节点编辑支持配置前置中转代理（最多 4 跳，兼容 `SOCKS5`/`HTTP(S)` 及 `xray-core` `dialerProxy`）与主备故障转移（含循环引用检测、超时切换与冷却恢复）。
   - **浏览器扩展伴侣（`extension/`，Native Messaging）**：提供免 DLL 注入的 Chromium MV3 与 Firefox MV3（支持多账户容器分流）扩展，按需由浏览器拉起 `AppProxy.Bridge.exe --native-host` 复用节点、`Bypass CN`、`xray-core` 与全局 TUN 绕过；支持当前站点一键分流规则（`Direct` / `Proxy` / `Reject`）、可折叠订阅详情面板（流量进度/到期/单条与批量更新）及桌面端 ↔ 扩展配置双向热重载（详见 [extension/README.md](extension/README.md)）。
   - **共享混合代理端口（CLI / WSL / 局域网）**：在「系统设置」按需启停复用的 HTTP CONNECT + SOCKS5 混合监听端口，本机默认免认证、开启局域网接入强制认证并支持随机密码生成与物理局域网 IPv4 展示；内置远程访问本机回环 SSRF（含 DNS 重绑定）与局域网 IP 自环 DoS 防护，提供 PowerShell / Bash / WSL / Git 环境变量一键复制。
 

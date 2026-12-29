@@ -314,7 +314,8 @@ public partial class ProxiesPageView : UserControl
     {
         if (ViewModel is not { } vm) return;
         var dlg = new ProxyEditDialog(null, xrayAvailable: vm.IsXrayCoreAvailable,
-            existingGroups: vm.GetExistingProxyGroupNames()) { Owner = OwnerWindow };
+            existingGroups: vm.GetExistingProxyGroupNames(),
+            availableProxies: vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
             vm.AddOrUpdateProxy(dlg.ResultProxy);
@@ -374,7 +375,7 @@ public partial class ProxiesPageView : UserControl
         bool isFiltered = vm.HasActiveProxyFilter;
         var preselectedIds = vm.GetSelectedProxyIds();
 
-        var dlg = new ProxyBatchExportDialog(allProxies, filteredProxies, isFiltered, preselectedIds) { Owner = ownerWin };
+        var dlg = new ProxyBatchExportDialog(allProxies, filteredProxies, isFiltered, preselectedIds, vm.EncryptCredentialsWithDpapi) { Owner = ownerWin };
         dlg.ShowDialog();
         if (!string.IsNullOrWhiteSpace(dlg.LastStatusMessage))
         {
@@ -427,7 +428,8 @@ public partial class ProxiesPageView : UserControl
         int sourceIndex = vm.Proxies.IndexOf(proxy);
         ProxyProfile draft = vm.CreateClonedProxyDraft(proxy);
         var dlg = new ProxyEditDialog(draft, isCloneMode: true, xrayAvailable: vm.IsXrayCoreAvailable,
-            existingGroups: vm.GetExistingProxyGroupNames()) { Owner = OwnerWindow };
+            existingGroups: vm.GetExistingProxyGroupNames(),
+            availableProxies: vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
             vm.AddOrUpdateProxy(dlg.ResultProxy, insertAfterIndex: sourceIndex >= 0 ? sourceIndex : null);
@@ -449,7 +451,8 @@ public partial class ProxiesPageView : UserControl
     private void EditProxy(MainViewModel vm, ProxyProfile proxy)
     {
         var dlg = new ProxyEditDialog(proxy, xrayAvailable: vm.IsXrayCoreAvailable,
-            existingGroups: vm.GetExistingProxyGroupNames()) { Owner = OwnerWindow };
+            existingGroups: vm.GetExistingProxyGroupNames(),
+            availableProxies: vm.Proxies) { Owner = OwnerWindow };
         if (dlg.ShowDialog() == true)
         {
             vm.AddOrUpdateProxy(dlg.ResultProxy);

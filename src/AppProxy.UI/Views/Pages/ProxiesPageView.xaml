@@ -246,6 +246,46 @@
                                            Foreground="{DynamicResource SemanticWarningBrush}" />
                             </Border>
 
+                            <!-- Chain Pill -->
+                            <Border Margin="6,2,0,2"
+                                    Background="{DynamicResource SemanticTealBgBrush}"
+                                    BorderBrush="{DynamicResource SemanticTealBorderBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasUpstreamProxy}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{DynamicResource Str_Proxies_ChainBadge}"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemanticTealBrush}" />
+                            </Border>
+
+                            <!-- Failover Pill -->
+                            <Border Margin="6,2,0,2"
+                                    Background="{DynamicResource SemanticInfoBgBrush}"
+                                    BorderBrush="{DynamicResource SemanticInfoBorderBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasFailoverProxy}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{DynamicResource Str_Proxies_FailoverBadge}"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SemanticInfoBrush}" />
+                            </Border>
+
                             <!-- Missing Xray-core Warning Pill -->
                             <Border Margin="6,2,0,2"
                                     Background="{DynamicResource SemanticWarningBgBrush}"

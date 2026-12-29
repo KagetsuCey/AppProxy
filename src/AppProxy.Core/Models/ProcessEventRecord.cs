@@ -54,4 +54,6 @@ public sealed class AppConfig
     public bool SharedProxyRequireAuth { get; set; }
     public string SharedProxyUsername { get; set; } = string.Empty;
     public string SharedProxyPassword { get; set; } = string.Empty;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool EncryptCredentialsWithDpapi { get; set; }
 }

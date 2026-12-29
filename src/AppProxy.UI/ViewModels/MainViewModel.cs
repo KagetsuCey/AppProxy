@@ -356,6 +356,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SharedProxyRequireAuth = _config.SharedProxyRequireAuth;
         SharedProxyUsername = _config.SharedProxyUsername ?? string.Empty;
         SharedProxyPassword = _config.SharedProxyPassword ?? string.Empty;
+        MinimizeToTrayOnClose = _config.MinimizeToTrayOnClose;
+        EncryptCredentialsWithDpapi = _config.EncryptCredentialsWithDpapi;
         foreach (RoutingRule rule in _config.RoutingRules ?? [])
         {
             RoutingRules.Add(rule);
@@ -652,6 +654,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.SharedProxyRequireAuth = SharedProxyRequireAuth;
         _config.SharedProxyUsername = SharedProxyUsername ?? string.Empty;
         _config.SharedProxyPassword = SharedProxyPassword ?? string.Empty;
+        _config.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
+        _config.EncryptCredentialsWithDpapi = EncryptCredentialsWithDpapi;
         _configService.Save(_config);
         _lastKnownConfigHash = _configService.TryComputeFileHash();
     }
@@ -800,6 +804,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     existing.Vmess = incoming.Vmess?.Clone();
                     existing.Shadowsocks = incoming.Shadowsocks?.Clone();
                     existing.SubscriptionId = incoming.SubscriptionId;
+                    existing.UpstreamProxyId = incoming.UpstreamProxyId;
+                    existing.FailoverProxyId = incoming.FailoverProxyId;
+                    existing.FailoverTimeoutSeconds = incoming.FailoverTimeoutSeconds;
                 }
                 else
                 {

@@ -1,19 +1,210 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using AppProxy.Core.Models;
+using AppProxy.Core.Services;
+using AppProxy.UI.Services;
+using AppProxy.UI.ViewModels;
 using Wpf.Ui.Controls;
 
 namespace AppProxy.UI.Views;
 
 public partial class MainWindow : FluentWindow
 {
+    private SystemTrayService? _trayService;
+    private bool _allowExit;
+
     public MainWindow()
     {
         InitializeComponent();
         DataContext = App.ViewModel;
         RestoreWindowBounds();
+        Loaded += OnMainWindowLoaded;
         Closing += OnMainWindowClosing;
         PreviewKeyDown += OnMainWindowPreviewKeyDown;
+    }
+
+    private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is not App || _trayService is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            _trayService = new SystemTrayService
+            {
+                BuildContextMenu = () => BuildTrayContextMenu(App.ViewModel, BringToForeground, ExitApplication)
+            };
+            _trayService.RestoreRequested += () => Dispatcher.BeginInvoke(BringToForeground);
+            _trayService.ExitRequested += () => Dispatcher.BeginInvoke(ExitApplication);
+            _trayService.ShowIcon(BuildTrayTooltip(App.ViewModel));
+            App.ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+        catch
+        {
+            _trayService?.Dispose();
+            _trayService = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.ActiveBridgesCount) or
+            nameof(MainViewModel.ActiveConnectionsCount) or
+            nameof(MainViewModel.AppLanguage))
+        {
+            _trayService?.UpdateTooltip(BuildTrayTooltip(App.ViewModel));
+        }
+    }
+
+    private static string BuildTrayTooltip(MainViewModel vm) =>
+        AppLocalization.T(
+            $"AppProxy · 活跃桥接 {vm.ActiveBridgesCount} · 活跃连接 {vm.ActiveConnectionsCount}",
+            $"AppProxy · {vm.ActiveBridgesCount} bridges · {vm.ActiveConnectionsCount} conns");
+
+    public void BringToForeground()
+    {
+        if (!IsVisible)
+        {
+            Show();
+        }
+        ShowInTaskbar = true;
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    public void ExitApplication()
+    {
+        _allowExit = true;
+        if (App.ViewModel is not null)
+        {
+            App.ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+        _trayService?.Dispose();
+        _trayService = null;
+        Close();
+        Application.Current?.Shutdown();
+    }
+
+    internal static ContextMenu BuildTrayContextMenu(
+        MainViewModel vm,
+        Action? onRestore = null,
+        Action? onExit = null)
+    {
+        var menu = new ContextMenu();
+
+        var summaryItem = new System.Windows.Controls.MenuItem
+        {
+            Header = BuildTrayTooltip(vm),
+            IsEnabled = false
+        };
+        menu.Items.Add(summaryItem);
+
+        var showItem = new System.Windows.Controls.MenuItem
+        {
+            Header = AppLocalization.T("显示主窗口", "Show Main Window"),
+            FontWeight = FontWeights.SemiBold
+        };
+        showItem.Click += (_, _) => onRestore?.Invoke();
+        menu.Items.Add(showItem);
+
+        menu.Items.Add(new Separator());
+
+        var quickLaunchRoot = new System.Windows.Controls.MenuItem
+        {
+            Header = AppLocalization.T("快速启动", "Quick Launch")
+        };
+        var apps = vm.Apps
+            .OrderByDescending(a => a.IsPinned)
+            .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Take(15)
+            .ToList();
+
+        if (apps.Count == 0)
+        {
+            quickLaunchRoot.Items.Add(new System.Windows.Controls.MenuItem
+            {
+                Header = AppLocalization.T("暂无已配置应用", "No configured apps"),
+                IsEnabled = false
+            });
+        }
+        else
+        {
+            foreach (AppProfile app in apps)
+            {
+                if (app.RequiresBrowserAccount)
+                {
+                    var browserItem = new System.Windows.Controls.MenuItem
+                    {
+                        Header = app.Name
+                    };
+                    if (app.BrowserAccounts.Count == 0)
+                    {
+                        browserItem.Items.Add(new System.Windows.Controls.MenuItem
+                        {
+                            Header = AppLocalization.T("未添加账户", "No accounts"),
+                            IsEnabled = false
+                        });
+                    }
+                    else
+                    {
+                        foreach (BrowserAccountProfile acc in app.BrowserAccounts)
+                        {
+                            string prefix = acc.IsRunning ? "● " : string.Empty;
+                            var accItem = new System.Windows.Controls.MenuItem
+                            {
+                                Header = $"{prefix}{acc.Name}"
+                            };
+                            AppProfile capturedApp = app;
+                            BrowserAccountProfile capturedAcc = acc;
+                            accItem.Click += (_, _) => _ = vm.LaunchBrowserAccountAsync(capturedApp, capturedAcc);
+                            browserItem.Items.Add(accItem);
+                        }
+                    }
+                    quickLaunchRoot.Items.Add(browserItem);
+                }
+                else
+                {
+                    var appItem = new System.Windows.Controls.MenuItem
+                    {
+                        Header = app.Name
+                    };
+                    AppProfile capturedApp = app;
+                    appItem.Click += (_, _) => vm.LaunchAppCommand.Execute(capturedApp);
+                    quickLaunchRoot.Items.Add(appItem);
+                }
+            }
+        }
+        menu.Items.Add(quickLaunchRoot);
+
+        menu.Items.Add(new Separator());
+
+        var sharedProxyItem = new System.Windows.Controls.MenuItem
+        {
+            Header = vm.IsSharedProxyRunning
+                ? AppLocalization.T($"共享代理运行中 (:{vm.SharedProxyPort}) · 点击停止", $"Shared Proxy Running (:{vm.SharedProxyPort}) · Stop")
+                : AppLocalization.T("启动共享代理", "Start Shared Proxy")
+        };
+        sharedProxyItem.Click += (_, _) => vm.ToggleSharedProxyCommand.Execute(null);
+        menu.Items.Add(sharedProxyItem);
+
+        var exitItem = new System.Windows.Controls.MenuItem
+        {
+            Header = AppLocalization.T("退出 AppProxy", "Exit AppProxy")
+        };
+        exitItem.Click += (_, _) => onExit?.Invoke();
+        menu.Items.Add(exitItem);
+
+        return menu;
     }
 
     private void RestoreWindowBounds()
@@ -86,6 +277,29 @@ public partial class MainWindow : FluentWindow
             bounds.Left,
             bounds.Top,
             WindowState == WindowState.Maximized);
+
+        if (!_allowExit && App.ViewModel.MinimizeToTrayOnClose && _trayService?.IsIconVisible == true)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowInTaskbar = false;
+            return;
+        }
+
+        if (App.ViewModel is not null)
+        {
+            App.ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+        _trayService?.Dispose();
+        _trayService = null;
+        if (Application.Current is App && _allowExit)
+        {
+            Application.Current.Shutdown();
+        }
+        else if (Application.Current is App && !App.ViewModel!.MinimizeToTrayOnClose)
+        {
+            Application.Current.Shutdown();
+        }
     }
 
     private void OnMainWindowPreviewKeyDown(object sender, KeyEventArgs e)

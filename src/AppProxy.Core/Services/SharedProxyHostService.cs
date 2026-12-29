@@ -242,9 +242,34 @@ public sealed class SharedProxyHostService : IDisposable
 
     private BrowserProxyRoute BuildRoute(SharedProxySettings settings, AppConfig config, string? baseDir)
     {
-        ProxyProfile? proxy = settings.ProxyNodeId.HasValue
-            ? config.Proxies.FirstOrDefault(p => p.Id == settings.ProxyNodeId.Value)?.Clone()
-            : null;
+        IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(config.Proxies);
+        ProxyProfile? proxy = null;
+        IReadOnlyList<ProxyProfile>? failoverCandidates = null;
+        IReadOnlyList<ProxyProfile>? upstreamHops = null;
+        Dictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsById = null;
+
+        if (settings.ProxyNodeId.HasValue && lookup.TryGetValue(settings.ProxyNodeId.Value, out ProxyProfile? found))
+        {
+            proxy = found.Clone();
+            IReadOnlyList<ProxyProfile> candidates = ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
+            failoverCandidates = candidates.Select(p => p.Clone()).ToList();
+
+            upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
+            foreach (ProxyProfile candidate in candidates)
+            {
+                IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(candidate, lookup, out _);
+                if (chain.Count > 1)
+                {
+                    upstreamChainsById[candidate.Id] = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                }
+            }
+
+            if (upstreamChainsById.TryGetValue(proxy.Id, out IReadOnlyList<ProxyProfile>? primaryHops))
+            {
+                upstreamHops = primaryHops;
+            }
+        }
+
         TrafficRouter router = TrafficRouter.Create(
             bypassLan: true,
             bypassCn: settings.BypassCn,
@@ -260,7 +285,11 @@ public sealed class SharedProxyHostService : IDisposable
             config.BypassGlobalTun,
             config.BypassGlobalTun,
             preferredNic,
-            ResolveXrayTransportAsync);
+            ResolveXrayTransportAsync,
+            UpstreamHops: upstreamHops,
+            FailoverCandidates: failoverCandidates,
+            FailoverTimeoutSeconds: proxy?.FailoverTimeoutSeconds ?? 5,
+            UpstreamChainsByProxyId: upstreamChainsById);
     }
 
     private async Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)> ResolveXrayTransportAsync(
@@ -294,8 +323,14 @@ public sealed class SharedProxyHostService : IDisposable
                 ? null
                 : cfg.PreferredOutboundInterface;
 
+            IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(cfg.Proxies);
+            IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out _);
+            IReadOnlyList<ProxyProfile>? upstreamHops = chain.Count > 1
+                ? chain.Take(chain.Count - 1).ToList()
+                : null;
+
             XraySidecarSession session = await XraySidecarSession.StartSingleAsync(
-                xrayExe, proxy, cfg.BypassGlobalTun, preferredNic, ct);
+                xrayExe, proxy, cfg.BypassGlobalTun, preferredNic, ct, enableUdp: false, upstreamHops: upstreamHops);
             _xraySidecars[proxy.Id] = session;
             return (session.PrimaryLocalSocksProfile, false);
         }

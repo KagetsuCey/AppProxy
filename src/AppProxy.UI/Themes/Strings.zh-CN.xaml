@@ -486,4 +486,26 @@
     <sys:String x:Key="Str_Settings_SharedProxyCopyBash">复制 Bash / WSL</sys:String>
     <sys:String x:Key="Str_Settings_SharedProxyCopyGit">复制 Git</sys:String>
 
+    <!-- System Tray & DPAPI -->
+    <sys:String x:Key="Str_Settings_TrayTitle">关闭窗口时最小化到系统托盘</sys:String>
+    <sys:String x:Key="Str_Settings_TrayDesc">点击主窗口关闭按钮后驻留于任务栏通知区域，支持右键快速启动应用与切换共享代理；重复启动 AppProxy 会自动唤起已有实例。</sys:String>
+    <sys:String x:Key="Str_Settings_DpapiTitle">使用 Windows DPAPI 加密敏感凭据</sys:String>
+    <sys:String x:Key="Str_Settings_DpapiDesc">对 data\config.json 中的代理密码、UUID、公钥、订阅链接及共享代理密码启用当前用户 (CurrentUser) DPAPI 加密。开启后文件仅限本机当前 Windows 账户解密。</sys:String>
+    <sys:String x:Key="Str_DlgExport_EncryptDpapi">DPAPI 加密敏感凭据（仅本机当前用户可解密）</sys:String>
+
+    <!-- Proxy Chaining & Failover -->
+    <sys:String x:Key="Str_DlgProxy_ChainSection">链式代理与主备故障转移（可选）</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Upstream">前置中转代理（链式代理）</sys:String>
+    <sys:String x:Key="Str_DlgProxy_Failover">备用节点（主备故障转移）</sys:String>
+    <sys:String x:Key="Str_DlgProxy_FailoverTimeout">切换超时 (秒)</sys:String>
+    <sys:String x:Key="Str_Proxies_ChainBadge">链式</sys:String>
+    <sys:String x:Key="Str_Proxies_FailoverBadge">主备</sys:String>
+
+    <!-- Active Bridges & Hot-Switch -->
+    <sys:String x:Key="Str_Monitor_TabBridges">活跃桥接</sys:String>
+    <sys:String x:Key="Str_Monitor_StopBridge">停止</sys:String>
+    <sys:String x:Key="Str_Monitor_SwitchProxyTip">免重启热切换该运行中应用的代理节点（新连接即时生效）</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyBridgesTitle">暂无活跃桥接实例</sys:String>
+    <sys:String x:Key="Str_Monitor_EmptyBridgesDesc">在「应用管理」启动任意应用后，可在此免重启热切换代理节点或一键停止对应进程树。</sys:String>
+
 </ResourceDictionary>

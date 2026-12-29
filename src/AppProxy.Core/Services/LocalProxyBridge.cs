@@ -21,6 +21,12 @@ public sealed class SessionContext
     public string? PreferredOutboundInterface { get; set; }
     public string? ProtocolDisplayOverride { get; set; }
     public TrafficRouter? Router { get; set; }
+    public IReadOnlyList<ProxyDialCandidate>? DialCandidates { get; set; }
+    public ProxyFailoverState FailoverState { get; } = new();
+    public TimeSpan FailoverTimeout { get; set; } = TimeSpan.FromSeconds(5);
+    public Action<string, string, string>? OnProxyFailover { get; set; }
+    public ProxyProfile? FailoverUdpProxy { get; set; }
+    public bool FailoverUdpBypassGlobalTun { get; set; }
 }
 
 public sealed class LocalProxyBridge : IDisposable
@@ -90,6 +96,11 @@ public sealed class LocalProxyBridge : IDisposable
     public void UnregisterSession(uint sessionId)
     {
         _sessions.TryRemove(sessionId, out _);
+    }
+
+    public void CloseUdpFlowsForSession(uint sessionId)
+    {
+        _udpRelay.CloseFlowsForSession(sessionId);
     }
 
     private async Task AcceptLoopAsync(TcpListener listener, byte ipFamily, CancellationToken ct)
@@ -213,6 +224,33 @@ public sealed class LocalProxyBridge : IDisposable
                     preferredOutbound,
                     connectCts.Token);
                 upstreamStream = upstreamClient.GetStream();
+            }
+            else if (session?.DialCandidates is { Count: > 0 } dialCandidates)
+            {
+                var (dialClient, dialStream, usedCandidate, failedOver) = await ProxyTunnelConnector.ConnectWithFailoverAsync(
+                    dialCandidates,
+                    session.FailoverState,
+                    session.FailoverTimeout,
+                    nat.TargetHost,
+                    nat.TargetPort,
+                    nat.TargetIp,
+                    preferredOutbound,
+                    session.OnProxyFailover,
+                    connectCts.Token);
+                upstreamClient = dialClient;
+                upstreamStream = dialStream;
+                if (failedOver)
+                {
+                    record.ProxyName = $"{usedCandidate.DisplayName} (Failover)";
+                }
+                else
+                {
+                    record.ProxyName = usedCandidate.DisplayName;
+                }
+                if (!string.IsNullOrEmpty(usedCandidate.ProtocolDisplayOverride))
+                {
+                    record.Protocol = usedCandidate.ProtocolDisplayOverride;
+                }
             }
             else
             {

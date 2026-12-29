@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -6,8 +7,83 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AppProxy.UI.ViewModels;
 
+public sealed partial class ActiveBridgeItem : ObservableObject
+{
+    public uint BridgePid { get; init; }
+
+    [ObservableProperty]
+    private uint _targetPid;
+
+    [ObservableProperty]
+    private string _appName = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAccountName))]
+    private string? _accountName;
+
+    public bool HasAccountName => !string.IsNullOrWhiteSpace(AccountName);
+
+    [ObservableProperty]
+    private string _endpointDisplay = string.Empty;
+
+    [ObservableProperty]
+    private int _activeConnections;
+
+    [ObservableProperty]
+    private Guid? _currentProxyId;
+
+    [ObservableProperty]
+    private string _currentProxyName = "Direct";
+
+    [ObservableProperty]
+    private Guid _selectedProxyId;
+
+    [ObservableProperty]
+    private bool _isSwitching;
+
+    public bool IsSyncingSelection { get; set; }
+
+    public string BridgeMetaDisplay =>
+        AppLocalization.T(
+            $"Bridge #{BridgePid} · 目标 PID {TargetPid} · {EndpointDisplay}",
+            $"Bridge #{BridgePid} · PID {TargetPid} · {EndpointDisplay}");
+
+    public string ActiveConnsDisplay =>
+        AppLocalization.T($"{ActiveConnections} 连接", $"{ActiveConnections} conns");
+
+    public void UpdateFrom(BridgeStatusDto dto)
+    {
+        TargetPid = dto.TargetPid;
+        AppName = dto.AppName;
+        AccountName = dto.AccountName;
+        EndpointDisplay = dto.PortV6 != 0
+            ? $"127.0.0.1:{dto.PortV4} | [::1]:{dto.PortV6}"
+            : $"127.0.0.1:{dto.PortV4}";
+        ActiveConnections = dto.ActiveConnections;
+        CurrentProxyId = dto.CurrentProxyId;
+        CurrentProxyName = string.IsNullOrWhiteSpace(dto.CurrentProxyName) ? "Direct" : dto.CurrentProxyName;
+
+        if (!IsSwitching)
+        {
+            IsSyncingSelection = true;
+            try
+            {
+                SelectedProxyId = dto.CurrentProxyId ?? Guid.Empty;
+            }
+            finally
+            {
+                IsSyncingSelection = false;
+            }
+        }
+
+        OnPropertyChanged(nameof(BridgeMetaDisplay));
+        OnPropertyChanged(nameof(ActiveConnsDisplay));
+    }
+}
+
 public partial class MainViewModel
 {
+    public ObservableCollection<ActiveBridgeItem> ActiveBridgeItems { get; } = new();
     private readonly record struct ConnectionQueueItem(BridgeConnectionDto? Upsert, uint DisconnectBridgePid)
     {
         public bool IsDisconnect => Upsert is null;
@@ -107,6 +183,8 @@ public partial class MainViewModel
                 account.IsRunning = runningAccountIds.Contains(account.Id);
             }
         }
+
+        SyncActiveBridgeItems(bridges);
 
         if (bridges.Count == 0)
         {
@@ -361,6 +439,93 @@ public partial class MainViewModel
         RefreshTrafficTotals();
         RefreshMonitorEmptyStates();
         OnPropertyChanged(nameof(ConnectionsTotalDisplayText));
+    }
+
+    private void SyncActiveBridgeItems(IReadOnlyCollection<BridgeStatusDto> bridges)
+    {
+        var liveIds = new HashSet<uint>(bridges.Select(b => b.BridgePid));
+        for (int i = ActiveBridgeItems.Count - 1; i >= 0; i--)
+        {
+            if (!liveIds.Contains(ActiveBridgeItems[i].BridgePid))
+            {
+                ActiveBridgeItems.RemoveAt(i);
+            }
+        }
+
+        foreach (BridgeStatusDto dto in bridges.OrderBy(b => b.BridgePid))
+        {
+            ActiveBridgeItem? existing = ActiveBridgeItems.FirstOrDefault(x => x.BridgePid == dto.BridgePid);
+            if (existing is not null)
+            {
+                existing.UpdateFrom(dto);
+            }
+            else
+            {
+                var item = new ActiveBridgeItem { BridgePid = dto.BridgePid };
+                item.UpdateFrom(dto);
+                ActiveBridgeItems.Add(item);
+            }
+        }
+    }
+
+    public async Task SwitchActiveBridgeProxyAsync(ActiveBridgeItem item, Guid targetProxyId)
+    {
+        if (item is null || item.IsSyncingSelection || item.IsSwitching) return;
+        Guid previousId = item.CurrentProxyId ?? Guid.Empty;
+        if (targetProxyId == previousId) return;
+
+        ProxyProfile? newProxy = targetProxyId == Guid.Empty
+            ? null
+            : Proxies.FirstOrDefault(p => p.Id == targetProxyId);
+
+        item.IsSwitching = true;
+        try
+        {
+            var (ok, msg) = await _launcher.SwitchBridgeProxyAsync(
+                item.BridgePid,
+                newProxy,
+                Proxies,
+                XrayCorePath);
+            if (ok)
+            {
+                item.CurrentProxyId = newProxy?.Id;
+                item.CurrentProxyName = newProxy?.Name ?? "Direct";
+                StatusMessage = msg;
+            }
+            else
+            {
+                item.IsSyncingSelection = true;
+                try
+                {
+                    item.SelectedProxyId = previousId;
+                }
+                finally
+                {
+                    item.IsSyncingSelection = false;
+                }
+                StatusMessage = AppLocalization.T($"热切换节点失败: {msg}", $"Failed to switch proxy: {msg}");
+            }
+        }
+        finally
+        {
+            item.IsSwitching = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task TerminateActiveBridgeAsync(ActiveBridgeItem? item)
+    {
+        if (item is null) return;
+        var (ok, msg) = await _launcher.TerminateBridgeAsync(item.BridgePid);
+        StatusMessage = ok
+            ? AppLocalization.T($"已停止桥接 #{item.BridgePid} ({item.AppName})", $"Stopped bridge #{item.BridgePid} ({item.AppName})")
+            : AppLocalization.T($"停止桥接失败: {msg}", $"Failed to stop bridge: {msg}");
+    }
+
+    [RelayCommand]
+    private void OpenActiveBridgesTab()
+    {
+        SelectedMonitorTabIndex = 2;
     }
 
     [RelayCommand]

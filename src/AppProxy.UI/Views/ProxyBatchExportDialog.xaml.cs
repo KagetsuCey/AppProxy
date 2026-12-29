@@ -66,7 +66,8 @@ public partial class ProxyBatchExportDialog : FluentWindow
         IReadOnlyList<ProxyProfile> allProxies,
         IReadOnlyList<ProxyProfile>? filteredProxies = null,
         bool isFiltered = false,
-        IReadOnlyCollection<Guid>? preselectedIds = null)
+        IReadOnlyCollection<Guid>? preselectedIds = null,
+        bool defaultEncryptCredentials = false)
     {
         IReadOnlyList<ProxyProfile> safeAll = allProxies ?? [];
         var filteredSet = (filteredProxies ?? safeAll).Select(p => p.Id).ToHashSet();
@@ -95,6 +96,10 @@ public partial class ProxyBatchExportDialog : FluentWindow
         if (_showFilterOption)
         {
             SelectFilteredOnlyButton.Visibility = Visibility.Visible;
+        }
+        if (EncryptCredentialsCheck is not null)
+        {
+            EncryptCredentialsCheck.IsChecked = defaultEncryptCredentials;
         }
 
         RefreshOutput();
@@ -203,10 +208,16 @@ public partial class ProxyBatchExportDialog : FluentWindow
         int checkedCount = target.Count;
         bool hasSelection = checkedCount > 0;
 
+        bool isJson = IsJsonMode;
+        if (EncryptCredentialsCheck is not null)
+        {
+            EncryptCredentialsCheck.Visibility = isJson ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         OutputTextBox.Text = !hasSelection
             ? string.Empty
-            : IsJsonMode
-                ? ProxyBatchParser.ExportToJson(target)
+            : isJson
+                ? ProxyBatchParser.ExportToJson(target, EncryptCredentialsCheck?.IsChecked == true)
                 : ProxyBatchParser.ExportToUriLines(target);
 
         SummaryTextBlock.Text = AppLocalization.T(

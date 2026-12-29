@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AppProxy.UI\AppProxy.UI.csproj" />
+    <ProjectReference Include="..\..\src\AppProxy.Bridge\AppProxy.Bridge.csproj" />
   </ItemGroup>
 
   <Target Name="CopyNativeBinariesForTests" AfterTargets="Build">

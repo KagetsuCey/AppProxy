@@ -18,8 +18,8 @@ public partial class ConnectionRecord : ObservableObject
     public uint Pid { get; init; }
     public string TargetDisplay { get; init; } = string.Empty;
     public string FakeIp { get; init; } = string.Empty;
-    public string ProxyName { get; init; } = "Direct";
-    public string Protocol { get; init; } = "Direct";
+    public string ProxyName { get; set; } = "Direct";
+    public string Protocol { get; set; } = "Direct";
 
     [ObservableProperty]
     private string _status = "Connecting";

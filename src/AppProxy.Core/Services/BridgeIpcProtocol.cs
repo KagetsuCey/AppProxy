@@ -195,9 +195,13 @@ public sealed class BridgeLaunchRequest
         string? preferredOutboundInterface,
         string? xrayCorePath,
         string? baseDir = null,
-        IEnumerable<RoutingRule>? routingRules = null)
+        IEnumerable<RoutingRule>? routingRules = null,
+        IEnumerable<ProxyProfile>? allProxies = null)
     {
         ArgumentNullException.ThrowIfNull(app);
+        IReadOnlyDictionary<Guid, ProxyProfile>? proxyLookup = allProxies is not null
+            ? ProxyChainResolver.BuildLookup(allProxies)
+            : null;
 
         List<RoutingRule>? enabledRules = routingRules?
             .Where(r => r is not null && r.Enabled && !string.IsNullOrWhiteSpace(r.Pattern))
@@ -253,7 +257,7 @@ public sealed class BridgeLaunchRequest
                 PreferredOutboundInterface = preferredOutboundInterface,
                 XrayCorePath = xrayCorePath,
                 Language = AppLocalization.CurrentLanguage,
-                Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
+                Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null
             };
         }
 
@@ -296,7 +300,7 @@ public sealed class BridgeLaunchRequest
             PreferredOutboundInterface = preferredOutboundInterface,
             XrayCorePath = xrayCorePath,
             Language = AppLocalization.CurrentLanguage,
-            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy) : null
+            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null
         };
     }
 
@@ -358,6 +362,10 @@ public sealed class BridgeLaunchRequest
 
 public sealed class BridgeProxyConfig
 {
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Id { get; set; }
+
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
 
@@ -392,8 +400,58 @@ public sealed class BridgeProxyConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ShadowsocksSettings? Shadowsocks { get; set; }
 
-    public static BridgeProxyConfig FromProfile(ProxyProfile profile) => new()
+    [JsonPropertyName("upstreamChain")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<BridgeProxyConfig>? UpstreamChain { get; set; }
+
+    [JsonPropertyName("failoverProxy")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BridgeProxyConfig? FailoverProxy { get; set; }
+
+    [JsonPropertyName("failoverTimeoutSeconds")]
+    public int FailoverTimeoutSeconds { get; set; } = 5;
+
+    public static BridgeProxyConfig FromProfile(
+        ProxyProfile profile,
+        IReadOnlyDictionary<Guid, ProxyProfile>? allProxies = null)
     {
+        var dto = FromProfileSingle(profile);
+        if (allProxies is null)
+        {
+            return dto;
+        }
+
+        IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(profile, allProxies, out _);
+        if (chain.Count > 1)
+        {
+            // Exclude the leaf itself; store ordered upstream hops [entryHop, ..., immediateUpstream].
+            dto.UpstreamChain = chain.Take(chain.Count - 1).Select(FromProfileSingle).ToList();
+        }
+
+        IReadOnlyList<ProxyProfile> candidates = ProxyChainResolver.ResolveFailoverCandidates(profile, allProxies);
+        if (candidates.Count > 1)
+        {
+            BridgeProxyConfig? tail = null;
+            for (int i = candidates.Count - 1; i >= 1; i--)
+            {
+                BridgeProxyConfig backupDto = FromProfileSingle(candidates[i]);
+                IReadOnlyList<ProxyProfile> backupChain = ProxyChainResolver.ResolveUpstreamChain(candidates[i], allProxies, out _);
+                if (backupChain.Count > 1)
+                {
+                    backupDto.UpstreamChain = backupChain.Take(backupChain.Count - 1).Select(FromProfileSingle).ToList();
+                }
+                backupDto.FailoverProxy = tail;
+                tail = backupDto;
+            }
+            dto.FailoverProxy = tail;
+        }
+
+        return dto;
+    }
+
+    private static BridgeProxyConfig FromProfileSingle(ProxyProfile profile) => new()
+    {
+        Id = profile.Id,
         Name = profile.Name,
         Protocol = profile.Protocol,
         Host = profile.Host,
@@ -403,11 +461,13 @@ public sealed class BridgeProxyConfig
         Vless = profile.Vless?.Clone(),
         Trojan = profile.Trojan?.Clone(),
         Vmess = profile.Vmess?.Clone(),
-        Shadowsocks = profile.Shadowsocks?.Clone()
+        Shadowsocks = profile.Shadowsocks?.Clone(),
+        FailoverTimeoutSeconds = profile.FailoverTimeoutSeconds
     };
 
     public ProxyProfile ToProfile() => new()
     {
+        Id = Id ?? Guid.NewGuid(),
         Name = Name,
         Protocol = Protocol,
         Host = Host,
@@ -417,7 +477,8 @@ public sealed class BridgeProxyConfig
         Vless = Vless?.Clone(),
         Trojan = Trojan?.Clone(),
         Vmess = Vmess?.Clone(),
-        Shadowsocks = Shadowsocks?.Clone()
+        Shadowsocks = Shadowsocks?.Clone(),
+        FailoverTimeoutSeconds = FailoverTimeoutSeconds
     };
 }
 
@@ -451,7 +512,7 @@ public sealed class BridgeHandshakeResponse
 public sealed class UiBridgeEnvelope
 {
     [JsonPropertyName("type")]
-    public string Type { get; set; } = string.Empty; // "status" | "event" | "conn"
+    public string Type { get; set; } = string.Empty; // "status" | "event" | "conn" | "commandResult"
 
     [JsonPropertyName("bridgePid")]
     public uint BridgePid { get; set; }
@@ -464,6 +525,52 @@ public sealed class UiBridgeEnvelope
 
     [JsonPropertyName("conn")]
     public BridgeConnectionDto? Connection { get; set; }
+
+    [JsonPropertyName("commandResult")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UiBridgeCommandResult? CommandResult { get; set; }
+}
+
+public sealed class UiBridgeCommand
+{
+    [JsonPropertyName("commandId")]
+    public string CommandId { get; set; } = string.Empty;
+
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = string.Empty; // "switch_proxy" | "terminate"
+
+    [JsonPropertyName("proxy")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BridgeProxyConfig? Proxy { get; set; }
+
+    [JsonPropertyName("proxyId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ProxyId { get; set; }
+
+    [JsonPropertyName("xrayCorePath")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? XrayCorePath { get; set; }
+}
+
+public sealed class UiBridgeCommandResult
+{
+    [JsonPropertyName("commandId")]
+    public string CommandId { get; set; } = string.Empty;
+
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("message")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; set; }
+
+    [JsonPropertyName("proxyId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ProxyId { get; set; }
+
+    [JsonPropertyName("proxyName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProxyName { get; set; }
 }
 
 public sealed class BridgeStatusDto
@@ -496,6 +603,13 @@ public sealed class BridgeStatusDto
     [JsonPropertyName("accountName")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AccountName { get; set; }
+
+    [JsonPropertyName("currentProxyId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? CurrentProxyId { get; set; }
+
+    [JsonPropertyName("currentProxyName")]
+    public string CurrentProxyName { get; set; } = "Direct";
 }
 
 public sealed class BridgeEventDto

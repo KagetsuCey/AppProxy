@@ -167,6 +167,31 @@ public partial class MainViewModel
     [ObservableProperty]
     private string _sharedProxyPassword = string.Empty;
 
+    [ObservableProperty]
+    private bool _minimizeToTrayOnClose = true;
+
+    [ObservableProperty]
+    private bool _encryptCredentialsWithDpapi;
+
+    partial void OnMinimizeToTrayOnCloseChanged(bool value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+        }
+    }
+
+    partial void OnEncryptCredentialsWithDpapiChanged(bool value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            StatusMessage = value
+                ? AppLocalization.T("已启用 DPAPI 凭据加密并重新保存配置文件（仅本机当前 Windows 用户可解密）", "Enabled DPAPI credential encryption and re-saved config (CurrentUser scope)")
+                : AppLocalization.T("已关闭 DPAPI 凭据加密并以明文重新保存配置文件（便于跨设备迁移）", "Disabled DPAPI credential encryption and re-saved config in plaintext");
+        }
+    }
+
     public bool ShowSharedProxyAuthFields => SharedProxyAllowLan || SharedProxyRequireAuth;
 
     partial void OnSharedProxyAutoStartChanged(bool value)

@@ -9,7 +9,8 @@ public sealed record XrayInboundMapping(
     int LocalPort,
     string InboundTag,
     string OutboundTag,
-    ProxyProfile Proxy);
+    ProxyProfile Proxy,
+    IReadOnlyList<ProxyProfile>? UpstreamHops = null);
 
 /// <summary>
 /// Builds minimal, in-memory Xray-core JSON configurations for VLESS / Trojan / VMess / Shadowsocks outbounds
@@ -77,7 +78,27 @@ public static class XrayConfigBuilder
         foreach (XrayInboundMapping m in mappings)
         {
             inbounds.Add(BuildSocksInbound(m.LocalPort, m.InboundTag, socksUser, socksPass, enableUdp));
-            outbounds.Add(BuildOutbound(m.OutboundTag, m.Proxy, usePhysicalDialer ? physicalDialerTag : null, enableUdp));
+
+            string? leafDialerTag = usePhysicalDialer ? physicalDialerTag : null;
+            if (m.UpstreamHops is { Count: > 0 } hops)
+            {
+                for (int hopIdx = 0; hopIdx < hops.Count; hopIdx++)
+                {
+                    ProxyProfile hop = hops[hopIdx];
+                    string hopTag = $"{m.OutboundTag}-hop-{hopIdx}";
+                    if (hop.RequiresXrayCore)
+                    {
+                        outbounds.Add(BuildOutbound(hopTag, hop, leafDialerTag, enableUdp: false));
+                    }
+                    else
+                    {
+                        outbounds.Add(BuildNativeDialerOutbound(hopTag, hop, leafDialerTag));
+                    }
+                    leafDialerTag = hopTag;
+                }
+            }
+
+            outbounds.Add(BuildOutbound(m.OutboundTag, m.Proxy, leafDialerTag, enableUdp));
             rules.Add(new JsonObject
             {
                 ["type"] = "field",
@@ -609,6 +630,71 @@ public static class XrayConfigBuilder
                 break;
             }
         }
+    }
+
+    private static JsonObject BuildNativeDialerOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    {
+        var serverObj = new JsonObject
+        {
+            ["address"] = proxy.Host.Trim(),
+            ["port"] = proxy.Port
+        };
+
+        if (!string.IsNullOrEmpty(proxy.Username))
+        {
+            serverObj["users"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["user"] = proxy.Username,
+                    ["pass"] = proxy.Password ?? string.Empty
+                }
+            };
+        }
+
+        string xrayProto = proxy.Protocol == ProxyProtocol.Socks5 ? "socks" : "http";
+        var outbound = new JsonObject
+        {
+            ["tag"] = tag,
+            ["protocol"] = xrayProto,
+            ["settings"] = new JsonObject
+            {
+                ["servers"] = new JsonArray { serverObj }
+            }
+        };
+
+        JsonObject? streamSettings = null;
+        if (proxy.Protocol == ProxyProtocol.Https)
+        {
+            streamSettings = new JsonObject
+            {
+                ["network"] = "tcp",
+                ["security"] = "tls",
+                ["tlsSettings"] = new JsonObject
+                {
+                    ["serverName"] = proxy.Host.Trim()
+                }
+            };
+        }
+
+        if (!string.IsNullOrEmpty(dialerProxyTag))
+        {
+            streamSettings ??= new JsonObject
+            {
+                ["network"] = "tcp"
+            };
+            streamSettings["sockopt"] = new JsonObject
+            {
+                ["dialerProxy"] = dialerProxyTag
+            };
+        }
+
+        if (streamSettings is not null)
+        {
+            outbound["streamSettings"] = streamSettings;
+        }
+
+        return outbound;
     }
 
     private static JsonObject BuildPhysicalDialerOutbound(string tag, int port, string? user, string? pass)

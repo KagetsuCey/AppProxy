@@ -17,7 +17,11 @@ public sealed record BrowserProxyRoute(
     bool BypassGlobalTun,
     bool DirectBypassGlobalTun,
     string? PreferredOutboundInterface,
-    Func<ProxyProfile, CancellationToken, Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)>>? XrayTransportResolver = null);
+    Func<ProxyProfile, CancellationToken, Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)>>? XrayTransportResolver = null,
+    IReadOnlyList<ProxyProfile>? UpstreamHops = null,
+    IReadOnlyList<ProxyProfile>? FailoverCandidates = null,
+    int FailoverTimeoutSeconds = 5,
+    IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? UpstreamChainsByProxyId = null);
 
 public sealed record BrowserProxyRequestLog(
     DateTime TimestampUtc,
@@ -913,42 +917,62 @@ public sealed class BrowserProxyServer : IDisposable
             return (direct, direct.GetStream());
         }
 
-        ProxyProfile transportProxy = route.Proxy;
-        bool effectiveBypass = route.BypassGlobalTun;
-        if (transportProxy.RequiresXrayCore)
-        {
-            if (route.XrayTransportResolver is null)
-            {
-                throw new InvalidOperationException("Xray-core transport resolver is not configured.");
-            }
-            (transportProxy, effectiveBypass) = await route.XrayTransportResolver(transportProxy, ct);
-        }
+        var candidateProfiles = route.FailoverCandidates is { Count: > 0 }
+            ? route.FailoverCandidates
+            : [route.Proxy];
 
-        TcpClient upstream = await OutboundSocketConnector.ConnectAsync(
-            transportProxy.Host,
-            transportProxy.Port,
-            null,
-            effectiveBypass,
-            route.PreferredOutboundInterface,
-            ct);
-        try
+        var candidates = new List<ProxyDialCandidate>(candidateProfiles.Count);
+        for (int i = 0; i < candidateProfiles.Count; i++)
         {
-            Stream stream = upstream.GetStream();
-            if (transportProxy.Protocol == ProxyProtocol.Socks5)
+            ProxyProfile candidateProfile = candidateProfiles[i];
+            if (candidateProfile.RequiresXrayCore)
             {
-                await Socks5TunnelClient.ConnectAsync(stream, transportProxy, targetHost, targetPort, preResolvedIp, ct);
+                if (route.XrayTransportResolver is null)
+                {
+                    throw new InvalidOperationException("Xray-core transport resolver is not configured.");
+                }
+                var (transportProxy, effectiveBypass) = await route.XrayTransportResolver(candidateProfile, ct);
+                candidates.Add(new ProxyDialCandidate(candidateProfile.Name, [transportProxy], effectiveBypass));
             }
             else
             {
-                stream = await HttpConnectTunnelClient.ConnectAsync(stream, transportProxy, targetHost, targetPort, ct);
+                IReadOnlyList<ProxyProfile> hops;
+                if (i == 0 && route.UpstreamHops is { Count: > 0 } explicitHops)
+                {
+                    hops = [.. explicitHops, candidateProfile];
+                }
+                else if (route.UpstreamChainsByProxyId is not null &&
+                         route.UpstreamChainsByProxyId.TryGetValue(candidateProfile.Id, out IReadOnlyList<ProxyProfile>? resolvedHops) &&
+                         resolvedHops.Count > 0)
+                {
+                    hops = [.. resolvedHops, candidateProfile];
+                }
+                else
+                {
+                    hops = [candidateProfile];
+                }
+
+                // If any intermediate hop requires Xray-core, route via single direct hop fallback.
+                if (hops.Any(h => h.RequiresXrayCore))
+                {
+                    hops = [candidateProfile];
+                }
+
+                candidates.Add(new ProxyDialCandidate(candidateProfile.Name, hops, route.BypassGlobalTun));
             }
-            return (upstream, stream);
         }
-        catch
-        {
-            upstream.Dispose();
-            throw;
-        }
+
+        var (upstream, stream, _, _) = await ProxyTunnelConnector.ConnectWithFailoverAsync(
+            candidates,
+            failoverState: null,
+            TimeSpan.FromSeconds(Math.Clamp(route.FailoverTimeoutSeconds, 1, 60)),
+            targetHost,
+            targetPort,
+            preResolvedIp,
+            route.PreferredOutboundInterface,
+            onFailover: null,
+            ct);
+        return (upstream, stream);
     }
 
     private bool TryAuthenticateHttpHeader(string? headerValue, out string routeKey)

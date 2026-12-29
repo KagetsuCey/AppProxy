@@ -113,8 +113,18 @@ public sealed class XraySidecarSession : IDisposable
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
         CancellationToken ct,
-        bool enableUdp = false) =>
-        StartBatchAsync(xrayExePath, [proxy], bypassGlobalTun, preferredOutboundInterface, ct, enableUdp: enableUdp);
+        bool enableUdp = false,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null) =>
+        StartBatchAsync(
+            xrayExePath,
+            [proxy],
+            bypassGlobalTun,
+            preferredOutboundInterface,
+            ct,
+            enableUdp: enableUdp,
+            upstreamChainsByProxyId: upstreamHops is { Count: > 0 }
+                ? new Dictionary<Guid, IReadOnlyList<ProxyProfile>> { [proxy.Id] = upstreamHops }
+                : null);
 
     public static async Task<XraySidecarSession> StartBatchAsync(
         string xrayExePath,
@@ -122,7 +132,8 @@ public sealed class XraySidecarSession : IDisposable
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
         CancellationToken ct,
-        bool enableUdp = false)
+        bool enableUdp = false,
+        IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsByProxyId = null)
     {
         if (string.IsNullOrWhiteSpace(xrayExePath) || !File.Exists(xrayExePath))
         {
@@ -138,12 +149,12 @@ public sealed class XraySidecarSession : IDisposable
 
         try
         {
-            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp);
+            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp, upstreamChainsByProxyId);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException && !ct.IsCancellationRequested)
         {
             // Retry once with freshly allocated ephemeral loopback ports to absorb TOCTOU port conflicts.
-            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp);
+            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp, upstreamChainsByProxyId);
         }
     }
 
@@ -153,7 +164,8 @@ public sealed class XraySidecarSession : IDisposable
         bool bypassGlobalTun,
         string? preferredOutboundInterface,
         CancellationToken ct,
-        bool enableUdp)
+        bool enableUdp,
+        IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsByProxyId)
     {
         string socksUser = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
         string socksPass = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
@@ -173,7 +185,14 @@ public sealed class XraySidecarSession : IDisposable
             ProxyProfile orig = proxies[i];
             int port = allocatedPorts[i];
             string outboundTag = orig.Protocol == ProxyProtocol.Vless ? $"vless-out-{i}" : $"xray-out-{i}";
-            mappings.Add(new XrayInboundMapping(port, $"socks-in-{i}", outboundTag, orig));
+            IReadOnlyList<ProxyProfile>? upstreamHops = null;
+            if (upstreamChainsByProxyId is not null &&
+                upstreamChainsByProxyId.TryGetValue(orig.Id, out IReadOnlyList<ProxyProfile>? hops) &&
+                hops.Count > 0)
+            {
+                upstreamHops = hops;
+            }
+            mappings.Add(new XrayInboundMapping(port, $"socks-in-{i}", outboundTag, orig, upstreamHops));
             localProfiles[orig.Id] = new ProxyProfile
             {
                 Id = orig.Id,

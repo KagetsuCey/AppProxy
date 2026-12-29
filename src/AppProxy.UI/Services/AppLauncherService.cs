@@ -11,8 +11,103 @@ namespace AppProxy.UI.Services;
 
 public sealed class AppLauncherService : IDisposable
 {
+    private sealed class BridgePipeClient : IDisposable
+    {
+        private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+        public NamedPipeClientStream Pipe { get; }
+        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+        public ConcurrentDictionary<string, TaskCompletionSource<UiBridgeCommandResult>> PendingCommands { get; } = new(StringComparer.Ordinal);
+        private int _disposed;
+
+        public BridgePipeClient(NamedPipeClientStream pipe) => Pipe = pipe;
+
+        public async Task<UiBridgeCommandResult> SendCommandAsync(UiBridgeCommand command, CancellationToken ct, TimeSpan timeout)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || !Pipe.IsConnected)
+            {
+                return new UiBridgeCommandResult
+                {
+                    CommandId = command.CommandId,
+                    Ok = false,
+                    Message = AppLocalization.T("后台桥接控制管道未连接。", "Bridge control pipe is not connected.")
+                };
+            }
+
+            var tcs = new TaskCompletionSource<UiBridgeCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            PendingCommands[command.CommandId] = tcs;
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            try
+            {
+                string line = BridgeIpcCodec.SerializeLine(command) + "\n";
+                byte[] bytes = Utf8NoBom.GetBytes(line);
+                await WriteLock.WaitAsync(timeoutCts.Token);
+                try
+                {
+                    await Pipe.WriteAsync(bytes, timeoutCts.Token);
+                    await Pipe.FlushAsync(timeoutCts.Token);
+                }
+                finally
+                {
+                    WriteLock.Release();
+                }
+
+                return await tcs.Task.WaitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new UiBridgeCommandResult
+                {
+                    CommandId = command.CommandId,
+                    Ok = false,
+                    Message = AppLocalization.T("桥接控制指令超时。", "Bridge control command timed out.")
+                };
+            }
+            catch (Exception ex)
+            {
+                return new UiBridgeCommandResult
+                {
+                    CommandId = command.CommandId,
+                    Ok = false,
+                    Message = ex.Message
+                };
+            }
+            finally
+            {
+                PendingCommands.TryRemove(command.CommandId, out _);
+            }
+        }
+
+        public void CompleteCommand(UiBridgeCommandResult result)
+        {
+            if (PendingCommands.TryRemove(result.CommandId, out var tcs))
+            {
+                tcs.TrySetResult(result);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            foreach (var kv in PendingCommands)
+            {
+                if (PendingCommands.TryRemove(kv.Key, out var tcs))
+                {
+                    tcs.TrySetResult(new UiBridgeCommandResult
+                    {
+                        CommandId = kv.Key,
+                        Ok = false,
+                        Message = AppLocalization.T("桥接连接已断开。", "Bridge connection closed.")
+                    });
+                }
+            }
+            try { Pipe.Dispose(); } catch { }
+        }
+    }
+
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<uint, BridgeStatusDto> _activeBridges = new();
+    private readonly ConcurrentDictionary<uint, BridgePipeClient> _connectedPipes = new();
     private readonly ConcurrentDictionary<uint, byte> _attachedPipes = new();
     private int _disposed;
 
@@ -38,7 +133,8 @@ public sealed class AppLauncherService : IDisposable
         string? preferredOutboundInterface = null,
         string? xrayCorePath = null,
         BrowserAccountProfile? account = null,
-        IEnumerable<RoutingRule>? routingRules = null)
+        IEnumerable<RoutingRule>? routingRules = null,
+        IEnumerable<ProxyProfile>? allProxies = null)
     {
         if (string.IsNullOrWhiteSpace(app.ExePath) || !File.Exists(app.ExePath))
         {
@@ -62,7 +158,8 @@ public sealed class AppLauncherService : IDisposable
             preferredOutboundInterface,
             xrayCorePath,
             baseDir,
-            routingRules);
+            routingRules,
+            allProxies);
 
         string? profileDirScope = request.ResolveInstanceProfileScope(baseDir);
         string? excludeProfileSubtree = request.ResolveExcludedProfileSubtree(baseDir);
@@ -131,7 +228,9 @@ public sealed class AppLauncherService : IDisposable
             ActiveConnections = 0,
             Alive = true,
             AccountId = request.AccountId,
-            AccountName = request.AccountName
+            AccountName = request.AccountName,
+            CurrentProxyId = proxy?.Id,
+            CurrentProxyName = proxy is not null ? proxy.Name : "Direct"
         };
         _activeBridges[effectiveBridgePid] = initialStatus;
         BridgeStatusUpdated?.Invoke(initialStatus);
@@ -236,13 +335,63 @@ public sealed class AppLauncherService : IDisposable
         });
     }
 
+    public async Task<(bool Ok, string Message)> SwitchBridgeProxyAsync(
+        uint bridgePid,
+        ProxyProfile? newProxy,
+        IEnumerable<ProxyProfile>? allProxies,
+        string? xrayCorePath,
+        CancellationToken ct = default)
+    {
+        if (!_connectedPipes.TryGetValue(bridgePid, out BridgePipeClient? pipeClient))
+        {
+            return (false, AppLocalization.T($"桥接 #{bridgePid} 当前未建立控制连接。", $"Bridge #{bridgePid} control pipe is not connected."));
+        }
+
+        IReadOnlyDictionary<Guid, ProxyProfile>? lookup = allProxies is not null
+            ? ProxyChainResolver.BuildLookup(allProxies)
+            : null;
+        var cmd = new UiBridgeCommand
+        {
+            CommandId = Guid.NewGuid().ToString("N"),
+            Type = "switch_proxy",
+            ProxyId = newProxy?.Id,
+            Proxy = newProxy is not null ? BridgeProxyConfig.FromProfile(newProxy, lookup) : null,
+            XrayCorePath = string.IsNullOrWhiteSpace(xrayCorePath) ? null : xrayCorePath.Trim()
+        };
+
+        UiBridgeCommandResult res = await pipeClient.SendCommandAsync(cmd, ct, TimeSpan.FromSeconds(15));
+        if (res.Ok && _activeBridges.TryGetValue(bridgePid, out BridgeStatusDto? existing))
+        {
+            existing.CurrentProxyId = res.ProxyId;
+            existing.CurrentProxyName = res.ProxyName ?? (newProxy?.Name ?? "Direct");
+            BridgeStatusUpdated?.Invoke(existing);
+        }
+        return (res.Ok, res.Message ?? (res.Ok ? "OK" : "Failed"));
+    }
+
+    public async Task<(bool Ok, string Message)> TerminateBridgeAsync(uint bridgePid, CancellationToken ct = default)
+    {
+        if (!_connectedPipes.TryGetValue(bridgePid, out BridgePipeClient? pipeClient))
+        {
+            return (false, AppLocalization.T($"桥接 #{bridgePid} 当前未建立控制连接。", $"Bridge #{bridgePid} control pipe is not connected."));
+        }
+
+        var cmd = new UiBridgeCommand
+        {
+            CommandId = Guid.NewGuid().ToString("N"),
+            Type = "terminate"
+        };
+        UiBridgeCommandResult res = await pipeClient.SendCommandAsync(cmd, ct, TimeSpan.FromSeconds(5));
+        return (res.Ok, res.Message ?? (res.Ok ? "OK" : "Failed"));
+    }
+
     private async Task ConnectAndReadBridgePipeAsync(uint bridgePid, CancellationToken ct)
     {
         string pipeName = BridgeIpcCodec.GetUiPipeName(bridgePid);
-        using var client = new NamedPipeClientStream(
+        var client = new NamedPipeClientStream(
             ".",
             pipeName,
-            PipeDirection.In,
+            PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         try
@@ -251,66 +400,80 @@ public sealed class AppLauncherService : IDisposable
         }
         catch
         {
+            client.Dispose();
             return;
         }
 
-        const int MaxUiPipeLineBytes = 256 * 1024;
-        using var lineBuffer = new MemoryStream(1024);
-        byte[] chunk = new byte[4096];
-        int chunkOffset = 0;
-        int chunkLen = 0;
-        while (!ct.IsCancellationRequested && client.IsConnected)
+        using var pipeClient = new BridgePipeClient(client);
+        _connectedPipes[bridgePid] = pipeClient;
+        try
         {
-            string? line;
-            try
+            const int MaxUiPipeLineBytes = 256 * 1024;
+            using var lineBuffer = new MemoryStream(1024);
+            byte[] chunk = new byte[4096];
+            int chunkOffset = 0;
+            int chunkLen = 0;
+            while (!ct.IsCancellationRequested && client.IsConnected)
             {
-                (line, chunkOffset, chunkLen) = await ReadBoundedUiLineAsync(
-                    client, lineBuffer, chunk, chunkOffset, chunkLen, MaxUiPipeLineBytes, ct);
-            }
-            catch
-            {
-                break;
-            }
-
-            if (line is null) break;
-            if (lineBuffer.Capacity > 16 * 1024)
-            {
-                lineBuffer.SetLength(0);
-                lineBuffer.Capacity = 4096;
-            }
-            if (string.IsNullOrWhiteSpace(line)) continue;
-
-            try
-            {
-                var env = BridgeIpcCodec.DeserializeLine<UiBridgeEnvelope>(line);
-                if (env is null) continue;
-
-                switch (env.Type)
+                string? line;
+                try
                 {
-                    case "status" when env.Status is not null:
-                        if (env.Status.Alive)
-                        {
-                            _activeBridges[env.Status.BridgePid] = env.Status;
-                            BridgeStatusUpdated?.Invoke(env.Status);
-                        }
-                        else if (_activeBridges.TryRemove(env.Status.BridgePid, out _))
-                        {
-                            BridgeDisconnected?.Invoke(env.Status.BridgePid);
-                        }
-                        break;
+                    (line, chunkOffset, chunkLen) = await ReadBoundedUiLineAsync(
+                        client, lineBuffer, chunk, chunkOffset, chunkLen, MaxUiPipeLineBytes, ct);
+                }
+                catch
+                {
+                    break;
+                }
 
-                    case "event" when env.Event is not null:
-                        ProcessEventReceived?.Invoke(env.Event.ToRecord());
-                        break;
+                if (line is null) break;
+                if (lineBuffer.Capacity > 16 * 1024)
+                {
+                    lineBuffer.SetLength(0);
+                    lineBuffer.Capacity = 4096;
+                }
+                if (string.IsNullOrWhiteSpace(line)) continue;
 
-                    case "conn" when env.Connection is not null:
-                        ConnectionUpserted?.Invoke(env.Connection);
-                        break;
+                try
+                {
+                    var env = BridgeIpcCodec.DeserializeLine<UiBridgeEnvelope>(line);
+                    if (env is null) continue;
+
+                    switch (env.Type)
+                    {
+                        case "status" when env.Status is not null:
+                            if (env.Status.Alive)
+                            {
+                                _activeBridges[env.Status.BridgePid] = env.Status;
+                                BridgeStatusUpdated?.Invoke(env.Status);
+                            }
+                            else if (_activeBridges.TryRemove(env.Status.BridgePid, out _))
+                            {
+                                BridgeDisconnected?.Invoke(env.Status.BridgePid);
+                            }
+                            break;
+
+                        case "event" when env.Event is not null:
+                            ProcessEventReceived?.Invoke(env.Event.ToRecord());
+                            break;
+
+                        case "conn" when env.Connection is not null:
+                            ConnectionUpserted?.Invoke(env.Connection);
+                            break;
+
+                        case "commandResult" when env.CommandResult is not null:
+                            pipeClient.CompleteCommand(env.CommandResult);
+                            break;
+                    }
+                }
+                catch
+                {
                 }
             }
-            catch
-            {
-            }
+        }
+        finally
+        {
+            _connectedPipes.TryRemove(bridgePid, out _);
         }
     }
 

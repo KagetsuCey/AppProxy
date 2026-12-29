@@ -32,8 +32,8 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- KPI 1: Active Bridges -->
-            <Border Grid.Column="0" CornerRadius="10" Padding="13,10" BorderThickness="1">
+            <!-- KPI 1: Active Bridges (clickable to jump to Active Bridges tab) -->
+            <Border Grid.Column="0" CornerRadius="10" Padding="13,10" BorderThickness="1" Cursor="Hand" MouseLeftButtonUp="OnActiveBridgesKpiClick">
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
@@ -682,6 +682,129 @@
                             <TextBlock Text="{DynamicResource Str_Monitor_FilterEmptyTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <TextBlock Text="{DynamicResource Str_Monitor_FilterEmptyDesc}" FontSize="12" TextAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                             <ui:Button Content="{DynamicResource Str_Common_ResetFilters}" Icon="{ui:SymbolIcon Broom24}" Appearance="Secondary" HorizontalAlignment="Center" Margin="0,12,0,0" Command="{Binding ResetMonitorFiltersCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </TabItem>
+
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{DynamicResource Str_Monitor_TabBridges}" VerticalAlignment="Center" />
+                        <Border Style="{StaticResource CompactPillBadgeStyle}" Margin="7,0,0,0">
+                            <TextBlock Text="{Binding ActiveBridgesCount}"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </StackPanel>
+                </TabItem.Header>
+                <Border Margin="0,8,0,0"
+                        CornerRadius="10"
+                        Padding="12"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                    <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding ActiveBridgeItems}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="8"
+                                                Padding="12,10"
+                                                Margin="0,0,0,8"
+                                                BorderThickness="1"
+                                                BorderBrush="{DynamicResource SubtleDividerBrush}"
+                                                Background="{DynamicResource InputSurfaceBgBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding AppName}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Margin="8,0,0,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border" BasedOn="{StaticResource CompactPillBadgeStyle}">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding HasAccountName}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding AccountName}" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        </Border>
+                                                        <Border Margin="8,0,0,0"
+                                                                Padding="6,1"
+                                                                CornerRadius="4"
+                                                                BorderThickness="1"
+                                                                Background="{DynamicResource SemanticSuccessBgBrush}"
+                                                                BorderBrush="{DynamicResource SemanticSuccessBorderBrush}">
+                                                            <TextBlock Text="{Binding ActiveConnsDisplay}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SemanticSuccessBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding BridgeMetaDisplay}"
+                                                               FontFamily="Consolas"
+                                                               FontSize="11"
+                                                               Margin="0,3,0,0"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <ComboBox Width="210"
+                                                              Margin="0,0,8,0"
+                                                              ItemsSource="{Binding DataContext.ProxyChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                              DisplayMemberPath="DisplayName"
+                                                              SelectedValuePath="Id"
+                                                              SelectedValue="{Binding SelectedProxyId, Mode=TwoWay}"
+                                                              SelectionChanged="OnActiveBridgeProxyChanged"
+                                                              ToolTip="{DynamicResource Str_Monitor_SwitchProxyTip}">
+                                                        <ComboBox.Style>
+                                                            <Style TargetType="ComboBox" BasedOn="{StaticResource SearchableProxyComboBoxStyle}">
+                                                                <Setter Property="IsEnabled" Value="True" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSwitching}" Value="True">
+                                                                        <Setter Property="IsEnabled" Value="False" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ComboBox.Style>
+                                                    </ComboBox>
+                                                    <ui:Button Content="{DynamicResource Str_Monitor_StopBridge}"
+                                                               Icon="{ui:SymbolIcon Stop24}"
+                                                               Appearance="Danger"
+                                                               Padding="10,6"
+                                                               Command="{Binding DataContext.TerminateActiveBridgeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ActiveBridgeItems.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <ui:SymbolIcon Symbol="PlugDisconnected24" FontSize="28" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str_Monitor_EmptyBridgesTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,10,0,4" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{DynamicResource Str_Monitor_EmptyBridgesDesc}"
+                                       FontSize="12"
+                                       TextAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                         </StackPanel>
                     </Grid>
                 </Border>

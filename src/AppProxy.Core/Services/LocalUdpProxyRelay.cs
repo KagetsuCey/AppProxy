@@ -366,9 +366,24 @@ public sealed class LocalUdpProxyRelay : IDisposable
             }
             else
             {
-                Socks5UdpAssociation association = await Socks5UdpAssociation.CreateAsync(
-                    session.Proxy!, session.BypassGlobalTun, session.PreferredOutboundInterface, connectCts.Token);
-                transport = new Socks5UdpTransport(association);
+                try
+                {
+                    Socks5UdpAssociation association = await Socks5UdpAssociation.CreateAsync(
+                        session.Proxy!, session.BypassGlobalTun, session.PreferredOutboundInterface, connectCts.Token);
+                    transport = new Socks5UdpTransport(association);
+                }
+                catch (Exception primaryEx) when (
+                    !ct.IsCancellationRequested &&
+                    session.FailoverUdpProxy is { Protocol: ProxyProtocol.Socks5 } backupUdp)
+                {
+                    session.OnProxyFailover?.Invoke(session.Proxy!.Name, backupUdp.Name, primaryEx.Message);
+                    using var backupCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    backupCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    Socks5UdpAssociation backupAssoc = await Socks5UdpAssociation.CreateAsync(
+                        backupUdp, session.FailoverUdpBypassGlobalTun, session.PreferredOutboundInterface, backupCts.Token);
+                    transport = new Socks5UdpTransport(backupAssoc);
+                    record.ProxyName = $"{backupUdp.Name} (Failover)";
+                }
             }
             record.UpdateState("Active", (int)sw.ElapsedMilliseconds);
             _onUpdated(record);
@@ -548,6 +563,22 @@ public sealed class LocalUdpProxyRelay : IDisposable
         finally
         {
             _onFlowClosed();
+        }
+    }
+
+    public void CloseFlowsForSession(uint sessionId)
+    {
+        var toClose = new List<((byte IpFamily, ushort LocalPort, bool IsDirect) Key, UdpFlowEntry Entry)>();
+        foreach (var kv in _flows)
+        {
+            if (kv.Value.SessionId == sessionId)
+            {
+                toClose.Add((kv.Key, kv.Value));
+            }
+        }
+        foreach (var (key, entry) in toClose)
+        {
+            CloseFlow(key, entry);
         }
     }
 
