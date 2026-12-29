@@ -326,8 +326,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case "getPopupState": {
         let hostState = null;
         let error = "";
-        try {
-          if (!hostConnected) {
+        try
+        {
+          if (!hostConnected && prefs.enabled) {
             await syncRouteWithHost(prefs);
           }
           hostState = await sendNative("getState");
@@ -386,14 +387,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "refreshSubscriptions": {
         const data = await sendNative("refreshSubscriptions", { subscriptionId: msg.subscriptionId || null }, 120000);
+        let nextPrefs = prefs;
         if (prefs.enabled && data?.state?.activeRoute) {
           const activeExists = !prefs.proxyId || (data.state.proxies || []).some((p) => p.id === prefs.proxyId);
           if (!activeExists) {
-            const nextPrefs = await savePrefs({ proxyId: null, enabled: false });
+            nextPrefs = await savePrefs({ proxyId: null, enabled: false });
             await syncRouteWithHost(nextPrefs);
           }
         }
-        return { ok: true, data };
+        return { ok: true, data, prefs: nextPrefs };
       }
 
       case "getStats": {

@@ -308,7 +308,7 @@ browser.runtime.onMessage.addListener((msg) => {
           let hostState = null;
           let error = "";
           try {
-            if (!hostConnected) {
+            if (!hostConnected && hasAnyEnabledRoute(prefs)) {
               await syncAllRoutesWithHost();
             }
             hostState = await sendNative("getState");
@@ -445,7 +445,7 @@ browser.runtime.onMessage.addListener((msg) => {
               disconnectPortSilently();
             }
           }
-          return { ok: true, data };
+          return { ok: true, data, prefs: cachedPrefs };
         }
 
         case "getStats": {

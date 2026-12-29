@@ -661,11 +661,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 EnableRaisingEvents = false
             };
 
-            void ScheduleIfMatch(string? fullPath)
+            void ScheduleDebouncedReload()
             {
-                if (string.IsNullOrWhiteSpace(fullPath)) return;
-                if (!string.Equals(Path.GetFileName(fullPath), fileName, StringComparison.OrdinalIgnoreCase)) return;
-
                 Dispatcher? dispatcher = Application.Current?.Dispatcher ?? _configReloadDebounceTimer?.Dispatcher;
                 if (dispatcher is null || dispatcher.HasShutdownStarted) return;
                 dispatcher.BeginInvoke(() =>
@@ -676,9 +673,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 });
             }
 
+            void ScheduleIfMatch(string? fullPath)
+            {
+                if (string.IsNullOrWhiteSpace(fullPath)) return;
+                if (!string.Equals(Path.GetFileName(fullPath), fileName, StringComparison.OrdinalIgnoreCase)) return;
+                ScheduleDebouncedReload();
+            }
+
             watcher.Changed += (_, e) => ScheduleIfMatch(e.FullPath);
             watcher.Created += (_, e) => ScheduleIfMatch(e.FullPath);
             watcher.Renamed += (_, e) => ScheduleIfMatch(e.FullPath);
+            watcher.Error += (_, _) =>
+            {
+                ScheduleDebouncedReload();
+                try
+                {
+                    if (!watcher.EnableRaisingEvents)
+                    {
+                        watcher.EnableRaisingEvents = true;
+                    }
+                }
+                catch
+                {
+                }
+            };
             watcher.EnableRaisingEvents = true;
             _configWatcher = watcher;
         }
@@ -720,8 +738,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _suppressProxyCollectionRefresh = true;
         try
         {
-            var freshProxies = fresh.Proxies ?? [];
-            var freshById = freshProxies.ToDictionary(p => p.Id);
+            var rawFreshProxies = fresh.Proxies ?? [];
+            var freshById = new Dictionary<Guid, ProxyProfile>();
+            foreach (ProxyProfile p in rawFreshProxies)
+            {
+                freshById.TryAdd(p.Id, p);
+            }
 
             for (int i = Proxies.Count - 1; i >= 0; i--)
             {
@@ -731,8 +753,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
-            var existingById = Proxies.ToDictionary(p => p.Id);
-            foreach (ProxyProfile incoming in freshProxies)
+            var existingById = new Dictionary<Guid, ProxyProfile>();
+            foreach (ProxyProfile p in Proxies)
+            {
+                if (!existingById.TryAdd(p.Id, p))
+                {
+                    continue;
+                }
+            }
+
+            foreach (ProxyProfile incoming in freshById.Values)
             {
                 if (existingById.TryGetValue(incoming.Id, out ProxyProfile? existing))
                 {
@@ -752,6 +782,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 else
                 {
                     Proxies.Add(incoming);
+                    existingById[incoming.Id] = incoming;
                 }
             }
 
@@ -767,7 +798,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 RoutingRules.Add(rule);
             }
 
-            _config.Proxies = freshProxies;
+            _config.Proxies = Proxies.ToList();
             _config.Subscriptions = fresh.Subscriptions ?? [];
             _config.RoutingRules = fresh.RoutingRules ?? [];
             _config.CnRulesLastUpdatedUtc = fresh.CnRulesLastUpdatedUtc;

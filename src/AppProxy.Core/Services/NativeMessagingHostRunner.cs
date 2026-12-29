@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
@@ -102,6 +103,13 @@ public sealed class NativeMessagingHostRunner : IDisposable
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
+    private static readonly Regex UrlUserInfoRegex = new(
+        @"(https?://)[^/\s@]+@",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex UrlQueryOrFragmentRegex = new(
+        @"(https?://[^\s?#]+)[?#][^\s]*",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private readonly string? _baseDir;
     private readonly ConfigService _configService;
     private readonly BrowserProxyServer _proxyServer;
@@ -111,6 +119,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
     private readonly Dictionary<Guid, XraySidecarSession> _xraySidecars = new();
     private readonly Dictionary<string, NativeRouteState> _routeStates = new(StringComparer.Ordinal);
     private AppConfig _config;
+    private string? _lastConfigHash;
     private int _updatingCnRules;
     private int _refreshingSubscriptions;
     private int _disposed;
@@ -122,6 +131,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         _baseDir = baseDir;
         _configService = new ConfigService(AppPaths.GetConfigFilePath(baseDir));
         _config = _configService.Load();
+        _lastConfigHash = _configService.TryComputeFileHash();
         AppLocalization.SetLanguage(_config.Language);
 
         _routeStates[BrowserProxyServer.DefaultRouteKey] = new NativeRouteState(
@@ -258,11 +268,38 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync();
         try
         {
+            await ReloadConfigIfChangedUnderLockAsync();
             return BuildStateSnapshot();
         }
         finally
         {
             _stateLock.Release();
+        }
+    }
+
+    private async Task ReloadConfigIfChangedUnderLockAsync()
+    {
+        string? diskHash = _configService.TryComputeFileHash();
+        if (string.IsNullOrEmpty(diskHash) ||
+            string.Equals(diskHash, _lastConfigHash, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _config = _configService.Load();
+        _lastConfigHash = diskHash;
+        AppLocalization.SetLanguage(_config.Language);
+        await DisposeAllXraySidecarsAsync();
+
+        foreach (var key in _routeStates.Keys.ToList())
+        {
+            NativeRouteState st = _routeStates[key];
+            if (st.ProxyId.HasValue && _config.Proxies.All(p => p.Id != st.ProxyId.Value))
+            {
+                st = st with { ProxyId = null, Enabled = false };
+                _routeStates[key] = st;
+            }
+            _proxyServer.SetRoute(key, BuildServerRoute(st));
         }
     }
 
@@ -272,6 +309,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         try
         {
             _config = _configService.Load();
+            _lastConfigHash = _configService.TryComputeFileHash();
             AppLocalization.SetLanguage(_config.Language);
 
             // Rebuild Xray sidecars lazily on next request so edited node credentials or TUN settings take effect.
@@ -709,9 +747,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    string safeError = string.IsNullOrEmpty(sub.Url)
-                        ? ex.Message
-                        : ex.Message.Replace(sub.Url, "[redacted]", StringComparison.OrdinalIgnoreCase);
+                    string safeError = RedactUrlSecrets(ex.Message, sub.Url);
                     fetchedResults.Add((sub.Id, sub.Name, null, safeError));
                 }
             }
@@ -778,6 +814,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
 
                 _configService.Save(latest);
                 _config = latest;
+                _lastConfigHash = _configService.TryComputeFileHash();
                 await DisposeAllXraySidecarsAsync();
 
                 foreach (var key in _routeStates.Keys.ToList())
@@ -875,6 +912,32 @@ public sealed class NativeMessagingHostRunner : IDisposable
         return null;
     }
 
+    internal static string RedactUrlSecrets(string message, string? subUrl)
+    {
+        if (string.IsNullOrEmpty(message)) return string.Empty;
+        string result = message;
+        if (!string.IsNullOrEmpty(subUrl))
+        {
+            result = result.Replace(subUrl, "[redacted]", StringComparison.OrdinalIgnoreCase);
+        }
+        result = UrlUserInfoRegex.Replace(result, "$1[redacted]@");
+        result = UrlQueryOrFragmentRegex.Replace(result, "$1?[redacted]");
+        return result;
+    }
+
+    private static string SanitizeRuleComment(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "Browser Extension";
+        var sb = new StringBuilder(Math.Min(raw.Length, 200));
+        foreach (char ch in raw.Trim())
+        {
+            if (ch < 0x20) continue;
+            sb.Append(ch);
+            if (sb.Length >= 200) break;
+        }
+        return sb.Length == 0 ? "Browser Extension" : sb.ToString();
+    }
+
     private object EvaluateHostForRoute(AppConfig cfg, NativeRouteState routeState, string rawHost)
     {
         string normalizedHost = (rawHost ?? string.Empty).Trim().Trim('[', ']').TrimEnd('.').ToLowerInvariant();
@@ -883,12 +946,11 @@ public sealed class NativeMessagingHostRunner : IDisposable
             : null;
         var (suggestedType, suggestedPattern) = SuggestSiteRule(normalizedHost);
 
-        bool bypassCn = routeState.Enabled && routeState.BypassCn;
-        bool hasProxy = routeState.Enabled && routeState.ProxyId.HasValue;
+        bool hasProxy = routeState.ProxyId.HasValue;
         TrafficRouter router = TrafficRouter.Create(
             routeState.BypassLan,
-            bypassCn,
-            routeState.Enabled ? cfg.RoutingRules : null,
+            routeState.BypassCn,
+            cfg.RoutingRules,
             _baseDir);
         RouteDecision decision = router.Evaluate(normalizedHost, ip, isFakeIpDomain: false, hasProxy: hasProxy);
         RoutingRule? matched = FindFirstMatchingRule(cfg.RoutingRules, normalizedHost, ip);
@@ -896,6 +958,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         return new
         {
             host = normalizedHost,
+            proxyEnabled = routeState.Enabled,
             suggestedType = suggestedType.ToString(),
             suggestedPattern,
             action = decision.Action.ToString(),
@@ -933,9 +996,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
-            AppConfig latest = _configService.Load();
-            _config = latest;
-            return EvaluateHostForRoute(latest, GetRouteStateSnapshot(routeKey), rawHost);
+            await ReloadConfigIfChangedUnderLockAsync();
+            return EvaluateHostForRoute(_config, GetRouteStateSnapshot(routeKey), rawHost);
         }
         finally
         {
@@ -948,7 +1010,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         string rawPattern = TryGetString(root, "pattern") ?? string.Empty;
         string rawAction = TryGetString(root, "action") ?? string.Empty;
         string? rawType = TryGetString(root, "ruleType");
-        string comment = TryGetString(root, "comment") ?? "Browser Extension";
+        string comment = SanitizeRuleComment(TryGetString(root, "comment"));
         string evalHost = TryGetString(root, "host") ?? rawPattern;
         string? routeKey = TryGetString(root, "routeKey");
 
@@ -1005,6 +1067,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
 
             _configService.Save(latest);
             _config = latest;
+            _lastConfigHash = _configService.TryComputeFileHash();
             foreach (var key in _routeStates.Keys.ToList())
             {
                 _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));
@@ -1067,6 +1130,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             {
                 _configService.Save(latest);
                 _config = latest;
+                _lastConfigHash = _configService.TryComputeFileHash();
                 foreach (var key in _routeStates.Keys.ToList())
                 {
                     _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));

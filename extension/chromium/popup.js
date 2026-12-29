@@ -166,9 +166,11 @@ function renderSiteRuleCard() {
   const s = t();
   card.classList.remove("hidden");
   $("siteHostText").textContent = ev.host || state.activeHost;
+  const formatPattern = (type, pattern) =>
+    type === "DomainSuffix" ? `*.${pattern}` : (type === "DomainKeyword" ? `~${pattern}` : pattern);
   $("sitePatternHint").textContent = ev.matchedRule
-    ? `${ev.matchedRule.type === "DomainSuffix" ? "*." : ""}${ev.matchedRule.pattern}`
-    : `${ev.suggestedType === "DomainSuffix" ? "*." : ""}${ev.suggestedPattern}`;
+    ? formatPattern(ev.matchedRule.type, ev.matchedRule.pattern)
+    : formatPattern(ev.suggestedType, ev.suggestedPattern);
 
   const badge = $("siteDecisionBadge");
   badge.textContent = s.siteDecision(ev.action, ev.reason);
@@ -476,6 +478,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (res.ok) {
       state.hostState = res.hostState;
       renderAll();
+      await refreshActiveSiteEvaluation();
     } else {
       await loadState();
     }
@@ -500,6 +503,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (res.ok && res.data?.cnRules && state.hostState) {
       state.hostState.cnRules = res.data.cnRules;
       renderAll();
+      await refreshActiveSiteEvaluation();
     } else if (!res.ok) {
       $("footerMeta").textContent = res.error || "Update failed";
     }
@@ -512,8 +516,10 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.disabled = false;
     if (res.ok && res.data?.state) {
       state.hostState = res.data.state;
+      if (res.prefs) state.prefs = res.prefs;
       renderAll();
       $("footerMeta").textContent = t().subsUpdated(res.data);
+      await refreshActiveSiteEvaluation();
     } else {
       const subCount = state.hostState?.subscriptions?.length || 0;
       if (subCount > 0) btn.textContent = t().updateSubs(subCount);

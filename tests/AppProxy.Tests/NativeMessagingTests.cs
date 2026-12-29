@@ -524,6 +524,106 @@ public class NativeMessagingTests
         }, seedEmptyConfig: true, prefix: "AppProxy_HotReload_");
 
     [Fact]
+    public void NativeMessagingHostRunner_RedactUrlSecrets_StripsRedirectAndQueryTokens()
+    {
+        const string subUrl = "https://sub.example.com/api/v1?token=TOPSECRET";
+        string msg1 = $"Failed fetching {subUrl}";
+        Assert.DoesNotContain("TOPSECRET", NativeMessagingHostRunner.RedactUrlSecrets(msg1, subUrl), StringComparison.Ordinal);
+
+        const string msg2 = "Redirected to https://user:pass@cdn.example.net/list?auth=ABC123#frag failed";
+        string redacted2 = NativeMessagingHostRunner.RedactUrlSecrets(msg2, subUrl);
+        Assert.DoesNotContain("user:pass", redacted2, StringComparison.Ordinal);
+        Assert.DoesNotContain("ABC123", redacted2, StringComparison.Ordinal);
+        Assert.DoesNotContain("frag", redacted2, StringComparison.Ordinal);
+        Assert.Contains("[redacted]", redacted2, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NativeMessagingHostRunner_AutoSyncsExternalConfigEditsToLiveProxyServer()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmAutoSync_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var cfgSvc = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            var proxy = new ProxyProfile { Name = "Node1", Protocol = ProxyProtocol.Socks5, Host = "198.51.100.1", Port = 1080 };
+            cfgSvc.Save(new AppConfig { Proxies = [proxy], BypassGlobalTun = false });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+            string setRouteJson = await host.HandleMessageJsonAsync($$"""
+                {"id":"0","type":"setRoute","routeKey":"default","enabled":false,"proxyId":"{{proxy.Id:D}}","bypassCn":false,"bypassLan":false}
+                """, cts.Token);
+            string user;
+            string pass;
+            using (JsonDocument doc = JsonDocument.Parse(setRouteJson))
+            {
+                JsonElement lp = doc.RootElement.GetProperty("data").GetProperty("localProxy");
+                user = lp.GetProperty("username").GetString()!;
+                pass = lp.GetProperty("password").GetString()!;
+            }
+
+            // External desktop edit writes a Reject rule without calling reloadConfig on the host
+            AppConfig external = cfgSvc.Load();
+            external.RoutingRules.Add(new RoutingRule
+            {
+                Type = RoutingRuleType.IpCidr,
+                Pattern = "127.0.0.1/32",
+                Action = RoutingAction.Reject
+            });
+            new ConfigService(AppPaths.GetConfigFilePath(tempDir)).Save(external);
+
+            // getState auto-detects config hash change and refreshes live BrowserProxyServer + snapshot
+            string stateJson = await host.HandleMessageJsonAsync("""{"id":"1","type":"getState"}""", cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(stateJson))
+            {
+                Assert.Equal(1, doc.RootElement.GetProperty("data").GetProperty("routingRuleCount").GetInt32());
+            }
+
+            // 1. evaluateHost still shows Reject rule decision even when proxyEnabled is false
+            string evalJson = await host.HandleMessageJsonAsync("""{"id":"2","type":"evaluateHost","host":"127.0.0.1"}""", cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(evalJson))
+            {
+                JsonElement data = doc.RootElement.GetProperty("data");
+                Assert.False(data.GetProperty("proxyEnabled").GetBoolean());
+                Assert.Equal("Reject", data.GetProperty("action").GetString());
+                Assert.Equal("Rule", data.GetProperty("reason").GetString());
+            }
+
+            // 2. Enable route and verify live proxy server enforces externally added Reject rule
+            await host.HandleMessageJsonAsync($$"""
+                {"id":"3","type":"setRoute","routeKey":"default","enabled":true,"proxyId":"{{proxy.Id:D}}","bypassCn":false,"bypassLan":false}
+                """, cts.Token);
+            string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{pass}"));
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, host.LocalProxyPort, cts.Token);
+            using NetworkStream ns = client.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+            string resp = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("403 Forbidden", resp, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public Task MainViewModel_ReloadExternalConfigChanges_HandlesDuplicateProxyIdsSafely() =>
+        WpfTestHost.WithViewModelAsync((vm, cfgSvc) =>
+        {
+            Guid dupId = Guid.NewGuid();
+            var cfg = cfgSvc.Load();
+            cfg.Proxies.Add(new ProxyProfile { Id = dupId, Name = "DupFirst", Protocol = ProxyProtocol.Socks5, Host = "198.51.100.1", Port = 1080 });
+            cfg.Proxies.Add(new ProxyProfile { Id = dupId, Name = "DupSecond", Protocol = ProxyProtocol.Socks5, Host = "198.51.100.2", Port = 1081 });
+            new ConfigService(cfgSvc.ConfigPath).Save(cfg);
+
+            Assert.True(vm.ReloadExternalConfigChanges());
+            Assert.Single(vm.Proxies, p => p.Id == dupId);
+        }, seedEmptyConfig: true, prefix: "AppProxy_DupReload_");
+
+    [Fact]
     public void NativeMessagingRegistryService_RegisterAutoRepairsMovedPortableDirAndUnregisterRespectsOwnership()
     {
         string dirA = Path.Combine(Path.GetTempPath(), $"AppProxy_NmDirA_{Guid.NewGuid():N}");
