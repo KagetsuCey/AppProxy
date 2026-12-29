@@ -11,7 +11,7 @@ namespace AppProxy.Tests;
 
 public class ProcessInstanceCounterTests
 {
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
     [Fact]
     public void CountRootInstances_MergesSameExeChildTree_AndSeparatesIndependentRoots()
@@ -438,17 +438,20 @@ public class ProcessInstanceCounterTests
                 KillTreeSafe(p);
             }
 
-            try
-            {
-                if (Directory.Exists(tempRoot))
-                {
-                    Directory.Delete(tempRoot, recursive: true);
-                }
-            }
-            catch
-            {
-            }
+            TestProcessHelper.DeleteDirSafe(tempRoot);
         }
+    }
+
+    [Fact]
+    public void ProcessInstanceCounter_TryExtractBrowserProfileDirectory_HandlesCommandLineEscaping()
+    {
+        string? extracted = ProcessInstanceCounter.TryExtractBrowserProfileDirectory(
+            "--no-first-run --user-data-dir=\"C:\\profiles\\acct\\\\\"");
+        Assert.Equal(@"C:\profiles\acct\", extracted);
+
+        string? escapedQuote = ProcessInstanceCounter.TryExtractBrowserProfileDirectory(
+            "--foo=\"bar\\\"baz\" --user-data-dir=\"C:\\profiles\\work\"");
+        Assert.Equal(@"C:\profiles\work", escapedQuote);
     }
 
     private static string BuildDummySleeperSource() => """
@@ -513,23 +516,8 @@ public class ProcessInstanceCounterTests
         }
         """;
 
-    private static void CompileWithCsc(string csPath, string outExePath, string platform = "x64")
-    {
-        using var proc = Process.Start(new ProcessStartInfo
-        {
-            FileName = Csc64Path,
-            Arguments = $"/nologo /platform:{platform} /optimize+ /target:winexe /out:\"{outExePath}\" \"{csPath}\"",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        });
-        Assert.NotNull(proc);
-        string stdout = proc!.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(15000);
-        Assert.True(proc.ExitCode == 0, $"csc failed ({proc.ExitCode}): {stdout}\n{stderr}");
-    }
+    private static void CompileWithCsc(string csPath, string outExePath, string platform = "x64") =>
+        TestProcessHelper.CompileCSharpExe(csPath, outExePath, target: "winexe", platform: platform);
 
     private static Process StartSleeperProcess(
         string exePath,
@@ -555,36 +543,11 @@ public class ProcessInstanceCounterTests
         return proc!;
     }
 
-    private static async Task WaitForFileAsync(string path, TimeSpan timeout)
-    {
-        DateTime deadline = DateTime.UtcNow + timeout;
-        while (!File.Exists(path) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(30);
-        }
-        Assert.True(File.Exists(path), $"Timed out waiting for marker file {path}");
-    }
+    private static Task WaitForFileAsync(string path, TimeSpan timeout) =>
+        TestProcessHelper.WaitForFileAsync(path, timeout);
 
-    private static string? FindBuiltBridgeExePath()
-    {
-        string local = Path.Combine(AppContext.BaseDirectory, "AppProxy.Bridge.exe");
-        if (File.Exists(local)) return local;
-
-        string tfm = Path.GetFileName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            string releaseCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Release", tfm, "AppProxy.Bridge.exe");
-            if (File.Exists(releaseCandidate)) return releaseCandidate;
-
-            string debugCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Debug", tfm, "AppProxy.Bridge.exe");
-            if (File.Exists(debugCandidate)) return debugCandidate;
-
-            dir = dir.Parent;
-        }
-
-        return null;
-    }
+    private static string? FindBuiltBridgeExePath() =>
+        TestProcessHelper.FindBuiltBridgeExePath();
 
     private static async Task<(int ExitCode, string Stdout)> RunBridgeAndCaptureAsync(string bridgeExePath, string args)
     {
@@ -604,24 +567,8 @@ public class ProcessInstanceCounterTests
         return (proc.ExitCode, stdout);
     }
 
-    private static void KillTreeSafe(Process p)
-    {
-        try
-        {
-            if (!p.HasExited)
-            {
-                p.Kill(entireProcessTree: true);
-                p.WaitForExit(3000);
-            }
-        }
-        catch
-        {
-        }
-        finally
-        {
-            p.Dispose();
-        }
-    }
+    private static void KillTreeSafe(Process p) =>
+        TestProcessHelper.KillProcessTreeSafe(p);
 
     [Fact]
     public async Task AcquireLaunchLockAsync_SerializesAcrossAwaitAndCreatesNoLockFiles()

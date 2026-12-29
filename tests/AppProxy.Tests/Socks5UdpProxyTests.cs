@@ -291,6 +291,12 @@ public sealed class Socks5UdpProxyTests
             datagram.Host == host && datagram.Port == port && datagram.Payload.AsSpan().SequenceEqual(payload));
     }
 
+    [Fact]
+    public void LocalUdpProxyRelay_HasBoundedFlowLimit()
+    {
+        Assert.InRange(LocalUdpProxyRelay.MaxActiveFlows, 64, 4096);
+    }
+
     private static void AssertDatagram(
         ReadOnlySpan<byte> packet, string host, IPAddress? ip, ushort port, byte[] payload)
     {

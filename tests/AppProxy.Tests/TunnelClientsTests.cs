@@ -35,20 +35,20 @@ public class TunnelClientsTests
 
             // Greeting
             byte[] hdr = new byte[2];
-            await ReadExactAsync(ns, hdr, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, hdr, cts.Token);
             byte[] methods = new byte[hdr[1]];
-            await ReadExactAsync(ns, methods, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, methods, cts.Token);
             await ns.WriteAsync(new byte[] { 0x05, 0x02 }, cts.Token);
 
             // RFC 1929 Auth
             byte[] authHdr = new byte[2];
-            await ReadExactAsync(ns, authHdr, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, authHdr, cts.Token);
             byte[] uBytes = new byte[authHdr[1]];
-            await ReadExactAsync(ns, uBytes, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, uBytes, cts.Token);
             byte[] pLen = new byte[1];
-            await ReadExactAsync(ns, pLen, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, pLen, cts.Token);
             byte[] pBytes = new byte[pLen[0]];
-            await ReadExactAsync(ns, pBytes, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, pBytes, cts.Token);
 
             Assert.Equal("alice", Encoding.UTF8.GetString(uBytes));
             Assert.Equal("s3cr3t", Encoding.UTF8.GetString(pBytes));
@@ -56,15 +56,15 @@ public class TunnelClientsTests
 
             // CONNECT request
             byte[] req = new byte[4];
-            await ReadExactAsync(ns, req, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, req, cts.Token);
             Assert.Equal(0x03, req[3]); // Domain ATYP
             byte[] dLen = new byte[1];
-            await ReadExactAsync(ns, dLen, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, dLen, cts.Token);
             byte[] dBytes = new byte[dLen[0]];
-            await ReadExactAsync(ns, dBytes, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, dBytes, cts.Token);
             capturedTargetHost = Encoding.UTF8.GetString(dBytes);
             byte[] portBytes = new byte[2];
-            await ReadExactAsync(ns, portBytes, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, portBytes, cts.Token);
             capturedTargetPort = BinaryPrimitives.ReadUInt16BigEndian(portBytes);
 
             await ns.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0 }, cts.Token);
@@ -93,7 +93,7 @@ public class TunnelClientsTests
         byte[] payload = Encoding.UTF8.GetBytes("ping-socks5");
         await stream.WriteAsync(payload, cts.Token);
         byte[] recv = new byte[payload.Length];
-        await ReadExactAsync(stream, recv, cts.Token);
+        await TestProcessHelper.ReadExactAsync(stream, recv, cts.Token);
 
         Assert.Equal("mock.domain.test", capturedTargetHost);
         Assert.Equal(echoPort, capturedTargetPort);
@@ -162,7 +162,7 @@ public class TunnelClientsTests
         byte[] payload = Encoding.UTF8.GetBytes("ping-http");
         await stream.WriteAsync(payload, cts.Token);
         byte[] recv = new byte[payload.Length];
-        await ReadExactAsync(stream, recv, cts.Token);
+        await TestProcessHelper.ReadExactAsync(stream, recv, cts.Token);
 
         Assert.NotNull(receivedHeaders);
         Assert.Contains($"CONNECT example.org:{echoPort} HTTP/1.1", receivedHeaders);
@@ -171,6 +171,19 @@ public class TunnelClientsTests
 
         client.Close();
         await Task.WhenAll(echoTask, proxyTask);
+    }
+
+    [Fact]
+    public void HttpConnectTunnelClient_PrefixedReadStream_ExposesInnerStreamAndDrainsBytes()
+    {
+        using var inner = new MemoryStream(Encoding.ASCII.GetBytes("world"));
+        using var prefixed = new HttpConnectTunnelClient.PrefixedReadStream(inner, Encoding.ASCII.GetBytes("hello "));
+
+        Assert.Same(inner, prefixed.InnerStream);
+        byte[] buf = new byte[32];
+        int n1 = prefixed.Read(buf, 0, buf.Length);
+        int n2 = prefixed.Read(buf, n1, buf.Length - n1);
+        Assert.Equal("hello world", Encoding.ASCII.GetString(buf, 0, n1 + n2));
     }
 
     private static async Task RunEchoServerOnceAsync(TcpListener listener, CancellationToken ct)
@@ -182,17 +195,6 @@ public class TunnelClientsTests
         if (n > 0)
         {
             await ns.WriteAsync(buf.AsMemory(0, n), ct);
-        }
-    }
-
-    private static async Task ReadExactAsync(Stream s, byte[] buf, CancellationToken ct)
-    {
-        int read = 0;
-        while (read < buf.Length)
-        {
-            int n = await s.ReadAsync(buf.AsMemory(read, buf.Length - read), ct);
-            if (n <= 0) throw new EndOfStreamException();
-            read += n;
         }
     }
 }

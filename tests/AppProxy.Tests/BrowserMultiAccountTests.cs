@@ -10,7 +10,7 @@ namespace AppProxy.Tests;
 
 public class BrowserMultiAccountTests
 {
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
     [Fact]
     public void BrowserDetectionAndFolderHelpers_HandleChromiumFirefoxAndUniqueness()
@@ -807,21 +807,6 @@ public class BrowserMultiAccountTests
         }
         """;
 
-    private static void CompileWithCsc(string csPath, string outExePath)
-    {
-        using var proc = Process.Start(new ProcessStartInfo
-        {
-            FileName = Csc64Path,
-            Arguments = $"/nologo /platform:x64 /optimize+ /target:winexe /out:\"{outExePath}\" \"{csPath}\"",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        });
-        Assert.NotNull(proc);
-        string stdout = proc!.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(15000);
-        Assert.True(proc.ExitCode == 0, $"csc failed ({proc.ExitCode}): {stdout}\n{stderr}");
-    }
+    private static void CompileWithCsc(string csPath, string outExePath) =>
+        TestProcessHelper.CompileCSharpExe(csPath, outExePath, target: "winexe", platform: "x64");
 }

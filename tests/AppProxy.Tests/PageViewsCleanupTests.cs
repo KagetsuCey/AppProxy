@@ -189,60 +189,9 @@ public class PageViewsCleanupTests
 
     private static Task RenderPage<T>(Func<T> createView, Action<MainViewModel, T, Window> verify)
         where T : System.Windows.Controls.UserControl =>
-        WpfTestHost.RunAsync(() =>
-        {
-            DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyPageViewsCleanupTests_");
-            try
-            {
-                var service = new ConfigService(Path.Combine(directory.FullName, "config.json"));
-                service.Save(new AppConfig());
-                using var vm = new MainViewModel(service);
-                TraceSource bindingTrace = PresentationTraceSources.DataBindingSource;
-                SourceLevels previousLevel = bindingTrace.Switch.Level;
-                using var output = new StringWriter();
-                using var listener = new TextWriterTraceListener(output);
-                bindingTrace.Switch.Level = SourceLevels.Error;
-                bindingTrace.Listeners.Add(listener);
-                try
-                {
-                    T view = createView();
-                    var window = new Window
-                    {
-                        DataContext = vm, Content = view, Width = 960, Height = 800,
-                        ShowActivated = false, ShowInTaskbar = false, Opacity = 0
-                    };
-                    try
-                    {
-                        window.Show();
-                        UpdateLayout(window);
-                        verify(vm, view, window);
-                    }
-                    finally
-                    {
-                        window.Close();
-                    }
+        WpfTestHost.RenderPageAsync(createView, verify, prefix: "AppProxyPageViewsCleanupTests_");
 
-                    listener.Flush();
-                    Assert.Empty(output.ToString());
-                }
-                finally
-                {
-                    bindingTrace.Listeners.Remove(listener);
-                    bindingTrace.Switch.Level = previousLevel;
-                }
-            }
-            finally
-            {
-                directory.Delete(recursive: true);
-            }
-        });
-
-    private static void UpdateLayout(Window window)
-    {
-        window.UpdateLayout();
-        window.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
-        window.UpdateLayout();
-    }
+    private static void UpdateLayout(Window window) => WpfTestHost.UpdateLayout(window);
 
     private static Button FindButton(DependencyObject root, string label) =>
         Assert.Single(Descendants(root).OfType<Button>(), button => Equals(button.Content, label));
@@ -250,14 +199,6 @@ public class PageViewsCleanupTests
     private static Rect Bounds(FrameworkElement element, FrameworkElement ancestor) =>
         element.TransformToAncestor(ancestor).TransformBounds(new Rect(element.RenderSize));
 
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-            yield return child;
-            foreach (DependencyObject descendant in Descendants(child))
-                yield return descendant;
-        }
-    }
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent) =>
+        WpfTestHost.Descendants(parent);
 }

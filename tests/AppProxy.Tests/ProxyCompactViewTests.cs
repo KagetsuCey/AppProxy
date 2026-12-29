@@ -208,26 +208,9 @@ public class ProxyCompactViewTests
         }
     }
 
-    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-            yield return child;
-            foreach (DependencyObject descendant in VisualDescendants(child)) yield return descendant;
-        }
-    }
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent) =>
+        WpfTestHost.Descendants(parent);
 
-    private static void WithConfig(Action<ConfigService> action)
-    {
-        DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyCompactTests_");
-        try
-        {
-            action(new ConfigService(Path.Combine(directory.FullName, "config.json")));
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
+    private static void WithConfig(Action<ConfigService> action) =>
+        WpfTestHost.WithTempConfig(action, prefix: "AppProxyCompactTests_");
 }

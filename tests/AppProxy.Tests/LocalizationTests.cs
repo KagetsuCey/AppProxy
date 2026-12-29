@@ -16,12 +16,7 @@ namespace AppProxy.Tests;
 
 public class LocalizationTests
 {
-    private static string ResolveRepoRoot()
-    {
-        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        Assert.True(File.Exists(Path.Combine(root, "AppProxy.sln")));
-        return root;
-    }
+    private static string ResolveRepoRoot() => TestProcessHelper.ResolveRepoRoot();
 
     [Fact]
     public void AllUiXaml_ExceptZhDictionary_ContainNoHardcodedChinese()

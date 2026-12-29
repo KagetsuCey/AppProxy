@@ -1,0 +1,263 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to package (X.Y.Z). Leave blank to use Directory.Build.props.'
+        required: false
+        type: string
+        default: ''
+      publish_release:
+        description: 'Create or update a GitHub Release for v<version>'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Create GitHub Release as draft (only when creating a new release)'
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    name: Package & Publish Release (win-x64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve Release Version & Flags
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          [xml]$propsXml = Get-Content -Path "Directory.Build.props" -Raw
+          $propsNode = $propsXml.SelectNodes("//PropertyGroup/AppProxyVersion") | Select-Object -First 1
+          $propsVersion = if ($propsNode) { "$($propsNode.InnerText)".Trim() } else { "1.0.0" }
+          if ($propsVersion -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Invalid AppProxyVersion '$propsVersion' in Directory.Build.props."
+          }
+
+          if ($env:GITHUB_EVENT_NAME -eq "push") {
+              $tagName = "$($env:GITHUB_REF_NAME)".Trim()
+              if ($tagName -notmatch '^v(\d+\.\d+\.\d+)(?:-(.+))?$') {
+                  throw "Invalid release tag '$tagName'. Expected format vX.Y.Z or vX.Y.Z-prerelease."
+              }
+              $appVersion = $Matches[1]
+              $releaseTag = $tagName
+              $publishRelease = $true
+              $isDraft = $false
+              $isPrerelease = -not [string]::IsNullOrWhiteSpace($Matches[2])
+
+              if ($appVersion -ne $propsVersion) {
+                  Write-Host "::warning::Tag version ($appVersion) differs from Directory.Build.props AppProxyVersion ($propsVersion). Packaging with -Version $appVersion."
+              }
+          }
+          else {
+              $requestedVersion = "$($env:INPUT_VERSION)".Trim()
+              $appVersion = if ([string]::IsNullOrWhiteSpace($requestedVersion)) { $propsVersion } else { $requestedVersion }
+              if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {
+                  throw "Invalid version input '$appVersion'. Expected three-part numeric version like 1.3.0."
+              }
+              $releaseTag = "v$appVersion"
+              $publishRelease = ("$($env:INPUT_PUBLISH_RELEASE)".Trim().ToLowerInvariant() -eq "true")
+              $isDraft = ("$($env:INPUT_DRAFT)".Trim().ToLowerInvariant() -eq "true")
+              $isPrerelease = ("$($env:INPUT_PRERELEASE)".Trim().ToLowerInvariant() -eq "true")
+          }
+
+          "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "publish_release=$($publishRelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_draft=$($isDraft.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+          Write-Host "Resolved release metadata: tag=$releaseTag, app_version=$appVersion, publish=$publishRelease, draft=$isDraft, prerelease=$isPrerelease"
+
+      - name: Verify Shared Layout ABI
+        shell: pwsh
+        run: '& scripts/generate_shared_layout.ps1 -Check'
+
+      - name: Setup Inno Setup 7
+        uses: ./.github/actions/setup-inno-setup-7
+
+      - name: Build, Test & Package
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+        run: '& scripts/package.ps1 -Version $env:APP_VERSION -RequireInstaller'
+
+      - name: Verify Release Artifacts & Checksums
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = $env:APP_VERSION
+          $releaseDir = "artifacts\release"
+          $zipName = "AppProxy-v$ver-win-x64-portable.zip"
+          $setupName = "AppProxy-v$ver-win-x64-setup.exe"
+          $zipPath = Join-Path $releaseDir $zipName
+          $setupPath = Join-Path $releaseDir $setupName
+          $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
+
+          foreach ($path in @($zipPath, $setupPath, $sumsPath)) {
+              if (-not (Test-Path $path)) {
+                  throw "Expected release artifact missing: $path"
+              }
+          }
+
+          $lines = Get-Content -Path $sumsPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+          $verified = @{}
+          $summaryRows = New-Object System.Collections.Generic.List[string]
+
+          foreach ($line in $lines) {
+              if ($line -notmatch '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+                  throw "Invalid line in SHA256SUMS.txt: '$line'"
+              }
+              $expectedHash = $Matches[1].ToLowerInvariant()
+              $fileName = $Matches[2].Trim()
+              $filePath = Join-Path $releaseDir $fileName
+              if (-not (Test-Path $filePath)) {
+                  throw "Checksum target missing: $filePath"
+              }
+
+              $actualHash = (Get-FileHash -Path $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actualHash -ne $expectedHash) {
+                  throw "SHA-256 mismatch for $fileName. Expected: $expectedHash, Actual: $actualHash"
+              }
+
+              $verified[$fileName] = $actualHash
+              $sizeMb = [Math]::Round((Get-Item $filePath).Length / 1MB, 2)
+              $summaryRows.Add("| ``$fileName`` | $sizeMb MB | ``$actualHash`` |")
+              Write-Host "Verified SHA-256 for $fileName ($sizeMb MB): $actualHash"
+          }
+
+          foreach ($requiredName in @($zipName, $setupName)) {
+              if (-not $verified.ContainsKey($requiredName)) {
+                  throw "SHA256SUMS.txt is missing entry for $requiredName"
+              }
+          }
+
+          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+              $summary = @(
+                  "### Release Artifacts ($($env:RELEASE_TAG))",
+                  "",
+                  "| File | Size | SHA-256 |",
+                  "| :--- | ---: | :--- |"
+              ) + $summaryRows
+              $summary -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: AppProxy-${{ steps.meta.outputs.release_tag }}-win-x64
+          path: |
+            artifacts/release/AppProxy-v${{ steps.meta.outputs.app_version }}-win-x64-portable.zip
+            artifacts/release/AppProxy-v${{ steps.meta.outputs.app_version }}-win-x64-setup.exe
+            artifacts/release/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish_release == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          IS_DRAFT: ${{ steps.meta.outputs.is_draft }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:RELEASE_TAG
+          $ver = $env:APP_VERSION
+          $releaseDir = "artifacts\release"
+          $setupName = "AppProxy-v$ver-win-x64-setup.exe"
+          $zipName = "AppProxy-v$ver-win-x64-portable.zip"
+          $setupPath = Join-Path $releaseDir $setupName
+          $zipPath = Join-Path $releaseDir $zipName
+          $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
+
+          $null = & gh release view $tag 2>&1
+          if ($LASTEXITCODE -eq 0) {
+              Write-Host "Release '$tag' already exists; uploading assets with --clobber..."
+              & gh release upload $tag $setupPath $zipPath $sumsPath --clobber
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release upload failed with exit code $LASTEXITCODE."
+              }
+          }
+          else {
+              $setupSizeMb = [Math]::Round((Get-Item $setupPath).Length / 1MB, 2)
+              $zipSizeMb = [Math]::Round((Get-Item $zipPath).Length / 1MB, 2)
+              $sumsContent = (Get-Content -Path $sumsPath -Raw).Trim()
+
+              $notesLines = @(
+                  "> **System Requirements**: Windows 10/11 (x64) + [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) (framework-dependent single-file build).",
+                  "",
+                  "| File | Size | Description |",
+                  "| :--- | ---: | :--- |",
+                  "| ``$setupName`` | $setupSizeMb MB | Inno Setup 7 installer (default per-user, no UAC) |",
+                  "| ``$zipName`` | $zipSizeMb MB | Portable single-file ZIP archive |",
+                  "| ``SHA256SUMS.txt`` | — | SHA-256 checksum manifest |",
+                  "",
+                  "### SHA-256 Checksums",
+                  "",
+                  '```text',
+                  $sumsContent,
+                  '```'
+              )
+              $notesText = $notesLines -join "`n"
+
+              $createArgs = @(
+                  "release", "create", $tag,
+                  $setupPath, $zipPath, $sumsPath,
+                  "--title", "AppProxy $tag",
+                  "--target", $env:GITHUB_SHA,
+                  "--generate-notes",
+                  "--notes", $notesText
+              )
+              if ($env:IS_DRAFT -eq "true") {
+                  $createArgs += "--draft"
+              }
+              if ($env:IS_PRERELEASE -eq "true") {
+                  $createArgs += "--prerelease"
+              }
+
+              Write-Host "Creating GitHub Release '$tag'..."
+              & gh @createArgs
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release create failed with exit code $LASTEXITCODE."
+              }
+          }

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
 using Xunit;
@@ -161,6 +162,84 @@ public class ShortcutResolverTests
             {
                 Directory.Delete(tempDir, recursive: true);
             }
+        }
+    }
+
+    [Theory]
+    [InlineData(@"..\..\evil.exe")]
+    [InlineData(@"..\app-1.0\evil.exe")]
+    [InlineData(@"sub\evil.exe")]
+    [InlineData(@"sub/evil.exe")]
+    [InlineData(@"C:\Windows\System32\cmd.exe")]
+    public void ShortcutResolver_TryResolveSquirrelTarget_RejectsTraversalAndRootedExeNames(string maliciousExeName)
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "AppProxy_SquirrelTest_" + Guid.NewGuid().ToString("N"));
+        string appDir = Path.Combine(tempRoot, "app-1.0.0");
+        try
+        {
+            Directory.CreateDirectory(appDir);
+            string updateExe = Path.Combine(tempRoot, "Update.exe");
+            File.WriteAllText(updateExe, string.Empty);
+
+            string subExe = Path.Combine(appDir, "sub", "evil.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(subExe)!);
+            File.WriteAllText(subExe, string.Empty);
+            string goodExe = Path.Combine(appDir, "valid.exe");
+            File.WriteAllText(goodExe, string.Empty);
+
+            MethodInfo? method = typeof(ShortcutResolver).GetMethod(
+                "TryResolveSquirrelTarget",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(method);
+
+            object[] args = [updateExe, $"--processStart \"{maliciousExeName}\"", tempRoot];
+            method!.Invoke(null, args);
+
+            Assert.Equal(updateExe, (string)args[0]);
+            Assert.Contains(maliciousExeName, (string)args[1]);
+
+            object[] okArgs = [updateExe, "--processStart \"valid.exe\" --process-start-args \"--flag\"", tempRoot];
+            method.Invoke(null, okArgs);
+            Assert.Equal(goodExe, (string)okArgs[0]);
+            Assert.Equal("--flag", (string)okArgs[1]);
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempRoot);
+        }
+    }
+
+    [Fact]
+    public void ShortcutResolver_SquirrelVersionSort_PrefersApp1_10OverApp1_9()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "AppProxy_SqVerTest_" + Guid.NewGuid().ToString("N"));
+        string app19 = Path.Combine(tempRoot, "app-1.9.0");
+        string app110 = Path.Combine(tempRoot, "app-1.10.0");
+        try
+        {
+            Directory.CreateDirectory(app19);
+            Directory.CreateDirectory(app110);
+            string updateExe = Path.Combine(tempRoot, "Update.exe");
+            File.WriteAllText(updateExe, string.Empty);
+            string exe19 = Path.Combine(app19, "App.exe");
+            string exe110 = Path.Combine(app110, "App.exe");
+            File.WriteAllText(exe19, string.Empty);
+            File.WriteAllText(exe110, string.Empty);
+
+            MethodInfo? method = typeof(ShortcutResolver).GetMethod(
+                "TryResolveSquirrelTarget",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(method);
+
+            object[] args = [updateExe, "--process-start-args --foo --processStart \"App.exe\"", tempRoot];
+            method!.Invoke(null, args);
+
+            Assert.Equal(exe110, (string)args[0]);
+            Assert.Equal("--foo", (string)args[1]);
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempRoot);
         }
     }
 }

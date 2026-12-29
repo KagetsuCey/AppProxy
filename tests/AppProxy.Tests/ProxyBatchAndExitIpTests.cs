@@ -233,19 +233,19 @@ public class ProxyBatchAndExitIpTests
 
             // Greeting
             byte[] greet = new byte[3];
-            await ReadExactAsync(ns, greet, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, greet, cts.Token);
             await ns.WriteAsync(new byte[] { 0x05, 0x00 }, cts.Token);
 
             // CONNECT request (ATYP=0x03 domain)
             byte[] hdr = new byte[4];
-            await ReadExactAsync(ns, hdr, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, hdr, cts.Token);
             Assert.Equal(0x03, hdr[3]);
             byte[] lenBuf = new byte[1];
-            await ReadExactAsync(ns, lenBuf, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, lenBuf, cts.Token);
             byte[] domainBuf = new byte[lenBuf[0]];
-            await ReadExactAsync(ns, domainBuf, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, domainBuf, cts.Token);
             byte[] portBuf = new byte[2];
-            await ReadExactAsync(ns, portBuf, cts.Token);
+            await TestProcessHelper.ReadExactAsync(ns, portBuf, cts.Token);
 
             await ns.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0 }, cts.Token);
 
@@ -556,14 +556,118 @@ public class ProxyBatchAndExitIpTests
         }
     }
 
-    private static async Task ReadExactAsync(Stream s, byte[] buf, CancellationToken ct)
+    [Fact]
+    public void ProxyExitIpDetector_DecodeChunkedBody_HandlesOverflowAndValidChunks()
     {
-        int read = 0;
-        while (read < buf.Length)
+        byte[] overflow = Encoding.ASCII.GetBytes("7FFFFFFF\r\nabcd\r\n0\r\n\r\n");
+        Assert.Empty(ProxyExitIpDetector.DecodeChunkedBody(overflow));
+
+        byte[] truncatedCrlf = Encoding.ASCII.GetBytes("4\r\nabcd");
+        Assert.Equal("abcd", Encoding.ASCII.GetString(ProxyExitIpDetector.DecodeChunkedBody(truncatedCrlf)));
+
+        byte[] valid = Encoding.ASCII.GetBytes("5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n");
+        Assert.Equal("hello world", Encoding.ASCII.GetString(ProxyExitIpDetector.DecodeChunkedBody(valid)));
+    }
+
+    [Fact]
+    public void ProxyExitIpDetector_GetDefaultEndpoints_PrefersHttpsBeforePlainHttp()
+    {
+        GeoProbeEndpoint[] endpoints = ProxyExitIpDetector.GetDefaultEndpoints();
+        Assert.True(endpoints.Length >= 3);
+        Assert.True(endpoints[0].UseTls);
+        Assert.True(endpoints[1].UseTls);
+        Assert.False(endpoints[^1].UseTls);
+        Assert.Equal("ip-api", endpoints[^1].Source);
+    }
+
+    [Fact]
+    public async Task ProxyTester_TestProxyAsync_ReportsCanceledInsteadOfTimeoutOnCallerCancel()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        using var cts = new CancellationTokenSource();
+        var proxy = new ProxyProfile
         {
-            int n = await s.ReadAsync(buf.AsMemory(read, buf.Length - read), ct);
-            if (n <= 0) throw new EndOfStreamException();
-            read += n;
-        }
+            Name = "SlowMock",
+            Protocol = ProxyProtocol.Socks5,
+            Host = "127.0.0.1",
+            Port = port
+        };
+
+        Task serverTask = Task.Run(async () =>
+        {
+            try
+            {
+                using TcpClient client = await listener.AcceptTcpClientAsync(cts.Token);
+                await Task.Delay(5000, cts.Token);
+            }
+            catch
+            {
+            }
+        });
+
+        Task testTask = ProxyTester.TestProxyAsync(proxy, "example.com", 443, cts.Token, bypassGlobalTun: false);
+        await Task.Delay(80);
+        cts.Cancel();
+        await testTask;
+        await serverTask;
+
+        Assert.Equal("Canceled", proxy.LastTestStatus);
+        Assert.Equal("Untested", proxy.LatencyLevel);
+        Assert.Null(proxy.LastLatencyMs);
+        Assert.False(proxy.IsTesting);
+    }
+
+    [Fact]
+    public void ProxyBatchParser_MalformedPercentEncoding_RecordsErrorWithoutCrashingBatch()
+    {
+        string input = string.Join('\n',
+            "socks5://user:pass@good.example.com:1080#Good",
+            "socks5://bad%GGuser:pass@bad.example.com:1080#Bad",
+            "socks5://user:pass@bad.example.com:99999#BadPort",
+            "http://ok.example.com:8080#AlsoGood");
+
+        ProxyBatchParseResult result = ProxyBatchParser.Parse(input, allowXrayProtocols: true);
+        Assert.Contains(result.Proxies, p => p.Name == "Good");
+        Assert.Contains(result.Proxies, p => p.Name == "AlsoGood");
+        Assert.Single(result.Errors);
+    }
+
+    [Fact]
+    public void ProxyBatchParser_BuildDedupeKey_DistinguishesVlessAndTrojanTransportPaths()
+    {
+        var vl1 = new ProxyProfile
+        {
+            Protocol = ProxyProtocol.Vless,
+            Host = "node.example.com",
+            Port = 443,
+            Vless = new VlessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Network = "ws", Security = "tls", Path = "/us" }
+        };
+        var vl2 = new ProxyProfile
+        {
+            Protocol = ProxyProtocol.Vless,
+            Host = "node.example.com",
+            Port = 443,
+            Vless = new VlessSettings { Uuid = "11111111-2222-3333-4444-555555555555", Network = "ws", Security = "tls", Path = "/jp" }
+        };
+        Assert.NotEqual(ProxyBatchParser.BuildDedupeKey(vl1), ProxyBatchParser.BuildDedupeKey(vl2));
+
+        var tr1 = new ProxyProfile
+        {
+            Protocol = ProxyProtocol.Trojan,
+            Host = "tr.example.com",
+            Port = 443,
+            Trojan = new TrojanSettings { Password = "pw", Network = "grpc", Security = "tls", ServiceName = "svc-a" }
+        };
+        var tr2 = new ProxyProfile
+        {
+            Protocol = ProxyProtocol.Trojan,
+            Host = "tr.example.com",
+            Port = 443,
+            Trojan = new TrojanSettings { Password = "pw", Network = "grpc", Security = "tls", ServiceName = "svc-b" }
+        };
+        Assert.NotEqual(ProxyBatchParser.BuildDedupeKey(tr1), ProxyBatchParser.BuildDedupeKey(tr2));
     }
 }

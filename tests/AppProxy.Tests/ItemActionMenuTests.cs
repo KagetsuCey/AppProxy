@@ -251,72 +251,17 @@ public class ItemActionMenuTests
         menu.Items.OfType<MenuItem>().Select(i => i.Header?.ToString() ?? string.Empty).ToArray();
 
     private static Window CreateHiddenWindow(MainViewModel vm, FrameworkElement view) =>
-        new()
-        {
-            DataContext = vm,
-            Content = view,
-            Width = 960,
-            Height = 800,
-            ShowActivated = false,
-            ShowInTaskbar = false,
-            Opacity = 0
-        };
+        WpfTestHost.CreateHiddenWindow(vm, view);
 
-    private static void UpdateLayout(Window window)
-    {
-        window.UpdateLayout();
-        window.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
-        window.UpdateLayout();
-    }
+    private static void UpdateLayout(Window window) =>
+        WpfTestHost.UpdateLayout(window);
 
-    private static void WithBindingTraceGuard(Action action)
-    {
-        TraceSource bindingTrace = PresentationTraceSources.DataBindingSource;
-        SourceLevels previousLevel = bindingTrace.Switch.Level;
-        using var traceOutput = new StringWriter();
-        using var listener = new TextWriterTraceListener(traceOutput);
-        bindingTrace.Switch.Level = SourceLevels.Error;
-        bindingTrace.Listeners.Add(listener);
-        try
-        {
-            action();
-            listener.Flush();
-            Assert.Empty(traceOutput.ToString());
-        }
-        finally
-        {
-            bindingTrace.Listeners.Remove(listener);
-            bindingTrace.Switch.Level = previousLevel;
-        }
-    }
+    private static void WithBindingTraceGuard(Action action) =>
+        WpfTestHost.WithBindingTraceGuard(action);
 
     private static Task WithViewModel(Action<MainViewModel, ConfigService> action) =>
-        WpfTestHost.RunAsync(() =>
-        {
-            DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyItemActionMenuTests_");
-            try
-            {
-                var service = new ConfigService(Path.Combine(directory.FullName, "config.json"));
-                service.Save(new AppConfig());
-                using var vm = new MainViewModel(service);
-                action(vm, service);
-            }
-            finally
-            {
-                directory.Delete(recursive: true);
-            }
-        });
+        WpfTestHost.WithViewModelAsync(action, seedEmptyConfig: true, prefix: "AppProxyItemActionMenuTests_");
 
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-            yield return child;
-            foreach (DependencyObject descendant in Descendants(child))
-            {
-                yield return descendant;
-            }
-        }
-    }
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent) =>
+        WpfTestHost.Descendants(parent);
 }

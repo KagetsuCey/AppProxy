@@ -238,4 +238,156 @@ public class ProxySubscriptionTests
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         });
+
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("::1", true)]
+    [InlineData("localhost", true)]
+    [InlineData("sub.localhost", true)]
+    [InlineData("10.0.0.1", true)]
+    [InlineData("172.16.0.5", true)]
+    [InlineData("192.168.1.1", true)]
+    [InlineData("169.254.169.254", true)]
+    [InlineData("100.64.0.1", true)]
+    [InlineData("fc00::1", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("8.8.8.8", false)]
+    [InlineData("sub.example.com", false)]
+    public void ProxySubscriptionService_IsLoopbackOrPrivateHost_ClassifiesCorrectly(string host, bool expected)
+    {
+        Assert.Equal(expected, ProxySubscriptionService.IsLoopbackOrPrivateHost(host));
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0", true)]
+    [InlineData("0.1.2.3", true)]
+    [InlineData("224.0.0.1", true)]
+    [InlineData("239.255.255.250", true)]
+    [InlineData("ff02::1", true)]
+    [InlineData("::127.0.0.1", true)]
+    [InlineData("::ffff:10.0.0.1", true)]
+    [InlineData("1.1.1.1", false)]
+    [InlineData("8.8.8.8", false)]
+    [InlineData("2606:4700:4700::1111", false)]
+    public void ProxySubscriptionService_IsPrivateOrLoopbackAddress_BlocksExtendedRanges(string ipStr, bool expected)
+    {
+        Assert.True(IPAddress.TryParse(ipStr, out IPAddress? ip));
+        Assert.Equal(expected, ProxySubscriptionService.IsPrivateOrLoopbackAddress(ip!));
+        Assert.Equal(expected, ProxySubscriptionService.IsLoopbackOrPrivateHost(ipStr));
+    }
+
+    [Fact]
+    public async Task ProxySubscriptionService_FetchAsync_StripsAllowInsecureByDefault()
+    {
+        string vmessB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            """{"v":"2","ps":"VM","add":"vm.example","port":443,"id":"11111111-2222-3333-4444-555555555555","net":"tcp","tls":"tls","allowInsecure":1}"""));
+        string feed = string.Join('\n',
+            "vless://11111111-2222-3333-4444-555555555555@vl.example:443?encryption=none&type=tcp&security=tls&sni=vl.example&allowInsecure=1#VL",
+            "trojan://trpw@tr.example:443?sni=tr.example&allowInsecure=1#TR",
+            $"vmess://{vmessB64}");
+        string body = Convert.ToBase64String(Encoding.UTF8.GetBytes(feed));
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        Task serverTask = ServeSingleHttpResponseAsync(listener, "200 OK", body, extraHeaders: null, cts.Token);
+
+        SubscriptionFetchResult result = await ProxySubscriptionService.FetchAsync(
+            $"http://127.0.0.1:{port}/sub",
+            allowXrayProtocols: true,
+            bypassGlobalTun: false,
+            ct: cts.Token);
+
+        await serverTask;
+
+        Assert.Equal(3, result.Proxies.Count);
+        Assert.All(result.Proxies, p =>
+        {
+            if (p.Vless is not null) Assert.False(p.Vless.AllowInsecure);
+            if (p.Trojan is not null) Assert.False(p.Trojan.AllowInsecure);
+            if (p.Vmess is not null) Assert.False(p.Vmess.AllowInsecure);
+        });
+    }
+
+    [Fact]
+    public async Task ProxySubscriptionService_FetchAsync_RejectsRedirectToUnsupportedScheme()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        Task serverTask = ServeSingleHttpResponseAsync(
+            listener,
+            "302 Found",
+            string.Empty,
+            "Location: file:///C:/Windows/win.ini\r\n",
+            cts.Token);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ProxySubscriptionService.FetchAsync(
+                $"http://127.0.0.1:{port}/redirect",
+                allowXrayProtocols: true,
+                bypassGlobalTun: false,
+                ct: cts.Token));
+
+        await serverTask;
+        Assert.Contains("file", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProxySubscriptionService_FetchAsync_RejectsCrossHostPrivateRedirectFromLoopback()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        Task serverTask = ServeSingleHttpResponseAsync(
+            listener,
+            "302 Found",
+            string.Empty,
+            "Location: http://169.254.169.254/latest/meta-data/\r\n",
+            cts.Token);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ProxySubscriptionService.FetchAsync(
+                $"http://127.0.0.1:{port}/sub",
+                allowXrayProtocols: true,
+                bypassGlobalTun: false,
+                ct: cts.Token));
+
+        await serverTask;
+        Assert.Contains("169.254.169.254", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Task ServeSingleHttpResponseAsync(
+        TcpListener listener,
+        string statusLine,
+        string body,
+        string? extraHeaders,
+        CancellationToken ct)
+    {
+        return Task.Run(async () =>
+        {
+            using TcpClient client = await listener.AcceptTcpClientAsync(ct);
+            using NetworkStream stream = client.GetStream();
+            byte[] reqBuf = new byte[4096];
+            _ = await stream.ReadAsync(reqBuf, ct);
+            byte[] bodyBytes = Encoding.UTF8.GetBytes(body);
+            string header =
+                $"HTTP/1.1 {statusLine}\r\n" +
+                $"Content-Type: text/plain; charset=utf-8\r\n" +
+                $"Content-Length: {bodyBytes.Length}\r\n" +
+                (extraHeaders ?? string.Empty) +
+                "Connection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(header), ct);
+            if (bodyBytes.Length > 0)
+            {
+                await stream.WriteAsync(bodyBytes, ct);
+            }
+        }, ct);
+    }
 }

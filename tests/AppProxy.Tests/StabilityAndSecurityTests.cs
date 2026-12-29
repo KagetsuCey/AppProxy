@@ -15,7 +15,7 @@ namespace AppProxy.Tests;
 [Collection("EnvironmentVariables")]
 public class StabilityAndSecurityTests
 {
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
     [Fact]
     public async Task MainViewModel_ConcurrentConnectionUpsertsAndBridgeDisconnects_IsThreadSafeAndPreservesOrder()
@@ -476,32 +476,11 @@ public class StabilityAndSecurityTests
         }
     }
 
-    private static void KillPidSafe(int pid)
-    {
-        try
-        {
-            using var proc = Process.GetProcessById(pid);
-            if (!proc.HasExited)
-            {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(3000);
-            }
-        }
-        catch
-        {
-        }
-    }
+    private static void KillPidSafe(int pid) =>
+        TestProcessHelper.KillPidSafe(pid);
 
-    private static async Task ReadExactAsync(Stream s, byte[] buf, CancellationToken ct)
-    {
-        int read = 0;
-        while (read < buf.Length)
-        {
-            int n = await s.ReadAsync(buf.AsMemory(read, buf.Length - read), ct);
-            if (n <= 0) throw new EndOfStreamException();
-            read += n;
-        }
-    }
+    private static Task ReadExactAsync(Stream s, byte[] buf, CancellationToken ct) =>
+        TestProcessHelper.ReadExactAsync(s, buf, ct);
 
     private static int LaunchInjectedAsync(string injectorExe, string targetExe, string targetArgs)
     {
@@ -531,43 +510,11 @@ public class StabilityAndSecurityTests
         return doc.RootElement.GetProperty("pid").GetInt32();
     }
 
-    private static void CompileWithCsc(string csPath, string exePath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Csc64Path,
-            Arguments = $"/nologo /target:winexe /platform:x64 /optimize+ /out:\"{exePath}\" \"{csPath}\"",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start csc.exe");
-        string stdout = proc.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        Assert.True(proc.WaitForExit(15000), "csc.exe timed out");
-        Assert.True(proc.ExitCode == 0, $"csc.exe failed ({proc.ExitCode}): {stdout}\n{stderr}");
-    }
+    private static void CompileWithCsc(string csPath, string exePath) =>
+        TestProcessHelper.CompileCSharpExe(csPath, exePath, target: "winexe", platform: "x64");
 
-    private static async Task WaitForFileAsync(string path, TimeSpan timeout)
-    {
-        DateTime deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (File.Exists(path))
-            {
-                try
-                {
-                    if (!string.IsNullOrWhiteSpace(File.ReadAllText(path))) return;
-                }
-                catch
-                {
-                }
-            }
-            await Task.Delay(30);
-        }
-        throw new TimeoutException($"Timed out waiting for file: {path}");
-    }
+    private static Task WaitForFileAsync(string path, TimeSpan timeout) =>
+        TestProcessHelper.WaitForFileAsync(path, timeout, requireNonEmpty: true);
 
     private static string BuildFakeIpProbeSource() => """
         using System;

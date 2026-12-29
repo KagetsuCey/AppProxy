@@ -13,17 +13,9 @@ namespace AppProxy.Tests;
 [Collection("NativeHostBridge")]
 public class SharedLayoutAbiTests
 {
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
-    private static string ResolveRepoRoot()
-    {
-        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        if (!File.Exists(Path.Combine(root, "AppProxy.sln")))
-        {
-            throw new DirectoryNotFoundException($"Could not locate AppProxy.sln from {AppContext.BaseDirectory}");
-        }
-        return root;
-    }
+    private static string ResolveRepoRoot() => TestProcessHelper.ResolveRepoRoot();
 
     private static string ResolveInjectorPath(string repoRoot, string archFolder, string exeName)
     {

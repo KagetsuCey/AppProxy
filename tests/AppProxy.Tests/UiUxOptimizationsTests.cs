@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using AppProxy.Core.Models;
@@ -31,6 +32,10 @@ public class UiUxOptimizationsTests
         Assert.Equal("curl.exe", bare.ProcessWithPid);
         Assert.Equal("1.1.1.1:443", bare.TargetTooltip);
         Assert.Equal("-", bare.LatencyDisplay);
+
+        var timedOut = new ConnectionRecord { Status = "Connecting" };
+        timedOut.UpdateState("Error", error: "Connection timed out");
+        Assert.Equal("Error", timedOut.RawStatus);
     }
 
     [Fact]
@@ -160,7 +165,112 @@ public class UiUxOptimizationsTests
             finally
             {
                 AppProxy.UI.Services.UiLocalizationManager.ApplyLanguage(AppLocalization.LanguageZhCn);
-                try { Directory.Delete(tempDir, recursive: true); } catch { }
+                TestProcessHelper.DeleteDirSafe(tempDir);
             }
         });
+
+    [Fact]
+    public Task MainViewModel_IdleFlushTimerTick_IsSafeAndPreservesUpdates() =>
+        WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            MethodInfo? tick = typeof(MainViewModel).GetMethod(
+                "OnFlushTimerTick",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(tick);
+
+            // Idle ticks must return early without error.
+            tick!.Invoke(vm, [null, EventArgs.Empty]);
+            Assert.Empty(vm.Connections);
+            Assert.Empty(vm.ProcessEvents);
+
+            // Enqueued connection upsert is drained and synced to UI cleanly.
+            vm.EnqueueConnectionUpsert(new BridgeConnectionDto
+            {
+                BridgePid = 1234,
+                Id = 1,
+                ProcessName = "app.exe",
+                TargetDisplay = "example.com:443",
+                Status = "Active",
+                BytesUp = 512,
+                BytesDown = 1024
+            });
+            tick.Invoke(vm, [null, EventArgs.Empty]);
+            Assert.Single(vm.Connections);
+            Assert.Equal("Active", vm.Connections[0].Status);
+            Assert.Equal(512, vm.Connections[0].BytesUp);
+            Assert.Equal(1024, vm.Connections[0].BytesDown);
+
+            // Update existing connection in place.
+            vm.EnqueueConnectionUpsert(new BridgeConnectionDto
+            {
+                BridgePid = 1234,
+                Id = 1,
+                ProcessName = "app.exe",
+                TargetDisplay = "example.com:443",
+                Status = "Closed",
+                BytesUp = 2048,
+                BytesDown = 4096
+            });
+            tick.Invoke(vm, [null, EventArgs.Empty]);
+            Assert.Single(vm.Connections);
+            Assert.Equal("Closed", vm.Connections[0].Status);
+            Assert.Equal(2048, vm.Connections[0].BytesUp);
+            Assert.Equal(4096, vm.Connections[0].BytesDown);
+
+            // Paused tick trims nothing small and stays safe.
+            vm.IsMonitorPaused = true;
+            tick.Invoke(vm, [null, EventArgs.Empty]);
+            Assert.Single(vm.Connections);
+        }, startBridgeDiscovery: false, prefix: "AppProxy_Part3Test_");
+
+    [Fact]
+    public Task MainViewModel_PausedTrimPreservesBridgeDisconnect_AndClearConnectionsUpdatesTotal() =>
+        WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            MethodInfo? tick = typeof(MainViewModel).GetMethod(
+                "OnFlushTimerTick",
+                BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.NotNull(tick);
+
+            vm.EnqueueConnectionUpsert(new BridgeConnectionDto
+            {
+                BridgePid = 777,
+                Id = 1,
+                ProcessName = "test.exe",
+                TargetDisplay = "example.com:443",
+                Status = "Active"
+            });
+            tick!.Invoke(vm, [null, EventArgs.Empty]);
+            Assert.Single(vm.Connections);
+            Assert.Equal("Active", vm.Connections[0].RawStatus);
+
+            // Pause, enqueue disconnect, flood > 4000 ops, trim via tick, then unpause.
+            vm.IsMonitorPaused = true;
+            vm.EnqueueBridgeDisconnect(777);
+            for (int i = 2; i <= 4050; i++)
+            {
+                vm.EnqueueConnectionUpsert(new BridgeConnectionDto
+                {
+                    BridgePid = 999,
+                    Id = 2,
+                    ProcessName = "flood.exe",
+                    TargetDisplay = "example.com:80",
+                    Status = "Closed"
+                });
+            }
+            tick.Invoke(vm, [null, EventArgs.Empty]);
+
+            vm.IsMonitorPaused = false;
+            while (vm.ProcessPendingConnectionOpsBatch(128) > 0) { }
+            Assert.Equal("Closed", vm.Connections.First(c => c.BridgePid == 777 && c.Id == 1).RawStatus);
+
+            bool totalNotified = false;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainViewModel.ConnectionsTotalDisplayText)) totalNotified = true;
+            };
+            vm.ClearConnectionsCommand.Execute(null);
+            Assert.Empty(vm.Connections);
+            Assert.True(totalNotified);
+        }, startBridgeDiscovery: false, prefix: "AppProxy_R2Med_");
 }

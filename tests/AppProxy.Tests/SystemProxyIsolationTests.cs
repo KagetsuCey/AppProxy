@@ -15,7 +15,7 @@ namespace AppProxy.Tests;
 [Collection("EnvironmentVariables")]
 public class SystemProxyIsolationTests
 {
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
     [Fact]
     public void SystemProxyHooks_WhenEnabled_IsolatesEnvWinHttpWinInetAndRegistry_AndPreservesWhenDisabled()
@@ -320,23 +320,8 @@ public class SystemProxyIsolationTests
         }
     }
 
-    private static void CompileWithCsc(string csPath, string exePath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Csc64Path,
-            Arguments = $"/nologo /platform:x64 /optimize+ /out:\"{exePath}\" \"{csPath}\"",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start csc.exe");
-        string stdout = proc.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        Assert.True(proc.WaitForExit(15000), "csc.exe timed out");
-        Assert.True(proc.ExitCode == 0, $"csc.exe failed ({proc.ExitCode}): {stdout}\n{stderr}");
-    }
+    private static void CompileWithCsc(string csPath, string exePath) =>
+        TestProcessHelper.CompileCSharpExe(csPath, exePath, target: "exe", platform: "x64");
 
     private static void RunInjectedExecutableAndWait(string injectorExe, string targetExe, string targetArgs)
     {
@@ -393,16 +378,8 @@ public class SystemProxyIsolationTests
         return dict;
     }
 
-    private static async Task ReadExactAsync(Stream s, byte[] buf, CancellationToken ct)
-    {
-        int read = 0;
-        while (read < buf.Length)
-        {
-            int n = await s.ReadAsync(buf.AsMemory(read, buf.Length - read), ct);
-            if (n <= 0) throw new EndOfStreamException();
-            read += n;
-        }
-    }
+    private static Task ReadExactAsync(Stream s, byte[] buf, CancellationToken ct) =>
+        TestProcessHelper.ReadExactAsync(s, buf, ct);
 
     private sealed class ScopedEnvGuard : IDisposable
     {

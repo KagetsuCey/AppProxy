@@ -58,4 +58,19 @@ public class AppPathsTests
             }
         }
     }
+
+    [Theory]
+    [InlineData("CON", "_CON")]
+    [InlineData("nul", "_nul")]
+    [InlineData("COM1", "_COM1")]
+    [InlineData("LPT9", "_LPT9")]
+    [InlineData("con.txt", "_con.txt")]
+    [InlineData("AUX.profile", "_AUX.profile")]
+    [InlineData("Chrome", "Chrome")]
+    [InlineData("CONSOLE", "CONSOLE")]
+    [InlineData("MyApp_01", "MyApp_01")]
+    public void AppPaths_SanitizeDirectoryName_EscapesReservedWindowsNames(string input, string expected)
+    {
+        Assert.Equal(expected, AppPaths.SanitizeDirectoryName(input));
+    }
 }

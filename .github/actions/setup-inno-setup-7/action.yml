@@ -1,0 +1,154 @@
+name: Setup Inno Setup 7
+description: Locate or install Inno Setup 7 (ISCC.exe) on Windows runners and expose it to subsequent steps.
+
+inputs:
+  github-token:
+    description: Optional GitHub token used to authenticate API requests to jrsoftware/issrc.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  iscc-path:
+    description: Full path to the resolved Inno Setup 7 ISCC.exe compiler.
+    value: ${{ steps.install.outputs.iscc-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Locate or install Inno Setup 7
+      id: install
+      shell: pwsh
+      env:
+        IS_SETUP_TOKEN: ${{ inputs.github-token }}
+      run: |
+        $ErrorActionPreference = "Stop"
+
+        function Get-IsccMajorVersion {
+            param([string]$ExePath)
+            try {
+                $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath)
+                return [Math]::Max($vi.ProductMajorPart, $vi.FileMajorPart)
+            }
+            catch {
+                return 0
+            }
+        }
+
+        function Find-Iscc7 {
+            $candidates = @()
+            if (-not [string]::IsNullOrWhiteSpace($env:INNO_SETUP_ISCC)) {
+                $candidates += $env:INNO_SETUP_ISCC
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+                $candidates += (Join-Path $env:RUNNER_TEMP "InnoSetup7\ISCC.exe")
+            }
+            if ($env:ProgramFiles) {
+                $candidates += (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe")
+            }
+            if (${env:ProgramFiles(x86)}) {
+                $candidates += (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 7\ISCC.exe")
+            }
+            if ($env:LOCALAPPDATA) {
+                $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 7\ISCC.exe")
+            }
+
+            foreach ($regKey in @(
+                "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1",
+                "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1",
+                "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 7_is1"
+            )) {
+                if (Test-Path $regKey) {
+                    try {
+                        $installLoc = (Get-ItemProperty -Path $regKey -ErrorAction SilentlyContinue).InstallLocation
+                        if (-not [string]::IsNullOrWhiteSpace($installLoc)) {
+                            $candidates += (Join-Path $installLoc "ISCC.exe")
+                        }
+                    }
+                    catch {
+                    }
+                }
+            }
+
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+                $candidates += $cmd.Source
+            }
+
+            foreach ($candidate in $candidates) {
+                if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path $candidate)) {
+                    $resolved = (Resolve-Path $candidate).Path
+                    $major = Get-IsccMajorVersion -ExePath $resolved
+                    if ($major -ge 7) {
+                        return $resolved
+                    }
+                }
+            }
+
+            return $null
+        }
+
+        $iscc = Find-Iscc7
+        if (-not $iscc) {
+            $installedViaPrimary = $false
+            try {
+                Write-Host "Downloading latest Inno Setup 7 release from jrsoftware/issrc..."
+                $headers = @{
+                    "User-Agent" = "AppProxy-CI"
+                    "Accept"     = "application/vnd.github+json"
+                }
+                if (-not [string]::IsNullOrWhiteSpace($env:IS_SETUP_TOKEN)) {
+                    $headers["Authorization"] = "Bearer $($env:IS_SETUP_TOKEN)"
+                }
+
+                $release = Invoke-RestMethod -Uri "https://api.github.com/repos/jrsoftware/issrc/releases/latest" -Headers $headers -TimeoutSec 30
+                $asset = $release.assets | Where-Object { $_.name -match '^innosetup-7\..*-x64\.exe$' } | Select-Object -First 1
+                if (-not $asset) {
+                    $asset = $release.assets | Where-Object { $_.name -match '^innosetup-7\..*\.exe$' } | Select-Object -First 1
+                }
+                if (-not $asset) {
+                    throw "No Inno Setup 7 installer asset found in jrsoftware/issrc latest release ($($release.tag_name))."
+                }
+
+                $installerPath = Join-Path $env:RUNNER_TEMP $asset.name
+                $installDir = Join-Path $env:RUNNER_TEMP "InnoSetup7"
+                Write-Host "Fetching $($asset.name) from $($asset.browser_download_url)..."
+                Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installerPath -Headers @{ "User-Agent" = "AppProxy-CI" } -TimeoutSec 120
+
+                Write-Host "Installing Inno Setup 7 silently to $installDir..."
+                $proc = Start-Process -FilePath $installerPath `
+                    -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=$installDir") `
+                    -Wait -PassThru
+                if ($proc.ExitCode -ne 0) {
+                    throw "Inno Setup 7 installer exited with code $($proc.ExitCode)."
+                }
+                $installedViaPrimary = $true
+            }
+            catch {
+                Write-Warning "Primary Inno Setup 7 install from jrsoftware/issrc failed: $($_.Exception.Message)"
+            }
+
+            $iscc = Find-Iscc7
+            if (-not $iscc) {
+                if ($installedViaPrimary) {
+                    Write-Warning "Primary install completed but ISCC.exe (7+) was not located; trying winget fallback."
+                }
+                Write-Host "Attempting fallback installation via winget (JRSoftware.InnoSetup.7)..."
+                & winget install --id JRSoftware.InnoSetup.7 --exact --source winget --silent --accept-source-agreements --accept-package-agreements
+                if ($LASTEXITCODE -ne 0) {
+                    throw "winget install JRSoftware.InnoSetup.7 failed with exit code $LASTEXITCODE."
+                }
+                $iscc = Find-Iscc7
+            }
+        }
+
+        if (-not $iscc) {
+            throw "Failed to locate Inno Setup 7 (ISCC.exe) after installation attempts."
+        }
+
+        $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($iscc)
+        $isccDir = Split-Path -Path $iscc -Parent
+        "INNO_SETUP_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        $isccDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "iscc-path=$iscc" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+        Write-Host "Resolved Inno Setup 7 compiler: $iscc (v$($versionInfo.FileVersion))"

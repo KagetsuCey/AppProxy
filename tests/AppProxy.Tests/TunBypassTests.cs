@@ -195,4 +195,45 @@ public class TunBypassTests
 
         Assert.Equal(autoCandidates.Select(c => c.Id), failoverCandidates.Select(c => c.Id));
     }
+
+    [Theory]
+    [InlineData("Teredo Tunneling Pseudo-Interface", "Microsoft Teredo Tunneling Adapter", false)]
+    [InlineData("isatap.{1234}", "Microsoft ISATAP Adapter", false)]
+    [InlineData("6to4 Adapter", "Microsoft 6to4 Adapter", false)]
+    [InlineData("ip-https", "Microsoft IP-HTTPS Platform Adapter", false)]
+    [InlineData("wintun0", "WireGuard Tunnel", true)]
+    [InlineData("singbox_tun", "sing-tun Tunnel", true)]
+    public void PhysicalNetworkSelector_IsTunOrVpnAdapter_ExcludesWindowsTransitionTunnels(
+        string name, string description, bool expected)
+    {
+        Assert.Equal(expected, PhysicalNetworkSelector.IsTunOrVpnAdapter(
+            NetworkInterfaceType.Tunnel, name, description));
+    }
+
+    [Fact]
+    public async Task OutboundSocketConnector_ConnectAsync_ThrowsOperationCanceledImmediately()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            OutboundSocketConnector.ConnectAsync("127.0.0.1", 80, IPAddress.Loopback, bypassGlobalTun: true, preferredInterface: null, cts.Token));
+    }
+
+    [Fact]
+    public void PhysicalDnsResolver_BuildDnsQueryPacket_EncodesIdnAndRejectsEmptyLabels()
+    {
+        byte[] idnPacket = PhysicalDnsResolver.BuildDnsQueryPacket("例え.jp", 1, 0x1234);
+        Assert.True(idnPacket.Length > 12);
+        Assert.Contains("xn--", Encoding.ASCII.GetString(idnPacket), StringComparison.OrdinalIgnoreCase);
+
+        Assert.Throws<ArgumentException>(() => PhysicalDnsResolver.BuildDnsQueryPacket("a..b.com", 1, 0x1234));
+
+        byte[] goodChunk = Encoding.ASCII.GetBytes("5\r\nhello\r\n0\r\n\r\n");
+        Assert.Equal("hello", Encoding.ASCII.GetString(PhysicalDnsResolver.DecodeChunkedBody(goodChunk)));
+        byte[] badCrlf = Encoding.ASCII.GetBytes("5\r\nhelloXX");
+        Assert.Equal("hello", Encoding.ASCII.GetString(PhysicalDnsResolver.DecodeChunkedBody(badCrlf)));
+        byte[] twoChunksBadFirstCrlf = Encoding.ASCII.GetBytes("5\r\nhelloXX3\r\nbye\r\n0\r\n\r\n");
+        Assert.Equal("hello", Encoding.ASCII.GetString(PhysicalDnsResolver.DecodeChunkedBody(twoChunksBadFirstCrlf)));
+    }
 }

@@ -9,22 +9,16 @@ Windows Fluent WPF application-level proxy injection launcher. When launching an
 
 ## Key Features
 
-- **Independent Background Bridge & Lifecycle Reclamation**: Each session runs in a windowless `AppProxy.Bridge.exe` detached from the UI process tree (`AppProxy.Core` and `AppProxy.Bridge` have zero WPF dependencies). Closing the UI does not interrupt active proxies, and reopening the UI hot-reconnects automatically. A Windows Job Object with IOCP tracks the target process tree and cleanly terminates orphaned helper processes after the main process exits.
-- **Dual-Architecture Injection & Child Process Inheritance (`x86` / `x64`)**: Uses `IsWow64Process2` to detect the exact target architecture, injects via ACG/CFG-compatible Early-Bird User APC (`QueueUserAPC(LoadLibraryW)`), and hooks `CreateProcess*` / `ResumeThread` / `LoadLibrary*` for automatic inheritance across same-architecture and cross-architecture child processes.
-- **System Proxy Isolation & Global TUN Bypass (Enabled by Default)**:
-  - `IgnoreSystemProxy`: Four-layer interception (environment variable clearing, `kernelbase` registry hooks, WinINet hooks, and WinHTTP hooks) isolates the target app from host system proxy settings.
-  - `BypassGlobalTun`: Filters out virtual adapters such as `Wintun` / `sing-tun` / `Clash` / `TAP-Windows` and Windows transition tunnels, binds outbound sockets to the physical interface via `IP_UNICAST_IF` / `IPV6_UNICAST_IF`, resolves public proxy hostnames over physical DoH on IP:443, and supports automatic failover on network adapter changes.
-- **Winsock TCP/UDP & Fake-IP DNS**:
-  - Hooks `connect`, `WSAConnect*`, `ConnectEx`, `sendto`, `WSASendTo`, `WSASendMsg`, `recvfrom`, `WSARecvFrom`, and `WSARecvMsg`, supporting blocking, non-blocking, and IOCP socket models.
-  - Hooks `getaddrinfo`, `GetAddrInfoW`, `GetAddrInfoExW` (via `FakeAddrInfoExNode` covering `ADDRINFOEXW` through `ADDRINFOEX7` for `webio.dll` / WinHTTP compatibility), and `gethostbyname`. Allocates local Fake-IP addresses (`198.18.0.0/15` / `fd98:0018::/96`) and resolves real domains remotely in the bridge layer.
-- **Security Hardening**: UI launches the bridge over `--launch-stdin` anonymous pipes (credentials never appear on the command line); child processes use `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` handle allowlisting; `AppProxy_Ui_<pid>` enforces current-user ACLs; `AppProxy_Log_<pid>` stays writable for sandboxed children while enforcing line length limits (16 KB), rate limiting, and PID / parent-PID / creation-time / server-PID verification; SSRF checks defend against DNS rebinding and hop-by-hop redirects; Xray downloads verify `.dgst` SHA-256 digests; config reads/writes use a cross-process named `Mutex` with automatic `.corrupt` backup; shared memory layout is generated from `src/protocol/shared_layout.json` and validated via `LayoutHash`; fine-grained `ProxySecurityPolicyAdvisor` presets warn on plaintext or insecure TLS nodes.
+- **Independent Background Bridge**: Each session runs in a windowless `AppProxy.Bridge.exe` (`AppProxy.Core` and `AppProxy.Bridge` have zero WPF dependencies). Closing the UI leaves active proxies running, reopening hot-reconnects, and a Job Object + IOCP cleans up orphaned child processes on exit.
+- **Dual-Architecture Injection & Child Inheritance (`x86` / `x64`)**: Detects target bitness via `IsWow64Process2`, injects via ACG/CFG-compatible Early-Bird User APC, and propagates automatically across same- and cross-architecture child processes.
+- **System Proxy Isolation & Global TUN Bypass (On by Default)**: Four-layer proxy isolation (env vars, registry, WinINet, WinHTTP); excludes `Wintun` / `sing-tun` / `Clash` virtual adapters, binds outbound sockets with `IP_UNICAST_IF` / `IPV6_UNICAST_IF`, and resolves domain proxy hosts via physical DoH.
+- **Winsock TCP/UDP & Fake-IP DNS**: Hooks `connect` / `WSAConnect*` / `ConnectEx` / `sendto` / `WSASend*` / `recvfrom` / `WSARecvFrom` and `getaddrinfo` / `GetAddrInfoW` / `GetAddrInfoExW` (`webio.dll` / WinHTTP compatible), allocating Fake-IP ranges (`198.18.0.0/15` / `fd98:0018::/96`) resolved remotely by the bridge.
+- **Security Hardening**: `--launch-stdin` and `xray -c stdin:` in-memory config piping, handle allowlisting, pipe ACLs & rate limits, `.dgst` SHA-256 verification, cross-process config mutex, and shared memory `LayoutHash` checks (see the [Security and Privacy Guide](docs/SECURITY_GUIDE.md)).
 - **WPF Fluent UI & Portable Storage**:
-  - **Internationalization (i18n)**: Live **Simplified Chinese / English / Follow System (Auto)** switching without restart (compile-time XAML `ResourceDictionary` + `AppLocalization`, zero extra satellite language directories), covering all 4 main pages, all 7 dialogs, model badges / auto-grouping, Core validation and diagnostics, `AppProxy.Bridge` shortcut/launch messages, and exit IP query language (`ip-api` `lang=en` / `zh-CN`).
-  - **App Management**: Drag-and-drop `.exe` / `.lnk`, card and compact views with UI virtualization, pin/filter/sort, double-click quick edit, max instance limit, **mandatory multi-account isolated browser profiles with dedicated proxy binding** (Chromium and Firefox families), UI-free desktop shortcuts, and unified right-click / dropdown action menus (`⋯ Actions ▾`).
-  - **Proxy Nodes**: Subscription link import and management (supports Base64 subscription lists, Shadowrocket/GHelper Base64 URI bodies, `Subscription-Userinfo` traffic/expiry parsing, and incremental sync), single-URI quick fill and batch import/two-column export (`socks5://`, `http(s)://`, `vless://`, `trojan://`, `vmess://`, `ss://`, `host:port:user:pass`, JSON), node grouping with 6 auto-grouping strategies, card/compact views and collapsible summary, double-click quick edit, latency testing, exit IP inspection, UDP/XUDP capability probing (DNS + dual STUN + QUIC 443), and batch probing progress bar with one-click cancel.
-  - **Optional Managed `xray-core`**: Exposes only native `SOCKS5 / HTTP / HTTPS` until configured; in **Settings**, choose a local `xray.exe` or download one directly/via proxy into `data\cores\xray.exe`. At runtime, configuration is piped via `xray.exe run -c stdin:`, bound to a Kill-on-Close Job Object, and chained through `dialerProxy` to `PhysicalDirectSocksProxy` to preserve global TUN bypass.
-  - **Real-Time Monitor**: Active connections and event log tabs with filtering (no horizontal scrolling at default window width; hover to inspect Fake-IP), pause/resume refresh, dedicated empty filter states, row context menu copy / filter-by-process, and UI-thread FIFO batch flushing.
-  - **UX & Portable Storage**: Remembers window position/size/maximized state (with multi-monitor bounds clipping), resizable high-DPI dialogs, semantic status bar colors with quick `EN`/`中文` toggle, `Ctrl+F` search focus / `Esc` clear filter or exit multi-select; all user data lives under the app-relative `data\` directory (`config.json`, `profiles\`, `cores\`, `logs\`).
+  - **i18n**: Live Simplified Chinese / English / Follow System switching without restart (zero extra satellite language folders).
+  - **Apps & Multi-Account Browsers**: Drag-and-drop `.exe` / `.lnk`, card/compact virtualized views, pin/filter/sort, max instance limits, mandatory multi-account browser isolation, and UI-free desktop shortcuts.
+  - **Proxies & Managed `xray-core`**: Subscription import/sync, batch import/export, grouping with 6 auto-group strategies, latency/exit-IP/UDP probing with progress and cancel; optional `xray.exe` configuration/download unlocks `VLESS` / `Trojan` / `VMess` / `Shadowsocks`.
+  - **Monitor & Portable Data**: Active connection and event log filtering, pause refresh, context-menu copy / filter-by-process, window bounds persistence; all user data lives under app-relative `data\`.
 
 ## Directory Structure
 
@@ -41,6 +35,7 @@ AppProxy.sln
 │   ├── AppProxy.Bridge/          # Independent background bridge process
 │   └── AppProxy.UI/              # .NET 10 WPF-UI desktop app (4 PageViews + Themes/Strings.{zh-CN,en-US}.xaml + modular MainViewModel.*.cs)
 ├── docs/SECURITY_GUIDE.md        # Security and privacy guide
+├── .github/workflows/            # GitHub Actions CI & automated release workflows
 ├── installer/AppProxy.iss        # Inno Setup 7 installer script
 ├── tests/AppProxy.Tests/         # xUnit unit, ABI contract, and UI/integration regression tests
 └── scripts/                      # generate_shared_layout.ps1 / build.bat / package.bat / package.ps1
@@ -51,10 +46,7 @@ AppProxy.sln
 > For leak prevention and privacy hardening, see the [Security and Privacy Guide](docs/SECURITY_GUIDE.md).
 
 1. **Configure Proxy Nodes**: In **Proxies**, add a node manually, paste a single URI to quick-fill, import a subscription, or batch import. To use `vless://`, `trojan://`, `vmess://`, or `ss://`, first configure or download `xray.exe` under **Settings → Managed Xray-core**.
-2. **Add Apps & Security Presets**: Drag and drop `.exe` or `.lnk` files into the app list and assign a proxy node. `ProxySecurityPolicyAdvisor` automatically recommends privacy switches by protocol:
-   - Encrypted `VLESS` / `Trojan` / `VMess`, `Shadowsocks` with `UoT` enabled, and loopback `SOCKS5` enable Fake-IP and UDP forwarding.
-   - Plaintext Xray nodes (`VLESS`/`Trojan` `security=none`, `VMess` `security=none` + `cipher=none|zero`, `Shadowsocks` `none`/`plain`), TLS nodes with `AllowInsecure` enabled, public plaintext `SOCKS5`, `HTTP(S)`, and newly added browsers display `Warning` presets with Fake-IP enabled and public UDP strictly blocked.
-   - Editing an existing app preserves your custom toggle choices.
+2. **Add Apps & Security Presets**: Drag and drop `.exe` or `.lnk` files into the app list and assign a proxy node. `ProxySecurityPolicyAdvisor` automatically recommends privacy switches by encryption and UDP capability (warning on plaintext or `AllowInsecure` nodes while preserving custom toggles when editing existing apps); see the full matrix in the [Security and Privacy Guide](docs/SECURITY_GUIDE.md).
 3. **Key Options**:
    - `IgnoreSystemProxy` (recommended on): Ignores system proxy settings and environment variables such as `HTTP_PROXY`.
    - `RemoteDns` (recommended on): Uses Fake-IP to prevent local DNS leaks.
@@ -94,6 +86,11 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.3.0
 ```
 
+### GitHub Actions CI & Automated Releases
+
+- **CI (`.github/workflows/ci.yml`)**: Runs on `push` / `pull_request` to `main` and manual `workflow_dispatch`. Verifies the Shared Layout ABI, builds native `x86/x64` binaries, runs the full test suite, packages both the framework-dependent single-file portable ZIP and Inno Setup 7 installer (`-RequireInstaller`), checks SHA-256 checksums, and uploads build artifacts (14-day retention).
+- **Release (`.github/workflows/release.yml`)**: Triggered by pushing a `vX.Y.Z` (or pre-release `vX.Y.Z-*`) tag. Automatically builds, tests, packages, verifies SHA-256 checksums, and creates or updates the GitHub Release with `setup.exe`, `portable.zip`, and `SHA256SUMS.txt`. Also supports manual `workflow_dispatch` runs (with optional version override, package-only mode, Draft, and Pre-release flags).
+
 ## Maintenance Conventions (Architecture & Invariants)
 
 1. **Zero WPF Coupling**: `AppProxy.Core` and `AppProxy.Bridge` must never enable `<UseWPF>true</UseWPF>`; PE architecture detection always reuses `PeArchitectureDetector`.
@@ -101,7 +98,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.3.0
 3. **Shared Memory Single Source of Truth & DNS Superset**: After editing `src/protocol/shared_layout.json`, run `scripts/generate_shared_layout.ps1` and rebuild both architectures; never hand-edit `.g.h` / `.g.cs`. Keep `FakeAddrInfoExNode` in `HookedGetAddrInfoExW`.
 4. **Pipe ACLs & Thread Safety**: Keep current-user ACLs on `AppProxy_Ui_<pid>`; **never** tighten `AppProxy_Log_<pid>` ACLs or sandboxed low-integrity child processes will be blocked. Flush `_pendingConnectionOps` only on the UI thread in `MainViewModel.Monitor`.
 5. **Lean Packaging Invariants**: `Directory.Build.props` sets `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>`; enable `--self-contained false -p:PublishSingleFile=true` only inside `scripts\package.ps1`, never in `.csproj`. Back up `artifacts\package\AppProxy\data\` before packaging.
-6. **Regression Test Baseline**: `dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` currently runs **324** tests (including `ProxySecurityPolicyTests`, `UiUxOptimizationsTests`, `LocalizationTests`, `ProxySubscriptionTests`, `XrayProtocolsTests`, `XrayCoreTests`, `SecurityHardeningTests`, `ArchitectureGuardTests`, `SharedLayoutAbiTests`, `SystemProxyIsolationTests`, `TunBypassTests`, `Socks5UdpProxyTests`, `ProxyUdpTesterTests`, `ItemActionMenuTests`, and more); run `scripts\build.bat` for full native + managed verification.
+6. **Regression Test Baseline**: Run `dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` for managed/integration coverage (security policies, i18n, subscriptions & Xray protocols, shared memory ABI, system proxy isolation, TUN bypass, UDP, and UI regressions); run `scripts\build.bat` for full native + managed verification.
 
 ## UDP / QUIC & Injection Boundaries
 

@@ -4,10 +4,15 @@ param(
     [switch]$SkipNative,
     [switch]$SkipTests,
     [switch]$PortableOnly,
+    [switch]$RequireInstaller,
     [string]$IsccPath = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($PortableOnly -and $RequireInstaller) {
+    throw "Cannot specify both -PortableOnly and -RequireInstaller."
+}
 
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $Root
@@ -199,8 +204,20 @@ else {
 # 2. Run Automated Tests
 if (-not $SkipTests) {
     Write-Host "`n[2/6] Running Automated Tests (Release)..." -ForegroundColor Yellow
-    & dotnet test "tests\AppProxy.Tests\AppProxy.Tests.csproj" -c Release
-    if ($LASTEXITCODE -ne 0) { throw "dotnet test failed." }
+    $prevExpectedVersion = $env:APPPROXY_EXPECTED_VERSION
+    $env:APPPROXY_EXPECTED_VERSION = $AppVersion
+    try {
+        & dotnet test "tests\AppProxy.Tests\AppProxy.Tests.csproj" -c Release
+        if ($LASTEXITCODE -ne 0) { throw "dotnet test failed." }
+    }
+    finally {
+        if ($null -eq $prevExpectedVersion) {
+            Remove-Item Env:APPPROXY_EXPECTED_VERSION -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:APPPROXY_EXPECTED_VERSION = $prevExpectedVersion
+        }
+    }
 }
 else {
     Write-Host "`n[2/6] Skipping tests (-SkipTests)." -ForegroundColor DarkGray
@@ -365,6 +382,9 @@ if (-not $PortableOnly) {
     $issPath = Join-Path $Root "installer\AppProxy.iss"
 
     if (-not $resolvedIscc) {
+        if ($RequireInstaller) {
+            throw "ISCC.exe (Inno Setup 7) not found and -RequireInstaller was specified."
+        }
         Write-Warning "ISCC.exe (Inno Setup 7) not found. Portable ZIP succeeded, but installer .exe was skipped."
         Write-Host "To build the installer, install Inno Setup 7 via one of:" -ForegroundColor Cyan
         Write-Host "  winget install --id JRSoftware.InnoSetup.7 -e -s winget" -ForegroundColor White

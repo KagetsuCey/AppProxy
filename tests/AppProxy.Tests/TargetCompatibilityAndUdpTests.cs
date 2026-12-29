@@ -12,10 +12,9 @@ namespace AppProxy.Tests;
 [Collection("NativeHostBridge")]
 public class TargetCompatibilityAndUdpTests
 {
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
-    private static string ResolveRepoRoot() =>
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+    private static string ResolveRepoRoot() => TestProcessHelper.ResolveRepoRoot();
 
     [Theory]
     [InlineData(@"C:\Program Files\WindowsApps\ExampleApp_1.0.0_x64__abc\Example.exe")]

@@ -88,6 +88,57 @@ public class BridgeLifecycleTests
     }
 
     [Fact]
+    public void BridgeLaunchRequest_EscapeArgForQuotes_And_BuildEffectiveArguments_SanitizeInput()
+    {
+        Assert.Equal(@"C:\dir\\", BridgeLaunchRequest.EscapeArgForQuotes(@"C:\dir\"));
+        Assert.Equal(@"C:\a b\profile", BridgeLaunchRequest.EscapeArgForQuotes("C:\\a\" b\\profile\r\n\0"));
+
+        var chromeReq = new BridgeLaunchRequest
+        {
+            AppName = "Chrome",
+            ExePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            Arguments = "--no-first-run",
+            ProfileDirOverride = "C:\\profiles\\bad\"dir\r\n\\"
+        };
+
+        string effectiveChromeArgs = chromeReq.BuildEffectiveArguments(Path.GetTempPath());
+        Assert.Equal("--no-first-run --user-data-dir=\"C:\\profiles\\baddir\\\\\"", effectiveChromeArgs);
+
+        var firefoxReq = new BridgeLaunchRequest
+        {
+            AppName = "Firefox",
+            ExePath = @"C:\Program Files\Mozilla Firefox\firefox.exe",
+            ProfileDirOverride = @"C:\profiles\ff\"
+        };
+
+        string effectiveFfArgs = firefoxReq.BuildEffectiveArguments(Path.GetTempPath());
+        Assert.Equal("-profile \"C:\\profiles\\ff\\\\\" -no-remote", effectiveFfArgs);
+    }
+
+    [Fact]
+    public void BridgeIpcProtocol_UserDataDirFlagCheck_DoesNotTriggerOnSubstring()
+    {
+        var reqWithSubstring = new BridgeLaunchRequest
+        {
+            AppName = "Chrome",
+            ExePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            Arguments = "--foo=bar--user-data-dir",
+            ProfileDirOverride = @"C:\profiles\isolated"
+        };
+        string args = reqWithSubstring.BuildEffectiveArguments(Path.GetTempPath());
+        Assert.Contains("--user-data-dir=\"C:\\profiles\\isolated\"", args);
+
+        var reqWithRealFlag = new BridgeLaunchRequest
+        {
+            AppName = "Chrome",
+            ExePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            Arguments = "--user-data-dir=C:\\custom",
+            ProfileDirOverride = @"C:\profiles\isolated"
+        };
+        Assert.Equal("--user-data-dir=C:\\custom", reqWithRealFlag.BuildEffectiveArguments(Path.GetTempPath()));
+    }
+
+    [Fact]
     public async Task JobObjectTracker_SignalsAllProcessesExited_WhenTrackedChildExits()
     {
         using var tracker = new JobObjectTracker();
@@ -346,7 +397,7 @@ public class BridgeLifecycleTests
         }
     }
 
-    private const string Csc64Path = @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    private const string Csc64Path = TestProcessHelper.Csc64Path;
 
     [Fact]
     public async Task JobObjectTracker_OrphanBackgroundChild_CleansUpOrphansAndCompletesAfterTargetExits()
@@ -1332,114 +1383,24 @@ public class BridgeLifecycleTests
         }
         """;
 
-    private static void CompileTestExe(string csPath, string outExePath, string target, string[]? extraRefs = null)
-    {
-        string refsArg = extraRefs is { Length: > 0 }
-            ? " " + string.Join(" ", extraRefs.Select(r => $"/r:{r}"))
-            : string.Empty;
+    private static void CompileTestExe(string csPath, string outExePath, string target, string[]? extraRefs = null) =>
+        TestProcessHelper.CompileCSharpExe(csPath, outExePath, target: target, platform: "x64", extraRefs: extraRefs);
 
-        using var proc = Process.Start(new ProcessStartInfo
-        {
-            FileName = Csc64Path,
-            Arguments = $"/nologo /platform:x64 /optimize+ /target:{target}{refsArg} /out:\"{outExePath}\" \"{csPath}\"",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        });
-        Assert.NotNull(proc);
-        string stdout = proc!.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        Assert.True(proc.WaitForExit(15000), "csc.exe timed out");
-        Assert.True(proc.ExitCode == 0, $"csc.exe failed ({proc.ExitCode}): {stdout}\n{stderr}");
-    }
+    private static Task WaitForFileAsync(string path, TimeSpan timeout) =>
+        TestProcessHelper.WaitForFileAsync(path, timeout);
 
-    private static async Task WaitForFileAsync(string path, TimeSpan timeout)
-    {
-        DateTime deadline = DateTime.UtcNow + timeout;
-        while (!File.Exists(path) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(30);
-        }
-        Assert.True(File.Exists(path), $"Timed out waiting for marker file {path}");
-    }
+    private static string? FindBuiltBridgeExePath() =>
+        TestProcessHelper.FindBuiltBridgeExePath();
 
-    private static string? FindBuiltBridgeExePath()
-    {
-        string local = Path.Combine(AppContext.BaseDirectory, "AppProxy.Bridge.exe");
-        if (File.Exists(local)) return local;
+    private static bool IsProcessAlive(int pid) =>
+        TestProcessHelper.IsProcessAlive(pid);
 
-        string tfm = Path.GetFileName(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            string releaseCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Release", tfm, "AppProxy.Bridge.exe");
-            if (File.Exists(releaseCandidate)) return releaseCandidate;
+    private static void KillPidSafe(int pid) =>
+        TestProcessHelper.KillPidSafe(pid);
 
-            string debugCandidate = Path.Combine(dir.FullName, "src", "AppProxy.UI", "bin", "Debug", tfm, "AppProxy.Bridge.exe");
-            if (File.Exists(debugCandidate)) return debugCandidate;
+    private static void KillProcessTreeSafe(Process proc) =>
+        TestProcessHelper.KillProcessTreeSafe(proc);
 
-            dir = dir.Parent;
-        }
-
-        return null;
-    }
-
-    private static bool IsProcessAlive(int pid)
-    {
-        try
-        {
-            using var proc = Process.GetProcessById(pid);
-            return !proc.HasExited;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static void KillPidSafe(int pid)
-    {
-        try
-        {
-            using var proc = Process.GetProcessById(pid);
-            KillProcessTreeSafe(proc);
-        }
-        catch
-        {
-        }
-    }
-
-    private static void KillProcessTreeSafe(Process proc)
-    {
-        try
-        {
-            if (!proc.HasExited)
-            {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(3000);
-            }
-        }
-        catch
-        {
-        }
-        finally
-        {
-            proc.Dispose();
-        }
-    }
-
-    private static void DeleteDirSafe(string dir)
-    {
-        try
-        {
-            if (Directory.Exists(dir))
-            {
-                Directory.Delete(dir, recursive: true);
-            }
-        }
-        catch
-        {
-        }
-    }
+    private static void DeleteDirSafe(string dir) =>
+        TestProcessHelper.DeleteDirSafe(dir);
 }

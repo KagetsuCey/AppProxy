@@ -371,26 +371,11 @@ public class ProxyGroupingTests
     private static ProxyProfile NewProxy(string name, string group = "", string host = "node.example.com") =>
         new() { Name = name, GroupName = group, Host = host, Port = 1080 };
 
-    private static void WithConfig(Action<ConfigService> action)
-    {
-        DirectoryInfo directory = Directory.CreateTempSubdirectory("AppProxyGroupingTests_");
-        try
-        {
-            action(new ConfigService(Path.Combine(directory.FullName, "config.json")));
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
+    private static void WithConfig(Action<ConfigService> action) =>
+        WpfTestHost.WithTempConfig(action, prefix: "AppProxyGroupingTests_");
 
     private static Task WithViewModel(Action<MainViewModel, ConfigService> action) =>
-        WpfTestHost.RunAsync(() => WithConfig(service =>
-        {
-            service.Save(new AppConfig());
-            using var vm = new MainViewModel(service);
-            action(vm, service);
-        }));
+        WpfTestHost.WithViewModelAsync(action, seedEmptyConfig: true, prefix: "AppProxyGroupingTests_");
 
     private static Rect Bounds(FrameworkElement element, FrameworkElement ancestor) =>
         element.TransformToAncestor(ancestor).TransformBounds(new Rect(element.RenderSize));
@@ -414,13 +399,6 @@ public class ProxyGroupingTests
         }
     }
 
-    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
-            yield return child;
-            foreach (DependencyObject descendant in VisualDescendants(child)) yield return descendant;
-        }
-    }
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent) =>
+        WpfTestHost.Descendants(parent);
 }

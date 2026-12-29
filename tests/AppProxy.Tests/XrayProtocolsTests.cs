@@ -317,4 +317,47 @@ public class XrayProtocolsTests
         Name = ss2022 ? "SS2022 Node" : "SS Node", Protocol = ProxyProtocol.Shadowsocks, Host = "ss.example.com", Port = 8388,
         Shadowsocks = new ShadowsocksSettings { Method = ss2022 ? "2022-blake3-aes-128-gcm" : "aes-256-gcm", Password = ss2022 ? Ss2022Key : "ae-pass", Uot = uot, UotVersion = 2 }
     };
+
+    [Fact]
+    public void ValidateXraySettings_SeparatesValidAndInvalidNodesForBatchPreValidation()
+    {
+        var validVless = new ProxyProfile
+        {
+            Name = "ValidVLESS",
+            Protocol = ProxyProtocol.Vless,
+            Host = "vl.example.com",
+            Port = 443,
+            Vless = new VlessSettings
+            {
+                Uuid = TestUuid,
+                Network = "tcp",
+                Security = "tls",
+                Sni = "vl.example.com"
+            }
+        };
+
+        var invalidVless = new ProxyProfile
+        {
+            Name = "InvalidVLESS",
+            Protocol = ProxyProtocol.Vless,
+            Host = "bad.example.com",
+            Port = 443,
+            Vless = null
+        };
+
+        var invalidSs = new ProxyProfile
+        {
+            Name = "InvalidSS",
+            Protocol = ProxyProtocol.Shadowsocks,
+            Host = "ss.example.com",
+            Port = 8388,
+            Shadowsocks = null
+        };
+
+        var batch = new[] { validVless, invalidVless, invalidSs };
+        var filtered = batch.Where(p => p.RequiresXrayCore && p.ValidateXraySettings(out _)).ToList();
+
+        Assert.Single(filtered);
+        Assert.Same(validVless, filtered[0]);
+    }
 }

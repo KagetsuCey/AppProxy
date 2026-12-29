@@ -9,22 +9,16 @@ Windows Fluent WPF 应用级代理注入启动工具。启动应用时拉起独�
 
 ## 核心特性
 
-- **独立后台桥接与生命周期回收**：每个会话运行独立的无窗口 `AppProxy.Bridge.exe`（脱离 UI 进程树，`AppProxy.Core` / `AppProxy.Bridge` 零 WPF 依赖）。关闭 UI 不会中断代理，重开 UI 自动热重连。通过 Windows Job Object + IOCP 绑定目标进程树，主进程退出后自动清理孤儿辅助进程并优雅退出。
-- **双架构注入与子进程继承 (`x86` / `x64`)**：使用 `IsWow64Process2` 识别实际位数，Early-Bird User APC (`QueueUserAPC(LoadLibraryW)`) 注入兼容 ACG/CFG，并 Hook `CreateProcess*` / `ResumeThread` / `LoadLibrary*` 实现同构与跨架构子进程自动继承。
-- **系统代理隔离与全局 TUN 绕过（默认开启）**：
-  - `IgnoreSystemProxy`：四层拦截（环境变量清除、`kernelbase` 注册表 Hook、WinINet Hook、WinHTTP Hook），隔离本机系统代理干扰。
-  - `BypassGlobalTun`：过滤 `Wintun` / `sing-tun` / `Clash` / `TAP-Windows` 等虚拟网卡，通过 `IP_UNICAST_IF` / `IPV6_UNICAST_IF` 绑定物理出口网卡，公网域名节点走物理网卡 DoH over IP:443 并支持网卡切换自动故障转移。
-- **Winsock TCP/UDP 与 Fake-IP DNS**：
-  - Hook `connect`、`WSAConnect*`、`ConnectEx`、`sendto`、`WSASendTo`、`WSASendMsg`、`recvfrom`、`WSARecvFrom` 等接口，兼容阻塞/非阻塞/IOCP 模型。
-  - Hook `getaddrinfo`、`GetAddrInfoW`、`GetAddrInfoExW`（通过 `FakeAddrInfoExNode` 覆盖 `ADDRINFOEXW` ~ `ADDRINFOEX7`，兼容 `webio.dll` / WinHTTP）、`gethostbyname`。本地分配 Fake-IP（`198.18.0.0/15` / `fd98:0018::/96`），桥接层还原域名远端解析。
-- **安全加固**：UI 启动桥接采用 `--launch-stdin` 匿名管道（凭据不进命令行）；子进程使用 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 句柄白名单；`AppProxy_Ui_<pid>` 限制当前用户 ACL，`AppProxy_Log_<pid>` 保留沙盒可写并限流/限长（16 KB）/校验父子 PID；Xray 下载校验 `.dgst` SHA-256；配置读写受跨进程命名 `Mutex` 保护并自动备份损坏 JSON；共享内存布局由 `src/protocol/shared_layout.json` 单一真相源生成并校验 `LayoutHash`。
+- **独立后台桥接**：每个会话运行无窗口 `AppProxy.Bridge.exe`（`AppProxy.Core` / `AppProxy.Bridge` 零 WPF 依赖），关闭 UI 不中断代理，重开自动热重连，并通过 Job Object + IOCP 在主进程退出后自动回收孤儿进程。
+- **双架构注入与子进程继承 (`x86` / `x64`)**：基于 `IsWow64Process2` 与 Early-Bird User APC 注入（兼容 ACG/CFG），自动继承同构与跨架构子进程。
+- **系统代理隔离与全局 TUN 绕过（默认开启）**：四层系统代理隔离（环境变量、注册表、WinINet、WinHTTP）；自动排除 `Wintun` / `sing-tun` / `Clash` 等虚拟网卡，通过 `IP_UNICAST_IF` / `IPV6_UNICAST_IF` 绑定物理出口并使用物理网卡 DoH 解析。
+- **Winsock TCP/UDP 与 Fake-IP DNS**：拦截 `connect` / `WSAConnect*` / `ConnectEx` / `sendto` / `WSASend*` / `recvfrom` / `WSARecvFrom` 及 `getaddrinfo` / `GetAddrInfoW` / `GetAddrInfoExW`（兼容 `webio.dll` / WinHTTP），本地分配 Fake-IP（`198.18.0.0/15` / `fd98:0018::/96`）并由桥接层远端解析。
+- **安全加固**：`--launch-stdin` 与 `xray -c stdin:` 内存传参、句柄白名单、管道 ACL 与限流校验、下载 `.dgst` SHA-256 校验、跨进程配置锁与共享内存 `LayoutHash` 校验（详情见 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)）。
 - **WPF Fluent UI 与便携存储**：
-  - **国际化（i18n）**：支持**简体中文 / English / 跟随系统（Auto）**实时无重启切换（基于编译期 XAML `ResourceDictionary` + `AppLocalization`，不生成额外卫星语言目录），完整覆盖 4 个主页面、全部 7 个弹窗、模型徽章/自动分组、Core 校验与诊断、`AppProxy.Bridge` 快捷方式/启动提示及出口 IP 查询语言（`ip-api` `lang=en`/`zh-CN`）。
-  - **应用管理**：支持拖放 `.exe` / `.lnk`、卡片/紧凑双视图与 UI 虚拟化、置顶/筛选/排序、双击快速编辑、最大实例数上限、**浏览器强制多账户独立 Profile 与专属代理绑定**（Chromium 系与 Firefox 系）、免 UI 桌面快捷方式、右键/下拉操作菜单（`⋯ 操作 ▾`）。
-  - **代理节点**：支持订阅链接导入与管理（兼容 Base64 订阅列表、Shadowrocket/GHelper Base64 体 URI、`Subscription-Userinfo` 流量/到期解析与增量更新）、单链接快填与批量导入/双栏导出（`socks5://`、`http(s)://`、`vless://`、`trojan://`、`vmess://`、`ss://`、`host:port:user:pass`、JSON）、节点分组与 6 种自动分组策略、卡片/紧凑双视图与概览折叠、双击快速编辑、延迟测速、落地出口 IP 检测、UDP/XUDP 能力检测（DNS + 双 STUN + QUIC 443）及批量检测进度条与一键取消。
-  - **可选托管 `xray-core`**：未配置时仅开放原生 `SOCKS5 / HTTP / HTTPS`；在「系统设置」可指定本地 `xray.exe` 或经直连/代理一键下载至 `data\cores\xray.exe`。运行时通过 `xray.exe run -c stdin:` 内存管道传递配置，绑定 Kill-on-Close Job Object，并通过 `dialerProxy` 链入 `PhysicalDirectSocksProxy` 继承全局 TUN 绕过。
-  - **实时监控**：活跃连接与事件日志双标签页筛选（默认窗宽免横向滚动，悬停查看 Fake-IP）、暂停/继续刷新、独立筛选空状态与行右键复制/按进程过滤，UI 线程 FIFO 批量刷盘。
-  - **交互与便携存储**：支持窗口位置/大小/最大化状态记忆（含多屏边界裁剪）、可缩放高 DPI 弹窗、状态栏语义色与 `EN`/`中文` 快捷切换、`Ctrl+F` 聚焦搜索 / `Esc` 清空筛选或退出多选；所有用户数据统一存于程序根目录相对 `data\`（`config.json`、`profiles\`、`cores\`、`logs\`）。
+  - **多语言（i18n）**：支持简体中文 / English / 跟随系统实时切换（零额外卫星语言目录）。
+  - **应用与多账户浏览器**：拖放 `.exe` / `.lnk`、卡片/紧凑双视图与虚拟化、置顶/筛选/排序、最大实例上限、浏览器强制多账户隔离与免 UI 桌面快捷方式。
+  - **代理节点与托管 `xray-core`**：订阅导入/同步、批量导入导出、分组与 6 策略自动分组、延迟/出口 IP/UDP 能力检测与进度取消；可选配置或下载 `xray.exe` 以解锁 `VLESS` / `Trojan` / `VMess` / `Shadowsocks`。
+  - **实时监控与便携目录**：活跃连接与事件日志双视图筛选、暂停刷新、右键复制/按进程过滤、窗口状态记忆；全部用户数据存于程序相对 `data\`。
 
 ## 目录结构
 
@@ -41,6 +35,7 @@ AppProxy.sln
 │   ├── AppProxy.Bridge/          # 独立后台桥接进程
 │   └── AppProxy.UI/              # .NET 10 WPF-UI 桌面端（4 个 PageView + Themes/Strings.{zh-CN,en-US}.xaml + 模块化 MainViewModel.*.cs）
 ├── docs/SECURITY_GUIDE.md        # 安全与隐私使用指南
+├── .github/workflows/            # GitHub Actions 自动构建、测试与发版工作流
 ├── installer/AppProxy.iss        # Inno Setup 7 安装脚本
 ├── tests/AppProxy.Tests/         # xUnit 单元测试、ABI 契约与 UI/集成回归测试
 └── scripts/                      # generate_shared_layout.ps1 / build.bat / package.bat / package.ps1
@@ -51,7 +46,7 @@ AppProxy.sln
 > 安全防泄露与高隐私配置请参阅 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)。
 
 1. **配置代理节点**：在「代理节点」页手动添加、粘贴单条链接快填或批量导入；支持 `vless://` / `trojan://` / `vmess://` / `ss://` 时需先在「系统设置 → Xray-core 托管内核」配置或下载 `xray.exe`。
-2. **添加应用与策略**：拖放 `.exe` 或 `.lnk` 到应用列表并绑定代理节点。`ProxySecurityPolicyAdvisor` 会按协议自动推荐隐私开关（加密的 `VLESS` / `Trojan` / `VMess`、启用 `UoT` 的 `SS` 及回环 `SOCKS5` 开启 Fake-IP + UDP；明文 Xray 节点如 `VLESS`/`Trojan` `security=none`、`VMess` `security=none` + `cipher=none|zero`、`SS` `none`/`plain` 以及开启 `AllowInsecure` 的 TLS 节点给出 `Warning` 告警并严格阻断公网 UDP；公网明文 `SOCKS5` / `HTTP(S)` / 未开 `UoT` 的 `SS` 及新增浏览器同样开启 Fake-IP + 严格阻断公网 UDP；编辑已有应用保留自定义开关）。
+2. **添加应用与策略**：拖放 `.exe` 或 `.lnk` 到应用列表并绑定代理节点。`ProxySecurityPolicyAdvisor` 会按节点加密与 UDP 能力自动推荐隐私开关（并对明文或开启 `AllowInsecure` 的节点告警、编辑已有应用保留自定义开关），策略矩阵请参阅 [安全与隐私使用指南](docs/SECURITY_GUIDE.md)。
 3. **关键选项**：
    - `IgnoreSystemProxy`（推荐开启）：忽略系统代理与 `HTTP_PROXY` 等环境变量。
    - `RemoteDns`（推荐开启）：Fake-IP 防本地 DNS 泄漏。
@@ -91,6 +86,11 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.3.0
 ```
 
+### GitHub Actions 自动打包与发布
+
+- **CI（`.github/workflows/ci.yml`）**：在 `main` 分支的 `push` / `pull_request` 及手动触发（`workflow_dispatch`）时自动运行，依次执行共享内存 ABI 校验、原生 `x86/x64` 编译、全部单元测试、框架依赖单文件便携包与 Inno Setup 7 安装包构建（`-RequireInstaller`）、SHA-256 校验，并上传构建产物（保留 14 天）。
+- **Release（`.github/workflows/release.yml`）**：推送 `vX.Y.Z`（或预发布 `vX.Y.Z-*`）标签时自动完成构建、测试、打包与 SHA-256 校验，并自动创建/更新 GitHub Release 上传 `setup.exe`、`portable.zip` 和 `SHA256SUMS.txt`；也支持在 Actions 页面手动触发（可选自定义版本号、仅打包或发布为 Draft / Pre-release）。
+
 ## 维护约定（Architecture & Invariants）
 
 1. **零 WPF 耦合**：`AppProxy.Core` 与 `AppProxy.Bridge` 禁止 `<UseWPF>true</UseWPF>`；PE 架构检测统一复用 `PeArchitectureDetector`。
@@ -98,7 +98,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.3.0
 3. **共享内存单一真相源与 DNS 超集**：修改 `src/protocol/shared_layout.json` 后须运行 `scripts/generate_shared_layout.ps1` 并双架构重编，严禁手改 `.g.h` / `.g.cs`；`HookedGetAddrInfoExW` 必须保留 `FakeAddrInfoExNode`。
 4. **管道 ACL 与线程安全**：`AppProxy_Ui_<pid>` 保持当前用户 ACL，**切勿**收紧 `AppProxy_Log_<pid>` ACL 以免阻断沙盒低完整性子进程；`MainViewModel.Monitor` 仅在 UI 线程批量刷盘 `_pendingConnectionOps`。
 5. **精简打包不变量**：`Directory.Build.props` 设置 `<SatelliteResourceLanguages>en</SatelliteResourceLanguages>`；仅在 `scripts\package.ps1` 启用 `--self-contained false -p:PublishSingleFile=true`，不要写入 `.csproj`。打包前请备份 `artifacts\package\AppProxy\data\`。
-6. **回归测试基线**：`dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release` 当前共 **324 项**测试（含 `ProxySecurityPolicyTests`、`UiUxOptimizationsTests`、`LocalizationTests`、`ProxySubscriptionTests`、`XrayProtocolsTests`、`XrayCoreTests`、`SecurityHardeningTests`、`ArchitectureGuardTests`、`SharedLayoutAbiTests`、`SystemProxyIsolationTests`、`TunBypassTests`、`Socks5UdpProxyTests`、`ProxyUdpTesterTests`、`ItemActionMenuTests` 等），全量原生+托管回归运行 `scripts\build.bat`。
+6. **回归测试基线**：托管测试运行 `dotnet test tests\AppProxy.Tests\AppProxy.Tests.csproj -c Release`（覆盖安全策略、国际化、订阅与 Xray 协议、共享内存 ABI、系统代理隔离、TUN 绕过、UDP 与 UI 交互回归）；全量原生+托管回归运行 `scripts\build.bat`。
 
 ## UDP / QUIC 与注入边界
 

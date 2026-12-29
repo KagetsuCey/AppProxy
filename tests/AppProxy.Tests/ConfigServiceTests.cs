@@ -220,4 +220,32 @@ public class ConfigServiceTests
             }
         }
     }
+
+    [Fact]
+    public void ConfigService_Save_AppliesAclBestEffortAndRoundTrips()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "AppProxy_CfgAclTest_" + Guid.NewGuid().ToString("N"));
+        string cfgPath = Path.Combine(tempDir, "config.json");
+        try
+        {
+            var svc = new ConfigService(cfgPath);
+            var cfg = new AppConfig
+            {
+                IsDarkTheme = false,
+                Proxies = [new ProxyProfile { Name = "Test", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 }]
+            };
+
+            svc.Save(cfg);
+            Assert.True(File.Exists(cfgPath));
+
+            AppConfig loaded = svc.Load();
+            Assert.False(loaded.IsDarkTheme);
+            Assert.Single(loaded.Proxies);
+            Assert.Equal("Test", loaded.Proxies[0].Name);
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
 }

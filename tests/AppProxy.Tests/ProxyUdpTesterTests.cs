@@ -296,16 +296,8 @@ public class ProxyUdpTesterTests
         });
     }
 
-    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            yield return child;
-            foreach (var descendant in VisualDescendants(child))
-                yield return descendant;
-        }
-    }
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent) =>
+        WpfTestHost.Descendants(parent);
 
     private sealed class MockSocks5ProbeServer : IAsyncDisposable
     {

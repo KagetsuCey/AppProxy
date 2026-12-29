@@ -9,15 +9,18 @@ namespace AppProxy.Tests;
 
 public class ArchitectureGuardTests
 {
-    private static string ResolveRepoRoot()
-    {
-        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        Assert.True(File.Exists(Path.Combine(root, "AppProxy.sln")), $"Could not locate AppProxy.sln from {AppContext.BaseDirectory}");
-        return root;
-    }
+    private static string ResolveRepoRoot() => TestProcessHelper.ResolveRepoRoot();
 
     private static string ReadExpectedAppProxyVersion(string repoRoot)
     {
+        string? envVersion = Environment.GetEnvironmentVariable("APPPROXY_EXPECTED_VERSION");
+        if (!string.IsNullOrWhiteSpace(envVersion))
+        {
+            string trimmed = envVersion.Trim();
+            Assert.True(Version.TryParse(trimmed, out _), $"Invalid APPPROXY_EXPECTED_VERSION: '{trimmed}'");
+            return trimmed;
+        }
+
         string propsPath = Path.Combine(repoRoot, "Directory.Build.props");
         XDocument doc = XDocument.Load(propsPath);
         string? ver = doc.Descendants("AppProxyVersion").Select(e => e.Value.Trim()).FirstOrDefault(v => !string.IsNullOrEmpty(v));
