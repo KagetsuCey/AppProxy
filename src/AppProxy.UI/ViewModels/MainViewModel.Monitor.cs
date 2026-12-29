@@ -307,6 +307,10 @@ public partial class MainViewModel
         bool hasConnOps = !_pendingConnectionOps.IsEmpty;
         bool hasEvents = !_pendingEvents.IsEmpty;
         bool summaryDirty = Interlocked.Exchange(ref _bridgeSummaryDirty, 0) != 0;
+        if (IsSharedProxyRunning)
+        {
+            RefreshSharedProxyDisplayText();
+        }
         if (!hasConnOps && !hasEvents && !summaryDirty)
         {
             return;

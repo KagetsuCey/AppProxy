@@ -348,6 +348,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
         RulesDownloadProxyId = _config.RulesDownloadProxyId ?? Guid.Empty;
+        SharedProxyAutoStart = _config.SharedProxyAutoStart;
+        SharedProxyPort = _config.SharedProxyPort is >= 1024 and <= 65535 ? _config.SharedProxyPort : 10808;
+        SharedProxyNodeId = _config.SharedProxyNodeId ?? Guid.Empty;
+        SharedProxyBypassCn = _config.SharedProxyBypassCn;
+        SharedProxyAllowLan = _config.SharedProxyAllowLan;
+        SharedProxyRequireAuth = _config.SharedProxyRequireAuth;
+        SharedProxyUsername = _config.SharedProxyUsername ?? string.Empty;
+        SharedProxyPassword = _config.SharedProxyPassword ?? string.Empty;
         foreach (RoutingRule rule in _config.RoutingRules ?? [])
         {
             RoutingRules.Add(rule);
@@ -400,12 +408,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
         RefreshNativeHostStatus();
+        RefreshSharedProxyDisplayText();
         _lastKnownConfigHash = _configService.TryComputeFileHash();
         if (startBridgeDiscovery)
         {
             StartConfigWatcher();
         }
         _isInitializing = false;
+        if (startBridgeDiscovery && SharedProxyAutoStart)
+        {
+            StartSharedProxyCore(showErrorInStatus: false);
+        }
         _ = RefreshXrayCoreStatusAsync();
 
         if (migration.MigratedAppsCount > 0)
@@ -511,6 +524,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         RefreshCnRulesStatus();
         RefreshNativeHostStatus();
+        RefreshSharedProxyDisplayText();
         RefreshAppStats();
         RefreshProxyStatsAndSelection();
         RefreshBridgeSummary();
@@ -630,6 +644,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _config.XrayDownloadProxyId = XrayDownloadProxyId == Guid.Empty ? null : XrayDownloadProxyId;
         _config.RulesDownloadProxyId = RulesDownloadProxyId == Guid.Empty ? null : RulesDownloadProxyId;
         _config.RoutingRules = RoutingRules.ToList();
+        _config.SharedProxyAutoStart = SharedProxyAutoStart;
+        _config.SharedProxyPort = SharedProxyPort;
+        _config.SharedProxyNodeId = SharedProxyNodeId == Guid.Empty ? null : SharedProxyNodeId;
+        _config.SharedProxyBypassCn = SharedProxyBypassCn;
+        _config.SharedProxyAllowLan = SharedProxyAllowLan;
+        _config.SharedProxyRequireAuth = SharedProxyRequireAuth;
+        _config.SharedProxyUsername = SharedProxyUsername ?? string.Empty;
+        _config.SharedProxyPassword = SharedProxyPassword ?? string.Empty;
         _configService.Save(_config);
         _lastKnownConfigHash = _configService.TryComputeFileHash();
     }
@@ -816,6 +838,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
         RefreshCnRulesStatus();
+        SyncSharedProxyRoutingIfRunning();
         StatusMessage = AppLocalization.T(
             "已自动同步外部配置变更（节点 / 订阅 / 分流规则）",
             "Auto-synced external config changes (nodes / subscriptions / rules)");
@@ -862,6 +885,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _configWatcher.Dispose();
             _configWatcher = null;
         }
+        _sharedProxyService.Dispose();
         _launcher.Dispose();
     }
 }

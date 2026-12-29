@@ -338,7 +338,7 @@ public class NativeMessagingTests
             string body = Convert.ToBase64String(Encoding.UTF8.GetBytes(rawList));
             byte[] bodyBytes = Encoding.ASCII.GetBytes(body);
             string header =
-                $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {bodyBytes.Length}\r\nConnection: close\r\n\r\n";
+                $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSubscription-Userinfo: upload=1024; download=2048; total=1048576; expire=1893456000\r\nContent-Length: {bodyBytes.Length}\r\nConnection: close\r\n\r\n";
             await ns.WriteAsync(Encoding.ASCII.GetBytes(header), cts.Token);
             await ns.WriteAsync(bodyBytes, cts.Token);
         }, cts.Token);
@@ -378,6 +378,11 @@ public class NativeMessagingTests
                 Assert.Equal(0, data.GetProperty("failed").GetInt32());
                 Assert.Equal(1, data.GetProperty("totalAdded").GetInt32());
                 Assert.Contains("SubNode1", data.GetProperty("state").GetProperty("proxies").GetRawText(), StringComparison.Ordinal);
+                JsonElement subEl = data.GetProperty("state").GetProperty("subscriptions")[0];
+                Assert.Equal(1024, subEl.GetProperty("uploadBytes").GetInt64());
+                Assert.Equal(2048, subEl.GetProperty("downloadBytes").GetInt64());
+                Assert.Equal(1048576, subEl.GetProperty("totalBytes").GetInt64());
+                Assert.Equal(1893456000, subEl.GetProperty("expireUnixSeconds").GetInt64());
             }
 
             AppConfig persisted = cfgSvc.Load();
@@ -755,6 +760,7 @@ public class NativeMessagingTests
                 win.Show();
                 WpfTestHost.UpdateLayout(win);
                 Assert.IsType<Wpf.Ui.Controls.Button>(settingsView.FindName("NativeHostRegisterButton"));
+                Assert.IsType<Wpf.Ui.Controls.Button>(settingsView.FindName("SharedProxyToggleButton"));
                 Assert.Empty(WpfTestHost.Descendants(settingsView).OfType<InfoBar>());
             }
             finally
@@ -762,6 +768,127 @@ public class NativeMessagingTests
                 win.Close();
             }
         }), seedEmptyConfig: true, prefix: "AppProxy_ExtSettings_");
+
+    [Fact]
+    public async Task SharedProxyHostService_LoopbackNoAuthAndLanEnforcedAuth_WorksEndToEnd()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+
+        Task serveEcho = Task.Run(async () =>
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                using TcpClient c = await echoListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream ns = c.GetStream();
+                byte[] buf = new byte[64];
+                int n = await ns.ReadAsync(buf, cts.Token);
+                await ns.WriteAsync(buf.AsMemory(0, n), cts.Token);
+            }
+        }, cts.Token);
+
+        using var svc = new SharedProxyHostService();
+        var cfg = new AppConfig
+        {
+            BypassGlobalTun = false,
+            RoutingRules =
+            [
+                new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "127.0.0.1/32", Action = RoutingAction.Direct }
+            ]
+        };
+
+        // 1. Loopback-only No-Auth mode: HTTP CONNECT & SOCKS5 0x00 both succeed without credentials
+        svc.Start(new SharedProxySettings(0, null, BypassCn: false, AllowLan: false, RequireAuth: false, "", ""), cfg);
+        Assert.True(svc.IsRunning);
+        Assert.False(svc.EffectiveRequireAuth);
+        int localPort = svc.ListeningPort;
+
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, localPort, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+            byte[] payload = Encoding.ASCII.GetBytes("cli-http");
+            await ns.WriteAsync(payload, cts.Token);
+            byte[] resp = new byte[payload.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("cli-http", Encoding.ASCII.GetString(resp));
+        }
+
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, localPort, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(new byte[] { 0x05, 0x01, 0x00 }, cts.Token);
+            byte[] greet = new byte[2];
+            await TestProcessHelper.ReadExactAsync(ns, greet, cts.Token);
+            Assert.Equal(0x00, greet[1]);
+            Assert.Equal(0x00, await Socks5ConnectIpv4Async(ns, IPAddress.Loopback, echoPort, cts.Token));
+            byte[] payload = Encoding.ASCII.GetBytes("cli-socks");
+            await ns.WriteAsync(payload, cts.Token);
+            byte[] resp = new byte[payload.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("cli-socks", Encoding.ASCII.GetString(resp));
+        }
+
+        // 2. Hot-update routing to Reject keeps listening port and blocks non-LAN target immediately
+        cfg.RoutingRules = [new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "198.51.100.1/32", Action = RoutingAction.Reject }];
+        svc.UpdateRouting(new SharedProxySettings(0, null, BypassCn: false, AllowLan: false, RequireAuth: false, "", ""), cfg);
+        Assert.Equal(localPort, svc.ListeningPort);
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, localPort, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes("CONNECT 198.51.100.1:443 HTTP/1.1\r\nHost: 198.51.100.1:443\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("403 Forbidden", hdr, StringComparison.Ordinal);
+        }
+
+        // 3. AllowLan MUST force authentication even if RequireAuth=false
+        cfg.RoutingRules = [new RoutingRule { Type = RoutingRuleType.IpCidr, Pattern = "127.0.0.1/32", Action = RoutingAction.Direct }];
+        svc.Start(new SharedProxySettings(0, null, BypassCn: false, AllowLan: true, RequireAuth: false, "lanuser", "lan:pass"), cfg);
+        Assert.True(svc.EffectiveRequireAuth);
+        int lanPort = svc.ListeningPort;
+
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, lanPort, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("407 Proxy Authentication Required", hdr, StringComparison.Ordinal);
+        }
+
+        string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes("lanuser:lan:pass"));
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, lanPort, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+            byte[] payload = Encoding.ASCII.GetBytes("lan-ok");
+            await ns.WriteAsync(payload, cts.Token);
+            byte[] resp = new byte[payload.Length];
+            await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+            Assert.Equal("lan-ok", Encoding.ASCII.GetString(resp));
+        }
+
+        // 4. CLI command helper URL-encodes credentials
+        string ps = SharedProxyHostService.BuildCliCommand("powershell", lanPort, true, "lanuser", "lan:pass");
+        string bash = SharedProxyHostService.BuildCliCommand("bash", lanPort, true, "lanuser", "lan:pass");
+        string git = SharedProxyHostService.BuildCliCommand("git", lanPort, false, null, null);
+        Assert.Contains("lanuser:lan%3Apass@127.0.0.1:", ps, StringComparison.Ordinal);
+        Assert.Contains("export http_proxy=", bash, StringComparison.Ordinal);
+        Assert.Contains($"git config --global http.proxy \"http://127.0.0.1:{lanPort}\"", git, StringComparison.Ordinal);
+
+        await serveEcho;
+    }
 
     private static async Task<string> ReadUntilDoubleCrlfAsync(Stream stream, CancellationToken ct)
     {

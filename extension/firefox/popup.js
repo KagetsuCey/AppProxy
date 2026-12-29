@@ -30,6 +30,12 @@ const I18N = {
     subsUpdated: (d) => d.failed > 0
       ? `订阅: 成功 ${d.succeeded}/失败 ${d.failed} (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`
       : `订阅已更新 (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`,
+    subsHeader: (n) => `订阅详情 (${n})`,
+    subsAllBtn: "全部更新",
+    subNodes: (n) => `${n} 节点`,
+    subUpdatedAt: (s) => `更新于 ${s}`,
+    subNever: "尚未更新",
+    subExpire: (d, expired) => expired ? `已到期 ${d}` : `到期 ${d}`,
     siteDirect: "直连",
     siteProxy: "代理",
     siteReject: "阻断",
@@ -69,6 +75,12 @@ const I18N = {
     subsUpdated: (d) => d.failed > 0
       ? `Subs: ${d.succeeded} ok / ${d.failed} fail (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`
       : `Subs updated (+${d.totalAdded} ~${d.totalUpdated} -${d.totalRemoved})`,
+    subsHeader: (n) => `Subscriptions (${n})`,
+    subsAllBtn: "Update All",
+    subNodes: (n) => `${n} nodes`,
+    subUpdatedAt: (s) => `Updated ${s}`,
+    subNever: "Never updated",
+    subExpire: (d, expired) => expired ? `Expired ${d}` : `Exp ${d}`,
     siteDirect: "Direct",
     siteProxy: "Proxy",
     siteReject: "Reject",
@@ -88,6 +100,7 @@ let state = {
   selectedGroup: "__all__",
   search: "",
   statsOpen: false,
+  subsOpen: false,
   activeHost: "",
   siteEval: null
 };
@@ -413,6 +426,140 @@ function renderNodes() {
   }
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n >= 1024 * 1024 * 1024 * 1024) return `${(n / (1024 ** 4)).toFixed(2)} TB`;
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 ** 3)).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 ** 2)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function formatShortDate(isoOrUnix, isUnixSeconds) {
+  try {
+    const dt = isUnixSeconds ? new Date(Number(isoOrUnix) * 1000) : new Date(isoOrUnix);
+    if (Number.isNaN(dt.getTime())) return "";
+    const mm = String(dt.getMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getDate()).padStart(2, "0");
+    if (isUnixSeconds) return `${dt.getFullYear()}-${mm}-${dd}`;
+    const hh = String(dt.getHours()).padStart(2, "0");
+    const mi = String(dt.getMinutes()).padStart(2, "0");
+    return `${mm}-${dd} ${hh}:${mi}`;
+  } catch {
+    return "";
+  }
+}
+
+function renderSubscriptionsPanel() {
+  const card = $("subsCard");
+  const list = $("subsList");
+  const subs = state.hostState?.subscriptions || [];
+  if (subs.length === 0) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  const s = t();
+  card.classList.remove("hidden");
+  $("subsSummary").textContent = s.subsHeader(subs.length);
+  $("subsRefreshAllBtn").textContent = s.subsAllBtn;
+  list.classList.toggle("hidden", !state.subsOpen);
+  $("subsArrow").textContent = state.subsOpen ? "▴" : "▾";
+  list.textContent = "";
+
+  for (const sub of subs) {
+    const item = document.createElement("div");
+    item.className = "sub-item";
+
+    const top = document.createElement("div");
+    top.className = "sub-top";
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "sub-title-wrap";
+    const name = document.createElement("span");
+    name.className = "sub-name";
+    name.textContent = sub.name || sub.id;
+    titleWrap.appendChild(name);
+    if (sub.groupName) {
+      const grp = document.createElement("span");
+      grp.className = "badge";
+      grp.textContent = sub.groupName;
+      titleWrap.appendChild(grp);
+    }
+    top.appendChild(titleWrap);
+
+    const actions = document.createElement("div");
+    actions.className = "node-actions";
+    const countBadge = document.createElement("span");
+    countBadge.className = "badge";
+    countBadge.textContent = s.subNodes(sub.nodeCount || 0);
+    actions.appendChild(countBadge);
+    const refreshBtn = document.createElement("button");
+    refreshBtn.className = "mini-btn";
+    refreshBtn.textContent = "↻";
+    refreshBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "...";
+      const res = await sendMsg({ cmd: "refreshSubscriptions", subscriptionId: sub.id });
+      refreshBtn.disabled = false;
+      if (res.ok && res.data?.state) {
+        state.hostState = res.data.state;
+        if (res.prefs) state.prefs = res.prefs;
+        renderAll();
+        $("footerMeta").textContent = s.subsUpdated(res.data);
+        await refreshActiveSiteEvaluation();
+      } else {
+        refreshBtn.textContent = "↻";
+        $("footerMeta").textContent = res.error || "Update failed";
+      }
+    });
+    actions.appendChild(refreshBtn);
+    top.appendChild(actions);
+    item.appendChild(top);
+
+    const total = Number(sub.totalBytes || 0);
+    const used = Math.max(0, Number(sub.uploadBytes || 0) + Number(sub.downloadBytes || 0));
+    if (total > 0) {
+      const pct = Math.min(100, Math.round((used * 1000) / total) / 10);
+      const bar = document.createElement("div");
+      bar.className = "sub-progress";
+      const fill = document.createElement("div");
+      fill.className = `sub-progress-fill${pct >= 95 ? " err" : (pct >= 80 ? " warn" : "")}`;
+      fill.style.width = `${pct}%`;
+      bar.appendChild(fill);
+      item.appendChild(bar);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "sub-meta";
+    const leftMeta = document.createElement("span");
+    leftMeta.textContent = total > 0
+      ? `${formatBytes(used)} / ${formatBytes(total)}`
+      : (sub.lastUpdatedUtc ? s.subUpdatedAt(formatShortDate(sub.lastUpdatedUtc, false)) : s.subNever);
+    meta.appendChild(leftMeta);
+
+    const rightMeta = document.createElement("span");
+    if (sub.expireUnixSeconds > 0) {
+      const expired = Number(sub.expireUnixSeconds) * 1000 < Date.now();
+      rightMeta.textContent = s.subExpire(formatShortDate(sub.expireUnixSeconds, true), expired);
+      if (expired) rightMeta.style.color = "var(--err)";
+    } else if (total > 0 && sub.lastUpdatedUtc) {
+      rightMeta.textContent = formatShortDate(sub.lastUpdatedUtc, false);
+    }
+    meta.appendChild(rightMeta);
+    item.appendChild(meta);
+
+    if (sub.lastError) {
+      const errEl = document.createElement("div");
+      errEl.className = "sub-err";
+      errEl.textContent = sub.lastError;
+      item.appendChild(errEl);
+    }
+
+    list.appendChild(item);
+  }
+}
+
 function renderStats(stats) {
   if (!stats) return;
   $("statsSummary").textContent = t().statsLine(stats);
@@ -453,6 +600,7 @@ function renderAll() {
   const proxies = state.hostState?.proxies || [];
   renderGroups(proxies);
   renderNodes();
+  renderSubscriptionsPanel();
   renderStats(state.hostState?.stats);
 }
 
@@ -551,6 +699,27 @@ document.addEventListener("DOMContentLoaded", () => {
     $("statsDetails").classList.toggle("hidden", !state.statsOpen);
     $("statsArrow").textContent = state.statsOpen ? "▴" : "▾";
     if (state.statsOpen) refreshStats();
+  });
+  $("subsToggle").addEventListener("click", () => {
+    state.subsOpen = !state.subsOpen;
+    renderSubscriptionsPanel();
+  });
+  $("subsRefreshAllBtn").addEventListener("click", async () => {
+    const btn = $("subsRefreshAllBtn");
+    btn.disabled = true;
+    btn.textContent = t().updatingSubs;
+    const res = await sendMsg({ cmd: "refreshSubscriptions" });
+    btn.disabled = false;
+    btn.textContent = t().subsAllBtn;
+    if (res.ok && res.data?.state) {
+      state.hostState = res.data.state;
+      if (res.prefs) state.prefs = res.prefs;
+      renderAll();
+      $("footerMeta").textContent = t().subsUpdated(res.data);
+      await refreshActiveSiteEvaluation();
+    } else {
+      $("footerMeta").textContent = res.error || "Update failed";
+    }
   });
   $("updateRulesBtn").addEventListener("click", async () => {
     const btn = $("updateRulesBtn");

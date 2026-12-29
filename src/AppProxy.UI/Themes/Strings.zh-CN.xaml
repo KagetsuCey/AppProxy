@@ -468,4 +468,21 @@
     <sys:String x:Key="Str_Settings_ExtOpenDir">打开扩展目录</sys:String>
     <sys:String x:Key="Str_Settings_ExtCopyId">复制扩展 ID</sys:String>
 
+    <!-- Local Shared Mixed Proxy -->
+    <sys:String x:Key="Str_Settings_SharedProxyTitle">共享混合代理端口 (CLI / WSL / 局域网)</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyDesc">复用 HTTP CONNECT + SOCKS5 混合服务，为 Git / npm / pip / WSL / IDE 或局域网设备提供统一代理，继承 Bypass CN、自定义规则与全局 TUN 绕过。</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyStart">启动共享代理</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyStop">停止共享代理</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyPort">监听端口</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyNode">上游节点</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyBypassCn">绕过国内 (CN)</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyAllowLan">允许局域网接入 (强制认证)</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyRequireAuth">启用认证</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyAutoStart">随程序自动启动</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyUser">用户名</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyPass">密码</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyCopyPs">复制 PowerShell</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyCopyBash">复制 Bash / WSL</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyCopyGit">复制 Git</sys:String>
+
 </ResourceDictionary>

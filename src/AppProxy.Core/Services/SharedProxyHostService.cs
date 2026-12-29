@@ -1,0 +1,311 @@
+using System.Net;
+using System.Security.Cryptography;
+using AppProxy.Core.Models;
+
+namespace AppProxy.Core.Services;
+
+public sealed record SharedProxySettings(
+    int Port,
+    Guid? ProxyNodeId,
+    bool BypassCn,
+    bool AllowLan,
+    bool RequireAuth,
+    string Username,
+    string Password);
+
+/// <summary>
+/// Manages an optional local/LAN mixed (HTTP CONNECT + SOCKS5) proxy powered by BrowserProxyServer,
+/// reusing AppProxy's TrafficRouter (Bypass CN + custom rules), BypassGlobalTun, and XraySidecarSession
+/// for CLI tools, Git, WSL, IDEs, and devices that cannot be DLL-injected.
+/// </summary>
+public sealed class SharedProxyHostService : IDisposable
+{
+    private readonly SemaphoreSlim _xrayLock = new(1, 1);
+    private readonly Dictionary<Guid, XraySidecarSession> _xraySidecars = new();
+    private readonly object _lock = new();
+
+    private BrowserProxyServer? _server;
+    private AppConfig? _activeConfig;
+    private string? _activeBaseDir;
+    private SharedProxySettings? _activeSettings;
+    private bool _effectiveRequireAuth;
+    private string _effectiveUsername = string.Empty;
+    private string _effectivePassword = string.Empty;
+    private int _disposed;
+
+    public bool IsRunning
+    {
+        get { lock (_lock) return _server is not null; }
+    }
+
+    public int ListeningPort
+    {
+        get { lock (_lock) return _server?.Port ?? 0; }
+    }
+
+    public bool EffectiveRequireAuth
+    {
+        get { lock (_lock) return _effectiveRequireAuth; }
+    }
+
+    public string EffectiveUsername
+    {
+        get { lock (_lock) return _effectiveUsername; }
+    }
+
+    public string EffectivePassword
+    {
+        get { lock (_lock) return _effectivePassword; }
+    }
+
+    public IPAddress ListenAddress
+    {
+        get { lock (_lock) return _server?.ListenAddress ?? IPAddress.Loopback; }
+    }
+
+    public void Start(SharedProxySettings settings, AppConfig config, string? baseDir = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(config);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        ValidateSettings(settings, config, baseDir);
+
+        lock (_lock)
+        {
+            StopInternal();
+
+            bool requireAuth = settings.AllowLan || settings.RequireAuth;
+            string username = requireAuth
+                ? (!string.IsNullOrWhiteSpace(settings.Username) ? settings.Username.Trim() : "appproxy")
+                : string.Empty;
+            string password = requireAuth
+                ? (!string.IsNullOrWhiteSpace(settings.Password) ? settings.Password : RandomNumberGenerator.GetHexString(16))
+                : string.Empty;
+
+            _activeConfig = config;
+            _activeBaseDir = baseDir;
+            _activeSettings = settings;
+            _effectiveRequireAuth = requireAuth;
+            _effectiveUsername = username;
+            _effectivePassword = password;
+
+            BrowserProxyRoute route = BuildRoute(settings, config, baseDir);
+            var options = new BrowserProxyServerOptions(
+                ListenAddress: settings.AllowLan ? IPAddress.Any : IPAddress.Loopback,
+                ListenPort: settings.Port,
+                RequireAuth: requireAuth,
+                Username: requireAuth ? username : null,
+                Password: requireAuth ? password : null);
+
+            _server = new BrowserProxyServer(route, options);
+        }
+    }
+
+    public void UpdateRouting(SharedProxySettings settings, AppConfig config, string? baseDir = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(config);
+
+        bool needsRestart;
+        lock (_lock)
+        {
+            if (_server is null || _activeSettings is null)
+            {
+                return;
+            }
+
+            needsRestart =
+                _activeSettings.Port != settings.Port ||
+                _activeSettings.AllowLan != settings.AllowLan ||
+                _activeSettings.RequireAuth != settings.RequireAuth ||
+                !string.Equals(_activeSettings.Username ?? string.Empty, settings.Username ?? string.Empty, StringComparison.Ordinal) ||
+                !string.Equals(_activeSettings.Password ?? string.Empty, settings.Password ?? string.Empty, StringComparison.Ordinal);
+
+            if (!needsRestart)
+            {
+                ValidateSettings(settings, config, baseDir);
+                _activeConfig = config;
+                _activeBaseDir = baseDir;
+                _activeSettings = settings;
+                _server.SetRoute(BrowserProxyServer.DefaultRouteKey, BuildRoute(settings, config, baseDir));
+            }
+        }
+
+        if (needsRestart)
+        {
+            Start(settings, config, baseDir);
+        }
+        else
+        {
+            DisposeAllXraySidecars();
+        }
+    }
+
+    public void Stop()
+    {
+        lock (_lock)
+        {
+            StopInternal();
+        }
+        DisposeAllXraySidecars();
+    }
+
+    public BrowserProxyStats? GetStats()
+    {
+        lock (_lock)
+        {
+            return _server?.GetStats();
+        }
+    }
+
+    public static string BuildCliCommand(
+        string shellKind,
+        int port,
+        bool requireAuth,
+        string? username,
+        string? password)
+    {
+        string authPrefix = requireAuth && !string.IsNullOrEmpty(username)
+            ? $"{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(password ?? string.Empty)}@"
+            : string.Empty;
+        string httpUrl = $"http://{authPrefix}127.0.0.1:{port}";
+        string socksUrl = $"socks5h://{authPrefix}127.0.0.1:{port}";
+
+        return (shellKind ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "bash" or "sh" or "wsl" =>
+                $"export http_proxy=\"{httpUrl}\" https_proxy=\"{httpUrl}\" all_proxy=\"{socksUrl}\"",
+            "git" =>
+                $"git config --global http.proxy \"{httpUrl}\" && git config --global https.proxy \"{httpUrl}\"",
+            _ =>
+                $"$env:HTTP_PROXY=\"{httpUrl}\"; $env:HTTPS_PROXY=\"{httpUrl}\"; $env:ALL_PROXY=\"{socksUrl}\""
+        };
+    }
+
+    private static void ValidateSettings(SharedProxySettings settings, AppConfig config, string? baseDir)
+    {
+        if (settings.Port != 0 && settings.Port is < 1024 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(settings),
+                AppLocalization.T("共享代理端口必须在 1024–65535 之间。", "Shared proxy port must be between 1024 and 65535."));
+        }
+
+        if (settings.ProxyNodeId.HasValue)
+        {
+            ProxyProfile? proxy = config.Proxies.FirstOrDefault(p => p.Id == settings.ProxyNodeId.Value);
+            if (proxy is { RequiresXrayCore: true } && XrayCoreManager.ResolveXrayPath(config.XrayCorePath, baseDir) is null)
+            {
+                throw new InvalidOperationException(AppLocalization.T(
+                    "所选节点依赖 Xray-core，请先配置或下载 xray.exe。",
+                    "Selected node requires Xray-core. Configure or download xray.exe first."));
+            }
+        }
+    }
+
+    private BrowserProxyRoute BuildRoute(SharedProxySettings settings, AppConfig config, string? baseDir)
+    {
+        ProxyProfile? proxy = settings.ProxyNodeId.HasValue
+            ? config.Proxies.FirstOrDefault(p => p.Id == settings.ProxyNodeId.Value)?.Clone()
+            : null;
+        TrafficRouter router = TrafficRouter.Create(
+            bypassLan: true,
+            bypassCn: settings.BypassCn,
+            customRules: config.RoutingRules,
+            baseDir: baseDir);
+        string? preferredNic = string.IsNullOrWhiteSpace(config.PreferredOutboundInterface)
+            ? null
+            : config.PreferredOutboundInterface;
+
+        return new BrowserProxyRoute(
+            proxy,
+            router,
+            config.BypassGlobalTun,
+            config.BypassGlobalTun,
+            preferredNic,
+            ResolveXrayTransportAsync);
+    }
+
+    private async Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)> ResolveXrayTransportAsync(
+        ProxyProfile proxy,
+        CancellationToken ct)
+    {
+        await _xrayLock.WaitAsync(ct);
+        try
+        {
+            if (_xraySidecars.TryGetValue(proxy.Id, out XraySidecarSession? existing))
+            {
+                if (existing.IsAlive)
+                {
+                    return (existing.PrimaryLocalSocksProfile, false);
+                }
+                try { existing.Dispose(); } catch { }
+                _xraySidecars.Remove(proxy.Id);
+            }
+
+            AppConfig cfg;
+            string? baseDir;
+            lock (_lock)
+            {
+                cfg = _activeConfig ?? throw new InvalidOperationException("Shared proxy is not running.");
+                baseDir = _activeBaseDir;
+            }
+
+            string? xrayExe = XrayCoreManager.ResolveXrayPath(cfg.XrayCorePath, baseDir)
+                ?? throw new InvalidOperationException("Xray-core executable not configured.");
+            string? preferredNic = string.IsNullOrWhiteSpace(cfg.PreferredOutboundInterface)
+                ? null
+                : cfg.PreferredOutboundInterface;
+
+            XraySidecarSession session = await XraySidecarSession.StartSingleAsync(
+                xrayExe, proxy, cfg.BypassGlobalTun, preferredNic, ct);
+            _xraySidecars[proxy.Id] = session;
+            return (session.PrimaryLocalSocksProfile, false);
+        }
+        finally
+        {
+            _xrayLock.Release();
+        }
+    }
+
+    private void StopInternal()
+    {
+        _server?.Dispose();
+        _server = null;
+        _activeSettings = null;
+        _effectiveRequireAuth = false;
+        _effectiveUsername = string.Empty;
+        _effectivePassword = string.Empty;
+    }
+
+    private void DisposeAllXraySidecars()
+    {
+        try
+        {
+            _xrayLock.Wait();
+            try
+            {
+                foreach (XraySidecarSession s in _xraySidecars.Values)
+                {
+                    try { s.Dispose(); } catch { }
+                }
+                _xraySidecars.Clear();
+            }
+            finally
+            {
+                _xrayLock.Release();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Stop();
+        try { _xrayLock.Dispose(); } catch { }
+    }
+}

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Windows;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
@@ -13,6 +14,7 @@ public partial class MainViewModel
 {
     private CancellationTokenSource? _xrayDownloadCts;
     private CancellationTokenSource? _cnRulesDownloadCts;
+    private readonly SharedProxyHostService _sharedProxyService = new();
     private long _xrayRefreshGeneration;
 
     [ObservableProperty]
@@ -121,6 +123,117 @@ public partial class MainViewModel
     [ObservableProperty]
     private string _nativeHostDetailText = string.Empty;
 
+    [ObservableProperty]
+    private bool _isSharedProxyRunning;
+
+    [ObservableProperty]
+    private string _sharedProxyState = "Stopped";
+
+    [ObservableProperty]
+    private string _sharedProxyBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _sharedProxyHeadline = string.Empty;
+
+    [ObservableProperty]
+    private string _sharedProxyDetailText = string.Empty;
+
+    [ObservableProperty]
+    private bool _sharedProxyAutoStart;
+
+    [ObservableProperty]
+    private int _sharedProxyPort = 10808;
+
+    [ObservableProperty]
+    private Guid _sharedProxyNodeId = Guid.Empty;
+
+    [ObservableProperty]
+    private bool _sharedProxyBypassCn;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSharedProxyAuthFields))]
+    private bool _sharedProxyAllowLan;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSharedProxyAuthFields))]
+    private bool _sharedProxyRequireAuth;
+
+    [ObservableProperty]
+    private string _sharedProxyUsername = string.Empty;
+
+    [ObservableProperty]
+    private string _sharedProxyPassword = string.Empty;
+
+    public bool ShowSharedProxyAuthFields => SharedProxyAllowLan || SharedProxyRequireAuth;
+
+    partial void OnSharedProxyAutoStartChanged(bool value)
+    {
+        if (!_isInitializing) SaveConfiguration();
+    }
+
+    partial void OnSharedProxyPortChanged(int value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
+    partial void OnSharedProxyNodeIdChanged(Guid value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
+    partial void OnSharedProxyBypassCnChanged(bool value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
+    partial void OnSharedProxyAllowLanChanged(bool value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
+    partial void OnSharedProxyRequireAuthChanged(bool value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
+    partial void OnSharedProxyUsernameChanged(string value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
+    partial void OnSharedProxyPasswordChanged(string value)
+    {
+        if (!_isInitializing)
+        {
+            SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
+        }
+    }
+
     partial void OnRulesDownloadProxyIdChanged(Guid value)
     {
         if (!_isInitializing)
@@ -135,6 +248,7 @@ public partial class MainViewModel
         if (!_isInitializing)
         {
             SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
         }
     }
 
@@ -144,6 +258,7 @@ public partial class MainViewModel
         if (!_isInitializing)
         {
             SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
         }
     }
 
@@ -586,6 +701,7 @@ public partial class MainViewModel
             _config.CnRulesLastUpdatedUtc = result.UpdatedUtc;
             SaveConfiguration();
             RefreshCnRulesStatus();
+            SyncSharedProxyRoutingIfRunning();
             CnRulesDownloadProgressPercent = 100;
             string okMsg = AppLocalization.T(
                 $"国内规则库更新成功（域名 {result.DomainCount} 条，IPv4 {result.Ipv4CidrCount} 条，IPv6 {result.Ipv6CidrCount} 条）",
@@ -697,6 +813,7 @@ public partial class MainViewModel
         if (!_isInitializing)
         {
             SaveConfiguration();
+            SyncSharedProxyRoutingIfRunning();
         }
     }
 
@@ -825,6 +942,164 @@ public partial class MainViewModel
             StatusMessage = AppLocalization.T(
                 $"已复制 Chromium 扩展 ID: {NativeMessagingRegistryService.DefaultChromiumExtensionId}",
                 $"Copied Chromium extension ID: {NativeMessagingRegistryService.DefaultChromiumExtensionId}");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T($"复制失败: {ex.Message}", $"Copy failed: {ex.Message}");
+        }
+    }
+
+    private SharedProxySettings BuildSharedProxySettings() => new(
+        Port: SharedProxyPort,
+        ProxyNodeId: SharedProxyNodeId == Guid.Empty ? null : SharedProxyNodeId,
+        BypassCn: SharedProxyBypassCn,
+        AllowLan: SharedProxyAllowLan,
+        RequireAuth: SharedProxyRequireAuth,
+        Username: SharedProxyUsername,
+        Password: SharedProxyPassword);
+
+    [RelayCommand]
+    private void ToggleSharedProxy()
+    {
+        if (IsSharedProxyRunning)
+        {
+            _sharedProxyService.Stop();
+            IsSharedProxyRunning = false;
+            RefreshSharedProxyDisplayText();
+            StatusMessage = AppLocalization.T("已停止共享混合代理服务", "Shared mixed proxy stopped");
+            return;
+        }
+
+        StartSharedProxyCore(showErrorInStatus: true);
+    }
+
+    internal void StartSharedProxyCore(bool showErrorInStatus)
+    {
+        try
+        {
+            _config.Proxies = Proxies.ToList();
+            _config.RoutingRules = RoutingRules.ToList();
+            _config.BypassGlobalTun = BypassGlobalTun;
+            _config.PreferredOutboundInterface = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+                ? null
+                : PreferredOutboundInterface;
+            _config.XrayCorePath = string.IsNullOrWhiteSpace(XrayCorePath) ? null : XrayCorePath.Trim();
+
+            _sharedProxyService.Start(BuildSharedProxySettings(), _config);
+            if (_sharedProxyService.EffectiveRequireAuth &&
+                (string.IsNullOrWhiteSpace(SharedProxyUsername) || string.IsNullOrWhiteSpace(SharedProxyPassword)))
+            {
+                bool prevInit = _isInitializing;
+                _isInitializing = true;
+                try
+                {
+                    SharedProxyUsername = _sharedProxyService.EffectiveUsername;
+                    SharedProxyPassword = _sharedProxyService.EffectivePassword;
+                }
+                finally
+                {
+                    _isInitializing = prevInit;
+                }
+                SaveConfiguration();
+            }
+
+            IsSharedProxyRunning = true;
+            RefreshSharedProxyDisplayText();
+            if (showErrorInStatus)
+            {
+                StatusMessage = AppLocalization.T(
+                    $"共享混合代理已启动: {_sharedProxyService.ListenAddress}:{_sharedProxyService.ListeningPort}",
+                    $"Shared mixed proxy started: {_sharedProxyService.ListenAddress}:{_sharedProxyService.ListeningPort}");
+            }
+        }
+        catch (Exception ex)
+        {
+            IsSharedProxyRunning = false;
+            SharedProxyState = "Error";
+            SharedProxyBadgeText = AppLocalization.T("启动失败", "Error");
+            SharedProxyHeadline = AppLocalization.T($"共享代理启动失败: {ex.Message}", $"Shared proxy failed to start: {ex.Message}");
+            SharedProxyDetailText = string.Empty;
+            if (showErrorInStatus)
+            {
+                StatusMessage = SharedProxyHeadline;
+            }
+        }
+    }
+
+    private void SyncSharedProxyRoutingIfRunning()
+    {
+        if (!IsSharedProxyRunning) return;
+        try
+        {
+            _config.Proxies = Proxies.ToList();
+            _config.RoutingRules = RoutingRules.ToList();
+            _config.BypassGlobalTun = BypassGlobalTun;
+            _config.PreferredOutboundInterface = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+                ? null
+                : PreferredOutboundInterface;
+            _config.XrayCorePath = string.IsNullOrWhiteSpace(XrayCorePath) ? null : XrayCorePath.Trim();
+
+            _sharedProxyService.UpdateRouting(BuildSharedProxySettings(), _config);
+            RefreshSharedProxyDisplayText();
+        }
+        catch (Exception ex)
+        {
+            IsSharedProxyRunning = _sharedProxyService.IsRunning;
+            SharedProxyState = "Error";
+            SharedProxyBadgeText = AppLocalization.T("更新异常", "Error");
+            SharedProxyHeadline = AppLocalization.T($"更新共享代理失败: {ex.Message}", $"Shared proxy update failed: {ex.Message}");
+        }
+    }
+
+    private void RefreshSharedProxyDisplayText()
+    {
+        if (IsSharedProxyRunning && _sharedProxyService.IsRunning)
+        {
+            string bindHost = IPAddress.IsLoopback(_sharedProxyService.ListenAddress)
+                ? "127.0.0.1"
+                : "0.0.0.0";
+            string authTag = _sharedProxyService.EffectiveRequireAuth
+                ? AppLocalization.T("已开启认证", "Auth On")
+                : AppLocalization.T("仅本机免认证", "Loopback No-Auth");
+            BrowserProxyStats? stats = _sharedProxyService.GetStats();
+            string statsSummary = stats is null
+                ? string.Empty
+                : AppLocalization.T(
+                    $" · 活跃 {stats.ActiveConnections} / 代理 {stats.ProxyCount} / 直连 {stats.DirectCount} / 阻断 {stats.RejectedCount}",
+                    $" · Active {stats.ActiveConnections} / Proxy {stats.ProxyCount} / Direct {stats.DirectCount} / Reject {stats.RejectedCount}");
+
+            SharedProxyState = "Running";
+            SharedProxyBadgeText = AppLocalization.T("✓ 运行中", "✓ Running");
+            SharedProxyHeadline = AppLocalization.T(
+                $"混合代理监听中 · {bindHost}:{_sharedProxyService.ListeningPort}（HTTP CONNECT + SOCKS5）",
+                $"Listening · {bindHost}:{_sharedProxyService.ListeningPort} (HTTP CONNECT + SOCKS5)");
+            SharedProxyDetailText = $"{authTag}{statsSummary}";
+        }
+        else if (SharedProxyState != "Error")
+        {
+            SharedProxyState = "Stopped";
+            SharedProxyBadgeText = AppLocalization.T("未启动", "Stopped");
+            SharedProxyHeadline = AppLocalization.T(
+                "尚未启动（开启后可供 Git / npm / pip / WSL / IDE 或局域网设备复用）",
+                "Stopped (start to share with Git, npm, pip, WSL, IDEs, or LAN devices)");
+            SharedProxyDetailText = AppLocalization.T(
+                $"计划端口: 127.0.0.1:{SharedProxyPort}",
+                $"Configured port: 127.0.0.1:{SharedProxyPort}");
+        }
+    }
+
+    [RelayCommand]
+    private void CopySharedProxyCommand(string? shellKind)
+    {
+        try
+        {
+            int port = IsSharedProxyRunning ? _sharedProxyService.ListeningPort : SharedProxyPort;
+            bool reqAuth = IsSharedProxyRunning ? _sharedProxyService.EffectiveRequireAuth : (SharedProxyAllowLan || SharedProxyRequireAuth);
+            string user = IsSharedProxyRunning ? _sharedProxyService.EffectiveUsername : SharedProxyUsername;
+            string pass = IsSharedProxyRunning ? _sharedProxyService.EffectivePassword : SharedProxyPassword;
+            string cmd = SharedProxyHostService.BuildCliCommand(shellKind ?? "powershell", port, reqAuth, user, pass);
+            Clipboard.SetText(cmd);
+            StatusMessage = AppLocalization.T("已复制代理环境变量命令", "Copied proxy command to clipboard");
         }
         catch (Exception ex)
         {

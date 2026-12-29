@@ -468,4 +468,21 @@
     <sys:String x:Key="Str_Settings_ExtOpenDir">Open Extension Folder</sys:String>
     <sys:String x:Key="Str_Settings_ExtCopyId">Copy Extension ID</sys:String>
 
+    <!-- Local Shared Mixed Proxy -->
+    <sys:String x:Key="Str_Settings_SharedProxyTitle">Shared Mixed Proxy (CLI / WSL / LAN)</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyDesc">Expose a shared HTTP CONNECT + SOCKS5 proxy for Git, npm, pip, WSL, IDEs, or LAN devices with Bypass CN, custom rules, and global TUN bypass.</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyStart">Start Proxy</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyStop">Stop Proxy</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyPort">Port</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyNode">Upstream Node</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyBypassCn">Bypass CN</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyAllowLan">Allow LAN (Auth Required)</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyRequireAuth">Require Auth</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyAutoStart">Auto-Start</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyUser">Username</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyPass">Password</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyCopyPs">Copy PowerShell</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyCopyBash">Copy Bash / WSL</sys:String>
+    <sys:String x:Key="Str_Settings_SharedProxyCopyGit">Copy Git</sys:String>
+
 </ResourceDictionary>

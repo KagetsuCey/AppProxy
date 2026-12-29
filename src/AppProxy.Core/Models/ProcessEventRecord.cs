@@ -46,4 +46,12 @@ public sealed class AppConfig
     public List<RoutingRule> RoutingRules { get; set; } = new();
     public Guid? RulesDownloadProxyId { get; set; }
     public DateTime? CnRulesLastUpdatedUtc { get; set; }
+    public bool SharedProxyAutoStart { get; set; }
+    public int SharedProxyPort { get; set; } = 10808;
+    public Guid? SharedProxyNodeId { get; set; }
+    public bool SharedProxyBypassCn { get; set; }
+    public bool SharedProxyAllowLan { get; set; }
+    public bool SharedProxyRequireAuth { get; set; }
+    public string SharedProxyUsername { get; set; } = string.Empty;
+    public string SharedProxyPassword { get; set; } = string.Empty;
 }

@@ -34,10 +34,17 @@ public sealed record BrowserProxyStats(
     long RejectedCount,
     IReadOnlyList<BrowserProxyRequestLog> RecentRequests);
 
+public sealed record BrowserProxyServerOptions(
+    IPAddress? ListenAddress = null,
+    int ListenPort = 0,
+    bool RequireAuth = true,
+    string? Username = null,
+    string? Password = null);
+
 /// <summary>
-/// Loopback-only dual-protocol (HTTP/HTTPS CONNECT + RFC 1928/1929 SOCKS5) forwarding proxy
+/// Loopback-only (or auth-enforced LAN) dual-protocol (HTTP/HTTPS CONNECT + RFC 1928/1929 SOCKS5) forwarding proxy
 /// with per-session cryptographic credentials, self-loop protection, and route-key multiplexing
-/// (supporting Chromium fixed_servers HTTP auth and Firefox multi-container SOCKS5 routing).
+/// (supporting Chromium fixed_servers HTTP auth, Firefox multi-container SOCKS5 routing, and CLI shared proxy mode).
 /// </summary>
 public sealed class BrowserProxyServer : IDisposable
 {
@@ -62,14 +69,29 @@ public sealed class BrowserProxyServer : IDisposable
     private long _rejectedCount;
     private int _disposed;
 
+    public IPAddress ListenAddress { get; }
+    public bool RequireAuth { get; }
     public int Port { get; }
     public string Token { get; }
     public string Password { get; }
 
     public BrowserProxyServer(BrowserProxyRoute? initialDefaultRoute = null)
+        : this(initialDefaultRoute, options: null)
     {
-        Token = RandomNumberGenerator.GetHexString(16);
-        Password = RandomNumberGenerator.GetHexString(32);
+    }
+
+    public BrowserProxyServer(BrowserProxyRoute? initialDefaultRoute, BrowserProxyServerOptions? options)
+    {
+        ListenAddress = options?.ListenAddress ?? IPAddress.Loopback;
+        // Security invariant: non-loopback (LAN) listeners MUST always require authentication.
+        RequireAuth = !IPAddress.IsLoopback(ListenAddress) || (options?.RequireAuth ?? true);
+
+        Token = !string.IsNullOrEmpty(options?.Username)
+            ? options.Username
+            : RandomNumberGenerator.GetHexString(16);
+        Password = !string.IsNullOrEmpty(options?.Password)
+            ? options.Password
+            : RandomNumberGenerator.GetHexString(32);
         _tokenBytes = Encoding.UTF8.GetBytes(Token);
         _passwordBytes = Encoding.UTF8.GetBytes(Password);
 
@@ -87,7 +109,8 @@ public sealed class BrowserProxyServer : IDisposable
                 PreferredOutboundInterface: null);
         }
 
-        _listener = new TcpListener(IPAddress.Loopback, 0);
+        int listenPort = options?.ListenPort ?? 0;
+        _listener = new TcpListener(ListenAddress, listenPort);
         _listener.Start(128);
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
 
@@ -362,37 +385,45 @@ public sealed class BrowserProxyServer : IDisposable
 
         byte[] methods = new byte[nMethodsBuf[0]];
         await ReadExactAsync(localStream, methods, hct);
-        if (Array.IndexOf(methods, (byte)0x02) < 0)
+        string routeKey = DefaultRouteKey;
+        if (!RequireAuth && Array.IndexOf(methods, (byte)0x00) >= 0)
+        {
+            await localStream.WriteAsync(new byte[] { 0x05, 0x00 }, hct);
+        }
+        else if (Array.IndexOf(methods, (byte)0x02) >= 0)
+        {
+            await localStream.WriteAsync(new byte[] { 0x05, 0x02 }, hct);
+
+            // RFC 1929 username/password auth
+            byte[] authHeader = new byte[2];
+            await ReadExactAsync(localStream, authHeader, hct);
+            if (authHeader[0] != 0x01)
+            {
+                await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
+                return;
+            }
+
+            byte[] userBuf = new byte[authHeader[1]];
+            if (userBuf.Length > 0) await ReadExactAsync(localStream, userBuf, hct);
+            byte[] passLenBuf = new byte[1];
+            await ReadExactAsync(localStream, passLenBuf, hct);
+            byte[] passBuf = new byte[passLenBuf[0]];
+            if (passBuf.Length > 0) await ReadExactAsync(localStream, passBuf, hct);
+
+            string user = Encoding.UTF8.GetString(userBuf);
+            string pass = Encoding.UTF8.GetString(passBuf);
+            if (!TryAuthenticateAndParseRoute(user, pass, out routeKey))
+            {
+                await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
+                return;
+            }
+            await localStream.WriteAsync(new byte[] { 0x01, 0x00 }, hct);
+        }
+        else
         {
             await localStream.WriteAsync(new byte[] { 0x05, 0xFF }, hct);
             return;
         }
-        await localStream.WriteAsync(new byte[] { 0x05, 0x02 }, hct);
-
-        // RFC 1929 username/password auth
-        byte[] authHeader = new byte[2];
-        await ReadExactAsync(localStream, authHeader, hct);
-        if (authHeader[0] != 0x01)
-        {
-            await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
-            return;
-        }
-
-        byte[] userBuf = new byte[authHeader[1]];
-        if (userBuf.Length > 0) await ReadExactAsync(localStream, userBuf, hct);
-        byte[] passLenBuf = new byte[1];
-        await ReadExactAsync(localStream, passLenBuf, hct);
-        byte[] passBuf = new byte[passLenBuf[0]];
-        if (passBuf.Length > 0) await ReadExactAsync(localStream, passBuf, hct);
-
-        string user = Encoding.UTF8.GetString(userBuf);
-        string pass = Encoding.UTF8.GetString(passBuf);
-        if (!TryAuthenticateAndParseRoute(user, pass, out string routeKey))
-        {
-            await localStream.WriteAsync(new byte[] { 0x01, 0x01 }, hct);
-            return;
-        }
-        await localStream.WriteAsync(new byte[] { 0x01, 0x00 }, hct);
 
         // Request: VER (1) + CMD (1) + RSV (1) + ATYP (1)
         byte[] req = new byte[4];
@@ -568,7 +599,8 @@ public sealed class BrowserProxyServer : IDisposable
                 }
             }
 
-            if (!TryAuthenticateHttpHeader(proxyAuthValue, out string routeKey))
+            string routeKey = DefaultRouteKey;
+            if (RequireAuth && !TryAuthenticateHttpHeader(proxyAuthValue, out routeKey))
             {
                 byte[] challenge = Encoding.ASCII.GetBytes(
                     "HTTP/1.1 407 Proxy Authentication Required\r\n" +
@@ -760,7 +792,8 @@ public sealed class BrowserProxyServer : IDisposable
         }
 
         string creds = Encoding.UTF8.GetString(decoded);
-        int sep = creds.LastIndexOf(':');
+        // RFC 7617: username cannot contain ':', whereas password may contain ':'.
+        int sep = creds.IndexOf(':');
         if (sep <= 0) return false;
         string user = creds[..sep];
         string pass = creds[(sep + 1)..];

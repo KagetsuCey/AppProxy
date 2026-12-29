@@ -671,6 +671,10 @@ public sealed class NativeMessagingHostRunner : IDisposable
             groupName = s.GroupName ?? string.Empty,
             nodeCount = s.LastNodeCount,
             lastUpdatedUtc = s.LastUpdatedUtc,
+            uploadBytes = s.UploadBytes,
+            downloadBytes = s.DownloadBytes,
+            totalBytes = s.TotalBytes,
+            expireUnixSeconds = s.ExpireUnixSeconds,
             trafficSummary = s.TrafficSummaryText,
             lastError = s.LastError ?? string.Empty
         }).ToList();
