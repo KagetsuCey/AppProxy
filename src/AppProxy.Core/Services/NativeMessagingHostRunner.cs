@@ -152,6 +152,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
     {
         using var host = new NativeMessagingHostRunner(baseDir);
         using var writeLock = new SemaphoreSlim(1, 1);
+        using var concurrencyGate = new SemaphoreSlim(16, 16);
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var inFlight = new List<Task>();
         var inFlightLock = new object();
@@ -166,19 +167,27 @@ public sealed class NativeMessagingHostRunner : IDisposable
                     break;
                 }
 
+                await concurrencyGate.WaitAsync(runCts.Token);
                 Task task = Task.Run(async () =>
                 {
-                    string responseJson = await host.HandleMessageJsonAsync(rawJson, runCts.Token);
-                    if (!runCts.IsCancellationRequested)
+                    try
                     {
-                        try
+                        string responseJson = await host.HandleMessageJsonAsync(rawJson, runCts.Token);
+                        if (!runCts.IsCancellationRequested)
                         {
-                            await NativeMessagingFraming.WriteMessageAsync(stdout, responseJson, writeLock, runCts.Token);
+                            try
+                            {
+                                await NativeMessagingFraming.WriteMessageAsync(stdout, responseJson, writeLock, runCts.Token);
+                            }
+                            catch
+                            {
+                                // Pipe closed by browser.
+                            }
                         }
-                        catch
-                        {
-                            // Pipe closed by browser.
-                        }
+                    }
+                    finally
+                    {
+                        concurrencyGate.Release();
                     }
                 }, CancellationToken.None);
 
@@ -226,15 +235,15 @@ public sealed class NativeMessagingHostRunner : IDisposable
             object data = type switch
             {
                 "ping" => BuildPingPayload(),
-                "getState" => await GetStateAsync(),
-                "reloadConfig" => await ReloadConfigAsync(),
+                "getState" => await GetStateAsync(ct),
+                "reloadConfig" => await ReloadConfigAsync(ct),
                 "getSubscriptions" => GetSubscriptionsPayload(),
                 "refreshSubscriptions" => await RefreshSubscriptionsAsync(root, ct),
                 "evaluateHost" => await EvaluateHostAsync(root, ct),
                 "setSiteRule" => await SetSiteRuleAsync(root, ct),
                 "removeSiteRule" => await RemoveSiteRuleAsync(root, ct),
-                "setRoute" => await SetRouteAsync(root),
-                "clearContainerRoute" => await ClearContainerRouteAsync(root),
+                "setRoute" => await SetRouteAsync(root, ct),
+                "clearContainerRoute" => await ClearContainerRouteAsync(root, ct),
                 "testProxy" => await TestProxyAsync(root, ct),
                 "detectExitIp" => await DetectExitIpAsync(root, ct),
                 "updateCnRules" => await UpdateCnRulesAsync(root, ct),
@@ -263,12 +272,12 @@ public sealed class NativeMessagingHostRunner : IDisposable
         };
     }
 
-    private async Task<object> GetStateAsync()
+    private async Task<object> GetStateAsync(CancellationToken ct)
     {
-        await _stateLock.WaitAsync();
+        await _stateLock.WaitAsync(ct);
         try
         {
-            await ReloadConfigIfChangedUnderLockAsync();
+            await ReloadConfigIfChangedUnderLockAsync(ct);
             return BuildStateSnapshot();
         }
         finally
@@ -277,7 +286,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
-    private async Task ReloadConfigIfChangedUnderLockAsync()
+    private async Task ReloadConfigIfChangedUnderLockAsync(CancellationToken ct = default)
     {
         string? diskHash = _configService.TryComputeFileHash();
         if (string.IsNullOrEmpty(diskHash) ||
@@ -289,7 +298,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         _config = _configService.Load();
         _lastConfigHash = diskHash;
         AppLocalization.SetLanguage(_config.Language);
-        await DisposeAllXraySidecarsAsync();
+        await DisposeAllXraySidecarsAsync(ct);
 
         foreach (var key in _routeStates.Keys.ToList())
         {
@@ -303,9 +312,9 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
-    private async Task<object> ReloadConfigAsync()
+    private async Task<object> ReloadConfigAsync(CancellationToken ct)
     {
-        await _stateLock.WaitAsync();
+        await _stateLock.WaitAsync(ct);
         try
         {
             _config = _configService.Load();
@@ -313,7 +322,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             AppLocalization.SetLanguage(_config.Language);
 
             // Rebuild Xray sidecars lazily on next request so edited node credentials or TUN settings take effect.
-            await DisposeAllXraySidecarsAsync();
+            await DisposeAllXraySidecarsAsync(ct);
 
             foreach (var key in _routeStates.Keys.ToList())
             {
@@ -333,7 +342,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
-    private async Task<object> SetRouteAsync(JsonElement root)
+    private async Task<object> SetRouteAsync(JsonElement root, CancellationToken ct)
     {
         string routeKey = TryGetString(root, "routeKey") ?? BrowserProxyServer.DefaultRouteKey;
         if (string.IsNullOrWhiteSpace(routeKey)) routeKey = BrowserProxyServer.DefaultRouteKey;
@@ -343,9 +352,11 @@ public sealed class NativeMessagingHostRunner : IDisposable
         bool bypassLan = TryGetBool(root, "bypassLan") ?? true;
         Guid? proxyId = TryParseGuid(TryGetString(root, "proxyId"));
 
-        await _stateLock.WaitAsync();
+        await _stateLock.WaitAsync(ct);
         try
         {
+            await ReloadConfigIfChangedUnderLockAsync(ct);
+
             if (enabled && proxyId.HasValue)
             {
                 IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
@@ -369,7 +380,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             var state = new NativeRouteState(routeKey, enabled, proxyId, bypassCn, bypassLan);
             _routeStates[routeKey] = state;
             _proxyServer.SetRoute(routeKey, BuildServerRoute(state));
-            await CleanupUnusedXraySidecarsAsync();
+            await CleanupUnusedXraySidecarsAsync(ct);
 
             return new
             {
@@ -384,7 +395,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
-    private async Task<object> ClearContainerRouteAsync(JsonElement root)
+    private async Task<object> ClearContainerRouteAsync(JsonElement root, CancellationToken ct)
     {
         string routeKey = TryGetString(root, "routeKey") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(routeKey) ||
@@ -393,12 +404,12 @@ public sealed class NativeMessagingHostRunner : IDisposable
             throw new InvalidOperationException("A non-default container routeKey is required.");
         }
 
-        await _stateLock.WaitAsync();
+        await _stateLock.WaitAsync(ct);
         try
         {
             _routeStates.Remove(routeKey);
             _proxyServer.RemoveRoute(routeKey);
-            await CleanupUnusedXraySidecarsAsync();
+            await CleanupUnusedXraySidecarsAsync(ct);
             return new { containerRoutes = BuildContainerRoutesPayload() };
         }
         finally
@@ -417,6 +428,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
+            await ReloadConfigIfChangedUnderLockAsync(ct);
             ProxyProfile original = _config.Proxies.FirstOrDefault(p => p.Id == proxyId)
                 ?? throw new InvalidOperationException("Proxy node not found.");
             proxyClone = original.Clone();
@@ -462,6 +474,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
+            await ReloadConfigIfChangedUnderLockAsync(ct);
             ProxyProfile original = _config.Proxies.FirstOrDefault(p => p.Id == proxyId)
                 ?? throw new InvalidOperationException("Proxy node not found.");
             proxyClone = original.Clone();
@@ -517,6 +530,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             await _stateLock.WaitAsync(ct);
             try
             {
+                await ReloadConfigIfChangedUnderLockAsync(ct);
                 cfg = _config;
                 if (downloadProxyId.HasValue)
                 {
@@ -659,9 +673,9 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
-    private async Task DisposeAllXraySidecarsAsync()
+    private async Task DisposeAllXraySidecarsAsync(CancellationToken ct = default)
     {
-        await _xrayLock.WaitAsync();
+        await _xrayLock.WaitAsync(ct);
         try
         {
             foreach (XraySidecarSession s in _xraySidecars.Values)
@@ -676,7 +690,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
-    private async Task CleanupUnusedXraySidecarsAsync()
+    private async Task CleanupUnusedXraySidecarsAsync(CancellationToken ct = default)
     {
         IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
         var activeIds = new HashSet<Guid>();
@@ -696,7 +710,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             }
         }
 
-        await _xrayLock.WaitAsync();
+        await _xrayLock.WaitAsync(ct);
         try
         {
             foreach (Guid id in _xraySidecars.Keys.ToList())
@@ -875,7 +889,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 _configService.Save(latest);
                 _config = latest;
                 _lastConfigHash = _configService.TryComputeFileHash();
-                await DisposeAllXraySidecarsAsync();
+                await DisposeAllXraySidecarsAsync(ct);
 
                 foreach (var key in _routeStates.Keys.ToList())
                 {
@@ -1056,7 +1070,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
-            await ReloadConfigIfChangedUnderLockAsync();
+            await ReloadConfigIfChangedUnderLockAsync(ct);
             return EvaluateHostForRoute(_config, GetRouteStateSnapshot(routeKey), rawHost);
         }
         finally

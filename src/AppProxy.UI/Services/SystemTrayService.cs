@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -29,9 +30,7 @@ public sealed class SystemTrayService : IDisposable
     private const int NIN_KEYSELECT = 0x0401;
 
     private static readonly IntPtr IDI_APPLICATION = new(32512);
-    private const uint IMAGE_ICON = 1;
-    private const uint LR_LOADFROMFILE = 0x00000010;
-    private const uint LR_DEFAULTSIZE = 0x00000040;
+    private const uint WM_NULL = 0x0000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NOTIFYICONDATAW
@@ -63,8 +62,15 @@ public sealed class SystemTrayService : IDisposable
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern uint ExtractIconExW(string lpszFile, int nIconIndex, IntPtr[]? phiconLarge, IntPtr[]? phiconSmall, uint nIcons);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr LoadImageW(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr CreateIconFromResourceEx(
+        IntPtr presbits,
+        uint dwResSize,
+        [MarshalAs(UnmanagedType.Bool)] bool fIcon,
+        uint dwVer,
+        int cxDesired,
+        int cyDesired,
+        uint flags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
@@ -76,6 +82,10 @@ public sealed class SystemTrayService : IDisposable
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string lpString);
@@ -201,6 +211,7 @@ public sealed class SystemTrayService : IDisposable
 
             ContextMenu menu = BuildContextMenu();
             _activeMenu = menu;
+            menu.StaysOpen = false;
             menu.Placement = PlacementMode.MousePoint;
             menu.Closed += (_, _) =>
             {
@@ -212,6 +223,7 @@ public sealed class SystemTrayService : IDisposable
 
             SetForegroundWindow(_hwndSource.Handle);
             menu.IsOpen = true;
+            PostMessageW(_hwndSource.Handle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
         }
         catch
         {
@@ -233,41 +245,6 @@ public sealed class SystemTrayService : IDisposable
     {
         try
         {
-            var uri = new Uri("pack://application:,,,/AppProxy.UI;component/Assets/AppProxy.ico", UriKind.Absolute);
-            StreamResourceInfo? resource = Application.GetResourceStream(uri);
-            if (resource?.Stream is not null)
-            {
-                string tempIco = Path.Combine(Path.GetTempPath(), $"AppProxyTray_{Environment.ProcessId}.ico");
-                try
-                {
-                    using (resource.Stream)
-                    using (var fs = new FileStream(tempIco, FileMode.Create, FileAccess.Write, FileShare.Read))
-                    {
-                        resource.Stream.CopyTo(fs);
-                    }
-
-                    IntPtr hIcon = LoadImageW(IntPtr.Zero, tempIco, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
-                    if (hIcon == IntPtr.Zero)
-                    {
-                        hIcon = LoadImageW(IntPtr.Zero, tempIco, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE);
-                    }
-                    if (hIcon != IntPtr.Zero)
-                    {
-                        return (hIcon, true);
-                    }
-                }
-                finally
-                {
-                    try { if (File.Exists(tempIco)) File.Delete(tempIco); } catch { }
-                }
-            }
-        }
-        catch
-        {
-        }
-
-        try
-        {
             string? exePath = Environment.ProcessPath;
             if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
             {
@@ -283,7 +260,87 @@ public sealed class SystemTrayService : IDisposable
         {
         }
 
+        try
+        {
+            var uri = new Uri("pack://application:,,,/AppProxy.UI;component/Assets/AppProxy.ico", UriKind.Absolute);
+            StreamResourceInfo? resource = Application.GetResourceStream(uri);
+            if (resource?.Stream is not null)
+            {
+                using Stream s = resource.Stream;
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                IntPtr hIcon = CreateIconFromIcoBytes(ms.ToArray(), targetSize: 16);
+                if (hIcon != IntPtr.Zero)
+                {
+                    return (hIcon, true);
+                }
+            }
+        }
+        catch
+        {
+        }
+
         return (LoadIconW(IntPtr.Zero, IDI_APPLICATION), false);
+    }
+
+    private static IntPtr CreateIconFromIcoBytes(byte[] icoBytes, int targetSize)
+    {
+        if (icoBytes.Length < 6) return IntPtr.Zero;
+        ReadOnlySpan<byte> span = icoBytes;
+        ushort reserved = BinaryPrimitives.ReadUInt16LittleEndian(span[..2]);
+        ushort type = BinaryPrimitives.ReadUInt16LittleEndian(span[2..4]);
+        ushort count = BinaryPrimitives.ReadUInt16LittleEndian(span[4..6]);
+        if (reserved != 0 || type != 1 || count == 0) return IntPtr.Zero;
+
+        int bestOffset = -1;
+        int bestLength = 0;
+        int bestScore = int.MaxValue;
+        int bestBpp = -1;
+
+        for (int i = 0; i < count; i++)
+        {
+            int entryPos = 6 + (i * 16);
+            if (entryPos + 16 > span.Length) break;
+
+            int width = span[entryPos] == 0 ? 256 : span[entryPos];
+            ushort bpp = BinaryPrimitives.ReadUInt16LittleEndian(span[(entryPos + 6)..(entryPos + 8)]);
+            uint bytesInRes = BinaryPrimitives.ReadUInt32LittleEndian(span[(entryPos + 8)..(entryPos + 12)]);
+            uint imageOffset = BinaryPrimitives.ReadUInt32LittleEndian(span[(entryPos + 12)..(entryPos + 16)]);
+
+            if (bytesInRes == 0 || imageOffset > (uint)span.Length || bytesInRes > (uint)span.Length - imageOffset)
+            {
+                continue;
+            }
+
+            int score = Math.Abs(width - targetSize);
+            if (score < bestScore || (score == bestScore && bpp > bestBpp))
+            {
+                bestScore = score;
+                bestBpp = bpp;
+                bestOffset = (int)imageOffset;
+                bestLength = (int)bytesInRes;
+            }
+        }
+
+        if (bestOffset < 0 || bestLength <= 0) return IntPtr.Zero;
+
+        GCHandle pin = GCHandle.Alloc(icoBytes, GCHandleType.Pinned);
+        try
+        {
+            IntPtr ptr = IntPtr.Add(pin.AddrOfPinnedObject(), bestOffset);
+            return CreateIconFromResourceEx(
+                ptr,
+                (uint)bestLength,
+                fIcon: true,
+                dwVer: 0x00030000,
+                cxDesired: targetSize,
+                cyDesired: targetSize,
+                flags: 0);
+        }
+        finally
+        {
+            pin.Free();
+        }
     }
 
     public void Dispose()

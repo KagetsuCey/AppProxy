@@ -12,6 +12,7 @@ public sealed class SingleInstanceGuard : IDisposable
     private static readonly HashSet<string> ActiveProcessKeys = new(StringComparer.Ordinal);
     private readonly string _pipeName;
     private readonly string? _instanceKey;
+    private readonly TimeSpan _activationReadTimeout;
     private readonly Mutex _mutex;
     private readonly bool _ownsMutex;
     private readonly CancellationTokenSource _cts = new();
@@ -20,10 +21,15 @@ public sealed class SingleInstanceGuard : IDisposable
     public bool IsPrimaryInstance => _ownsMutex;
     public event Action? ActivationRequested;
 
-    public SingleInstanceGuard(string instanceKey = "AppProxy_UI_SingleInstance_v1")
+    public SingleInstanceGuard(
+        string instanceKey = "AppProxy_UI_SingleInstance_v1",
+        TimeSpan? activationReadTimeout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instanceKey);
         _pipeName = $"{instanceKey}_Activate";
+        _activationReadTimeout = activationReadTimeout is { } t && t > TimeSpan.Zero
+            ? t
+            : TimeSpan.FromSeconds(1);
         string mutexName = $@"Local\{instanceKey}";
 
         bool createdNew;
@@ -125,13 +131,19 @@ public sealed class SingleInstanceGuard : IDisposable
 
                     using (server)
                     {
-                        string? line = await ReadBoundedLineAsync(server, MaxActivationLineBytes, ct);
+                        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        readCts.CancelAfter(_activationReadTimeout);
+                        string? line = await ReadBoundedLineAsync(server, MaxActivationLineBytes, readCts.Token);
                         if (string.Equals(line?.Trim(), "ACTIVATE", StringComparison.OrdinalIgnoreCase))
                         {
                             ActivationRequested?.Invoke();
                         }
                     }
                     server = null;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    server?.Dispose();
                 }
                 catch (OperationCanceledException)
                 {

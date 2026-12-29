@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Pipes;
 using System.Windows.Controls;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
@@ -35,6 +36,30 @@ public class SingleInstanceAndTrayTests
         // After primary disposes, a new instance can acquire primary ownership cleanly.
         using var replacement = new SingleInstanceGuard(key);
         Assert.True(replacement.IsPrimaryInstance);
+    }
+
+    [Fact]
+    public async Task SingleInstanceGuard_StalledClientDoesNotBlockSubsequentActivation()
+    {
+        string key = $"AppProxy_Test_Stalled_{Guid.NewGuid():N}";
+        string pipeName = $"{key}_Activate";
+        var activated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var primary = new SingleInstanceGuard(key, activationReadTimeout: TimeSpan.FromMilliseconds(200));
+        Assert.True(primary.IsPrimaryInstance);
+        primary.ActivationRequested += () => activated.TrySetResult();
+
+        using var stalledClient = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+        await stalledClient.ConnectAsync(2000);
+
+        // Hold the silent connection open longer than the read timeout.
+        await Task.Delay(350);
+
+        using var secondary = new SingleInstanceGuard(key);
+        Assert.False(secondary.IsPrimaryInstance);
+        Assert.True(secondary.SignalPrimaryInstance(timeoutMs: 2000));
+
+        await activated.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
     [Fact]

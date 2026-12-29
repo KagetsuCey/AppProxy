@@ -998,6 +998,13 @@ public class NativeMessagingTests
 
         await serveEcho;
 
+        // Wait briefly for the server's accept task to release its active connection counter after EOF.
+        var drainDeadline = DateTime.UtcNow.AddSeconds(1);
+        while (server.GetCounters().ActiveConnections > 0 && DateTime.UtcNow < drainDeadline)
+        {
+            await Task.Delay(10, cts.Token);
+        }
+
         BrowserProxyCounters counters = server.GetCounters();
         BrowserProxyStats stats = server.GetStats();
         Assert.Equal(stats.ActiveConnections, counters.ActiveConnections);
@@ -1485,6 +1492,275 @@ public class NativeMessagingTests
         await TestProcessHelper.ReadExactAsync(stream, rep, ct);
         return rep[1];
     }
+
+    [Fact]
+    public async Task BrowserProxyServer_Failover_ReusesCooldownAcrossRequests()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        int echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+
+        using var backupListener = new TcpListener(IPAddress.Loopback, 0);
+        backupListener.Start();
+        int backupPort = ((IPEndPoint)backupListener.LocalEndpoint).Port;
+
+        // Hold a silent listener that accepts TCP and never replies so the primary waits the full failover timeout.
+        using var blackholePrimary = new TcpListener(IPAddress.Loopback, 0);
+        blackholePrimary.Start();
+        int blackholePort = ((IPEndPoint)blackholePrimary.LocalEndpoint).Port;
+        var heldSockets = new List<TcpClient>();
+        var acceptBlackhole = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    TcpClient c = await blackholePrimary.AcceptTcpClientAsync(cts.Token);
+                    lock (heldSockets) heldSockets.Add(c);
+                }
+                catch { break; }
+            }
+        }, cts.Token);
+
+        Task serveEcho = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                using TcpClient c = await echoListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream s = c.GetStream();
+                byte[] buf = new byte[32];
+                int n = await s.ReadAsync(buf, cts.Token);
+                await s.WriteAsync(buf.AsMemory(0, n), cts.Token);
+            }
+        }, cts.Token);
+
+        Task serveBackup = Task.Run(async () =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                using TcpClient c = await backupListener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream s = c.GetStream();
+                await ServeMinimalSocks5OnceAsync(s, cts.Token);
+            }
+        }, cts.Token);
+
+        try
+        {
+            var primary = new ProxyProfile { Name = "SlowPrimary", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = blackholePort, FailoverTimeoutSeconds = 2 };
+            var backup = new ProxyProfile { Name = "HealthyBackup", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = backupPort };
+            var router = TrafficRouter.CreateFromData(bypassLan: false, bypassCn: false, [], cnData: null);
+            using var server = new BrowserProxyServer(new BrowserProxyRoute(
+                Proxy: primary,
+                Router: router,
+                BypassGlobalTun: false,
+                DirectBypassGlobalTun: false,
+                PreferredOutboundInterface: null,
+                FailoverCandidates: [primary, backup],
+                FailoverTimeoutSeconds: 2));
+
+            string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+
+            async Task SendConnectEchoAsync(string text)
+            {
+                using var c = new TcpClient();
+                await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+                using NetworkStream ns = c.GetStream();
+                await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+                string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+                Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+                byte[] payload = Encoding.ASCII.GetBytes(text);
+                await ns.WriteAsync(payload, cts.Token);
+                byte[] resp = new byte[payload.Length];
+                await TestProcessHelper.ReadExactAsync(ns, resp, cts.Token);
+                Assert.Equal(text, Encoding.ASCII.GetString(resp));
+            }
+
+            var sw1 = System.Diagnostics.Stopwatch.StartNew();
+            await SendConnectEchoAsync("REQ1");
+            sw1.Stop();
+            Assert.True(sw1.ElapsedMilliseconds >= 1500, $"Expected first request to hit failover timeout, took {sw1.ElapsedMilliseconds}ms");
+
+            var sw2 = System.Diagnostics.Stopwatch.StartNew();
+            await SendConnectEchoAsync("REQ2");
+            sw2.Stop();
+            Assert.True(sw2.ElapsedMilliseconds < 1000, $"Expected second request to skip dead primary via cooldown, took {sw2.ElapsedMilliseconds}ms");
+
+            await Task.WhenAll(serveBackup, serveEcho);
+        }
+        finally
+        {
+            cts.Cancel();
+            blackholePrimary.Stop();
+            lock (heldSockets)
+            {
+                foreach (TcpClient h in heldSockets) h.Dispose();
+                heldSockets.Clear();
+            }
+            try { await acceptBlackhole; } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_PlainHttp_StripsHopByHopHeadersAndRejectsSmuggling()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var originListener = new TcpListener(IPAddress.Loopback, 0);
+        originListener.Start();
+        int originPort = ((IPEndPoint)originListener.LocalEndpoint).Port;
+        string capturedRequest = string.Empty;
+
+        Task serveOrigin = Task.Run(async () =>
+        {
+            using TcpClient c = await originListener.AcceptTcpClientAsync(cts.Token);
+            using NetworkStream ns = c.GetStream();
+            byte[] buf = new byte[4096];
+            int n = await ns.ReadAsync(buf, cts.Token);
+            capturedRequest = Encoding.ASCII.GetString(buf, 0, n);
+            string resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(resp), cts.Token);
+        }, cts.Token);
+
+        var directRouter = TrafficRouter.CreateFromData(bypassLan: false, bypassCn: false, [], cnData: null);
+        using var server = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: null,
+            Router: directRouter,
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null));
+        string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+
+        // 1. Valid plain HTTP request with hop-by-hop headers and custom Connection header
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            string req =
+                $"GET http://127.0.0.1:{originPort}/check HTTP/1.1\r\n" +
+                $"Host: 127.0.0.1:{originPort}\r\n" +
+                $"Proxy-Authorization: Basic {auth}\r\n" +
+                "Connection: keep-alive, X-Custom-Hop\r\n" +
+                "Keep-Alive: timeout=5\r\n" +
+                "Proxy-Authenticate: Basic\r\n" +
+                "TE: trailers\r\n" +
+                "Trailers: X-End\r\n" +
+                "Upgrade: h2c\r\n" +
+                "X-Custom-Hop: secret-hop\r\n" +
+                "X-Normal: keep-me\r\n\r\n";
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(req), cts.Token);
+            using var ms = new MemoryStream();
+            await ns.CopyToAsync(ms, cts.Token);
+            string fullResp = Encoding.ASCII.GetString(ms.ToArray());
+            Assert.Contains("200 OK", fullResp, StringComparison.Ordinal);
+        }
+
+        await serveOrigin;
+        Assert.DoesNotContain("Proxy-Authorization", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Keep-Alive", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Proxy-Authenticate", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("TE:", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Trailers:", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Upgrade:", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("X-Custom-Hop", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("X-Normal: keep-me", capturedRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Connection: close", capturedRequest, StringComparison.OrdinalIgnoreCase);
+
+        // 2. Reject Content-Length + Transfer-Encoding smuggling attempt
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            string req =
+                $"POST http://127.0.0.1:{originPort}/smuggle HTTP/1.1\r\n" +
+                $"Host: 127.0.0.1:{originPort}\r\n" +
+                $"Proxy-Authorization: Basic {auth}\r\n" +
+                "Content-Length: 4\r\n" +
+                "Transfer-Encoding: chunked\r\n\r\n";
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(req), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("400 Bad Request", hdr, StringComparison.Ordinal);
+        }
+
+        // 3. Reject invalid HTTP version
+        using (var c = new TcpClient())
+        {
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            string req =
+                $"GET http://127.0.0.1:{originPort}/bad HTTP/9.9\r\n" +
+                $"Host: 127.0.0.1:{originPort}\r\n" +
+                $"Proxy-Authorization: Basic {auth}\r\n\r\n";
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(req), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("400 Bad Request", hdr, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task NativeMessagingHost_SetRoute_AutoReloadsDiskConfigChanges()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmAutoReload_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfgService = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            cfgService.Save(new AppConfig { Proxies = [] });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+
+            // Add a brand new proxy on disk WITHOUT calling getState or reloadConfig on host.
+            var added = new ProxyProfile { Name = "AddedOnDisk", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 };
+            cfgService.Save(new AppConfig { Proxies = [added] });
+
+            string respJson = await host.HandleMessageJsonAsync(
+                JsonSerializer.Serialize(new
+                {
+                    id = "1",
+                    type = "setRoute",
+                    routeKey = "default",
+                    enabled = true,
+                    proxyId = added.Id.ToString("D")
+                }),
+                cts.Token);
+
+            using JsonDocument doc = JsonDocument.Parse(respJson);
+            Assert.True(doc.RootElement.GetProperty("ok").GetBoolean(), respJson);
+            Assert.Equal(added.Id.ToString("D"), doc.RootElement.GetProperty("data").GetProperty("route").GetProperty("proxyId").GetString());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public Task MainViewModel_SaveConfiguration_PreservesExternalRoutingRulesDuringDeferredBatchReload() =>
+        WpfTestHost.WithViewModelAsync((vm, cfgService) =>
+        {
+            vm.IsProxyBatchRunning = true;
+
+            var externalRule = new RoutingRule
+            {
+                Type = RoutingRuleType.DomainSuffix,
+                Pattern = "external-ext.example",
+                Action = RoutingAction.Direct,
+                Enabled = true
+            };
+            AppConfig disk = cfgService.Load();
+            disk.RoutingRules.Add(externalRule);
+            cfgService.Save(disk);
+
+            // Because a batch is running, reload is deferred (_pendingConfigReloadAfterBatch = true).
+            Assert.False(vm.ReloadExternalConfigChanges());
+
+            // Saving desktop state mid-batch must preserve the externally added rule instead of overwriting it.
+            vm.SaveConfiguration();
+
+            AppConfig afterSave = cfgService.Load();
+            Assert.Contains(afterSave.RoutingRules, r => r.Pattern == "external-ext.example" && r.Action == RoutingAction.Direct);
+        }, seedEmptyConfig: true, prefix: "AppProxy_SaveRace_");
 
     [Fact]
     public Task MainViewModel_SharedProxy_SyncWritesBackGeneratedCredentials() =>

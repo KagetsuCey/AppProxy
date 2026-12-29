@@ -1,6 +1,7 @@
 const HOST_NAME = "com.appproxy.host";
 const KEEPALIVE_ALARM = "appproxy-keepalive";
 const REQUEST_TIMEOUT_MS = 35000;
+const IDLE_DISCONNECT_MS = 15000;
 const BYPASS_LIST = [
   "<local>",
   "localhost",
@@ -28,6 +29,7 @@ let nativePort = null;
 let hostConnected = false;
 let lastHostError = "";
 let intentionalDisconnect = false;
+let idleDisconnectTimer = null;
 let nextReqId = 1;
 const pending = new Map();
 const authRetries = new Map();
@@ -80,7 +82,31 @@ async function setSessionState(enabled, info) {
   }
 }
 
+function clearIdleDisconnectTimer() {
+  if (idleDisconnectTimer !== null) {
+    clearTimeout(idleDisconnectTimer);
+    idleDisconnectTimer = null;
+  }
+}
+
+function scheduleIdleDisconnectIfUnused(prefsOverride) {
+  clearIdleDisconnectTimer();
+  if (prefsOverride?.enabled || !nativePort) return;
+  idleDisconnectTimer = setTimeout(async () => {
+    idleDisconnectTimer = null;
+    try {
+      const latest = await getPrefs();
+      if (!latest.enabled && nativePort && pending.size === 0) {
+        disconnectPortSilently();
+      }
+    } catch {
+      // ignore
+    }
+  }, IDLE_DISCONNECT_MS);
+}
+
 function disconnectPortSilently() {
+  clearIdleDisconnectTimer();
   if (!nativePort) return;
   const port = nativePort;
   intentionalDisconnect = true;
@@ -229,6 +255,7 @@ function ensurePort() {
 }
 
 function sendNative(type, payload = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  clearIdleDisconnectTimer();
   return new Promise((resolve, reject) => {
     let port;
     try {
@@ -406,51 +433,86 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           lastHostError = error;
           updateBadge("error");
         }
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: !error, error, hostConnected, prefs, hostState };
       }
 
       case "updatePrefs": {
-        const nextPrefs = await savePrefs(msg.partial || {});
-        if (typeof msg.partial?.webrtcProtect === "boolean") {
-          await applyWebRtcPolicy(nextPrefs.webrtcProtect);
-        }
-        if (
-          "enabled" in (msg.partial || {}) ||
-          "proxyId" in (msg.partial || {}) ||
-          "bypassCn" in (msg.partial || {}) ||
-          "bypassLan" in (msg.partial || {})
-        ) {
-          const routeRes = await syncRouteWithHost(nextPrefs);
+        const partial = msg.partial || {};
+        const candidatePrefs = { ...prefs, ...partial };
+        const routeChanged =
+          "enabled" in partial ||
+          "proxyId" in partial ||
+          "bypassCn" in partial ||
+          "bypassLan" in partial;
+
+        if (routeChanged) {
+          if (!candidatePrefs.enabled) {
+            if (hostConnected) {
+              await sendNative("setRoute", {
+                routeKey: "default",
+                enabled: false,
+                proxyId: candidatePrefs.proxyId || null,
+                bypassCn: Boolean(candidatePrefs.bypassCn),
+                bypassLan: Boolean(candidatePrefs.bypassLan)
+              }).catch(() => {});
+            }
+            await setSessionState(false, null);
+            await applyBrowserProxy(false, null);
+            disconnectPortSilently();
+            const nextPrefs = await savePrefs(partial);
+            if (typeof partial.webrtcProtect === "boolean") {
+              await applyWebRtcPolicy(nextPrefs.webrtcProtect);
+            }
+            return { ok: true, prefs: nextPrefs };
+          }
+
+          // Validate/sync with Native Host before persisting enabled state to storage.
+          const routeRes = await syncRouteWithHost(candidatePrefs);
+          const nextPrefs = await savePrefs(partial);
+          if (typeof partial.webrtcProtect === "boolean") {
+            await applyWebRtcPolicy(nextPrefs.webrtcProtect);
+          }
           return { ok: true, prefs: nextPrefs, routeRes };
         }
-        if ("failClosed" in (msg.partial || {}) && nextPrefs.enabled && !hostConnected) {
+
+        const nextPrefs = await savePrefs(partial);
+        if (typeof partial.webrtcProtect === "boolean") {
+          await applyWebRtcPolicy(nextPrefs.webrtcProtect);
+        }
+        if ("failClosed" in partial && nextPrefs.enabled && !hostConnected) {
           if (nextPrefs.failClosed) {
             await applyFailClosedBlackhole();
           } else {
             await applyBrowserProxy(false, null);
           }
         }
+        scheduleIdleDisconnectIfUnused(nextPrefs);
         return { ok: true, prefs: nextPrefs };
       }
 
       case "reloadConfig": {
         const hostState = await sendNative("reloadConfig");
         await syncRouteWithHost(prefs);
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, hostState, prefs };
       }
 
       case "testProxy": {
         const data = await sendNative("testProxy", { proxyId: msg.proxyId });
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 
       case "detectExitIp": {
         const data = await sendNative("detectExitIp", { proxyId: msg.proxyId });
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 
       case "updateCnRules": {
         const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null }, 120000);
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 
@@ -464,16 +526,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             await syncRouteWithHost(nextPrefs);
           }
         }
+        scheduleIdleDisconnectIfUnused(nextPrefs);
         return { ok: true, data, prefs: nextPrefs };
       }
 
       case "getStats": {
         const data = await sendNative("getStats");
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 
       case "evaluateHost": {
         const data = await sendNative("evaluateHost", { host: msg.host, routeKey: "default" });
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 
@@ -485,6 +550,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           host: msg.host || msg.pattern,
           routeKey: "default"
         });
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 
@@ -496,6 +562,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           host: msg.host || msg.pattern || "",
           routeKey: "default"
         });
+        scheduleIdleDisconnectIfUnused(prefs);
         return { ok: true, data };
       }
 

@@ -1,5 +1,6 @@
 const HOST_NAME = "com.appproxy.host";
 const REQUEST_TIMEOUT_MS = 35000;
+const IDLE_DISCONNECT_MS = 15000;
 
 const DEFAULT_PREFS = {
   enabled: false,
@@ -16,6 +17,7 @@ let nativePort = null;
 let hostConnected = false;
 let lastHostError = "";
 let intentionalDisconnect = false;
+let idleDisconnectTimer = null;
 let nextReqId = 1;
 const pending = new Map();
 
@@ -90,7 +92,31 @@ function hasAnyEnabledRoute(prefs) {
   return Object.values(prefs.containerRoutes || {}).some((r) => r && r.enabled);
 }
 
+function clearIdleDisconnectTimer() {
+  if (idleDisconnectTimer !== null) {
+    clearTimeout(idleDisconnectTimer);
+    idleDisconnectTimer = null;
+  }
+}
+
+function scheduleIdleDisconnectIfUnused(prefsOverride) {
+  clearIdleDisconnectTimer();
+  if (hasAnyEnabledRoute(prefsOverride) || !nativePort) return;
+  idleDisconnectTimer = setTimeout(async () => {
+    idleDisconnectTimer = null;
+    try {
+      const latest = await getPrefs();
+      if (!hasAnyEnabledRoute(latest) && nativePort && pending.size === 0) {
+        disconnectPortSilently();
+      }
+    } catch {
+      // ignore
+    }
+  }, IDLE_DISCONNECT_MS);
+}
+
 function disconnectPortSilently() {
+  clearIdleDisconnectTimer();
   if (!nativePort) return;
   const port = nativePort;
   intentionalDisconnect = true;
@@ -151,6 +177,7 @@ function ensurePort() {
 }
 
 function sendNative(type, payload = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  clearIdleDisconnectTimer();
   return new Promise((resolve, reject) => {
     let port;
     try {
@@ -357,11 +384,13 @@ browser.runtime.onMessage.addListener((msg) => {
             lastHostError = error;
           }
           refreshBadge();
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: !error, error, hostConnected, prefs, hostState, containers };
         }
 
         case "updatePrefs": {
           const routeKey = msg.routeKey || "default";
+          const partial = msg.partial || {};
           if (routeKey !== "default") {
             const existing = prefs.containerRoutes[routeKey] || {
               enabled: true,
@@ -369,55 +398,101 @@ browser.runtime.onMessage.addListener((msg) => {
               bypassCn: prefs.bypassCn,
               bypassLan: true
             };
-            const merged = { ...existing, ...(msg.partial || {}) };
-            const containerRoutes = { ...prefs.containerRoutes, [routeKey]: merged };
-            const nextPrefs = await savePrefs({ containerRoutes });
+            const merged = { ...existing, ...partial };
+            const candidateContainerRoutes = { ...prefs.containerRoutes, [routeKey]: merged };
+
+            if (!merged.enabled) {
+              if (hostConnected) {
+                await sendNative("setRoute", {
+                  routeKey,
+                  enabled: false,
+                  proxyId: merged.proxyId || null,
+                  bypassCn: Boolean(merged.bypassCn),
+                  bypassLan: merged.bypassLan !== false
+                }).catch(() => {});
+              }
+              failedContainers.delete(routeKey);
+              const nextPrefs = await savePrefs({ containerRoutes: candidateContainerRoutes });
+              if (!hasAnyEnabledRoute(nextPrefs)) {
+                disconnectPortSilently();
+              }
+              refreshBadge();
+              return { ok: true, prefs: nextPrefs };
+            }
+
+            // Validate/sync with Native Host before persisting enabled container route.
             const routeRes = await sendNative("setRoute", {
               routeKey,
-              enabled: Boolean(merged.enabled),
+              enabled: true,
               proxyId: merged.proxyId || null,
               bypassCn: Boolean(merged.bypassCn),
               bypassLan: merged.bypassLan !== false
             });
+            if (routeRes?.localProxy) {
+              cachedLocalProxy = routeRes.localProxy;
+            }
             if (routeRes?.localProxy?.username) {
               containerUsernames[routeKey] = routeRes.localProxy.username;
               failedContainers.delete(routeKey);
-            } else if (merged.enabled) {
-              failedContainers.add(routeKey);
             } else {
-              failedContainers.delete(routeKey);
+              failedContainers.add(routeKey);
             }
-            if (!hasAnyEnabledRoute(nextPrefs)) {
-              disconnectPortSilently();
+            const nextPrefs = await savePrefs({ containerRoutes: candidateContainerRoutes });
+            refreshBadge();
+            return { ok: true, prefs: nextPrefs, routeRes };
+          }
+
+          const candidatePrefs = { ...prefs, ...partial };
+          const routeChanged =
+            "enabled" in partial ||
+            "proxyId" in partial ||
+            "bypassCn" in partial ||
+            "bypassLan" in partial;
+
+          if (routeChanged) {
+            if (!candidatePrefs.enabled) {
+              if (hostConnected) {
+                await sendNative("setRoute", {
+                  routeKey: "default",
+                  enabled: false,
+                  proxyId: candidatePrefs.proxyId || null,
+                  bypassCn: Boolean(candidatePrefs.bypassCn),
+                  bypassLan: Boolean(candidatePrefs.bypassLan)
+                }).catch(() => {});
+              }
+              const nextPrefs = await savePrefs(partial);
+              if (typeof partial.webrtcProtect === "boolean") {
+                await applyWebRtcPolicy(nextPrefs.webrtcProtect);
+              }
+              if (!hasAnyEnabledRoute(nextPrefs)) {
+                disconnectPortSilently();
+              }
+              refreshBadge();
+              return { ok: true, prefs: nextPrefs };
+            }
+
+            // Validate/sync with Native Host before persisting enabled default route.
+            const routeRes = await sendNative("setRoute", {
+              routeKey: "default",
+              enabled: true,
+              proxyId: candidatePrefs.proxyId || null,
+              bypassCn: Boolean(candidatePrefs.bypassCn),
+              bypassLan: Boolean(candidatePrefs.bypassLan)
+            });
+            if (routeRes?.localProxy) cachedLocalProxy = routeRes.localProxy;
+            const nextPrefs = await savePrefs(partial);
+            if (typeof partial.webrtcProtect === "boolean") {
+              await applyWebRtcPolicy(nextPrefs.webrtcProtect);
             }
             refreshBadge();
             return { ok: true, prefs: nextPrefs, routeRes };
           }
 
-          const nextPrefs = await savePrefs(msg.partial || {});
-          if (typeof msg.partial?.webrtcProtect === "boolean") {
+          const nextPrefs = await savePrefs(partial);
+          if (typeof partial.webrtcProtect === "boolean") {
             await applyWebRtcPolicy(nextPrefs.webrtcProtect);
           }
-          if (
-            "enabled" in (msg.partial || {}) ||
-            "proxyId" in (msg.partial || {}) ||
-            "bypassCn" in (msg.partial || {}) ||
-            "bypassLan" in (msg.partial || {})
-          ) {
-            const routeRes = await sendNative("setRoute", {
-              routeKey: "default",
-              enabled: Boolean(nextPrefs.enabled),
-              proxyId: nextPrefs.proxyId || null,
-              bypassCn: Boolean(nextPrefs.bypassCn),
-              bypassLan: Boolean(nextPrefs.bypassLan)
-            });
-            if (routeRes?.localProxy) cachedLocalProxy = routeRes.localProxy;
-            if (!hasAnyEnabledRoute(nextPrefs)) {
-              disconnectPortSilently();
-            }
-            refreshBadge();
-            return { ok: true, prefs: nextPrefs, routeRes };
-          }
+          scheduleIdleDisconnectIfUnused(nextPrefs);
           return { ok: true, prefs: nextPrefs };
         }
 
@@ -432,7 +507,10 @@ browser.runtime.onMessage.addListener((msg) => {
           failedContainers.delete(routeKey);
           const nextPrefs = await savePrefs({ containerRoutes });
           if (hostConnected) {
-            await sendNative("clearContainerRoute", { routeKey });
+            await sendNative("clearContainerRoute", { routeKey }).catch(() => {});
+          }
+          if (!hasAnyEnabledRoute(nextPrefs)) {
+            disconnectPortSilently();
           }
           refreshBadge();
           return { ok: true, prefs: nextPrefs };
@@ -441,21 +519,25 @@ browser.runtime.onMessage.addListener((msg) => {
         case "reloadConfig": {
           const hostState = await sendNative("reloadConfig");
           await syncAllRoutesWithHost();
+          scheduleIdleDisconnectIfUnused(cachedPrefs);
           return { ok: true, hostState, prefs: cachedPrefs };
         }
 
         case "testProxy": {
           const data = await sendNative("testProxy", { proxyId: msg.proxyId });
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 
         case "detectExitIp": {
           const data = await sendNative("detectExitIp", { proxyId: msg.proxyId });
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 
         case "updateCnRules": {
           const data = await sendNative("updateCnRules", { downloadProxyId: msg.downloadProxyId || null }, 120000);
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 
@@ -485,16 +567,19 @@ browser.runtime.onMessage.addListener((msg) => {
               disconnectPortSilently();
             }
           }
+          scheduleIdleDisconnectIfUnused(cachedPrefs);
           return { ok: true, data, prefs: cachedPrefs };
         }
 
         case "getStats": {
           const data = await sendNative("getStats");
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 
         case "evaluateHost": {
           const data = await sendNative("evaluateHost", { host: msg.host, routeKey: msg.routeKey || "default" });
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 
@@ -506,6 +591,7 @@ browser.runtime.onMessage.addListener((msg) => {
             host: msg.host || msg.pattern,
             routeKey: msg.routeKey || "default"
           });
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 
@@ -517,6 +603,7 @@ browser.runtime.onMessage.addListener((msg) => {
             host: msg.host || msg.pattern || "",
             routeKey: msg.routeKey || "default"
           });
+          scheduleIdleDisconnectIfUnused(prefs);
           return { ok: true, data };
         }
 

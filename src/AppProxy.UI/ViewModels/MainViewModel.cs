@@ -621,6 +621,48 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void SaveConfiguration()
     {
+        if ((IsProxyBatchRunning || _pendingConfigReloadAfterBatch) &&
+            !string.IsNullOrEmpty(_lastKnownConfigHash))
+        {
+            string? diskHash = _configService.TryComputeFileHash();
+            if (!string.IsNullOrEmpty(diskHash) &&
+                !string.Equals(diskHash, _lastKnownConfigHash, StringComparison.Ordinal))
+            {
+                try
+                {
+                    AppConfig fresh = _configService.Load();
+                    bool prevInit = _isInitializing;
+                    _isInitializing = true;
+                    try
+                    {
+                        RoutingRules.Clear();
+                        foreach (RoutingRule rule in fresh.RoutingRules ?? [])
+                        {
+                            RoutingRules.Add(rule);
+                        }
+
+                        var existingSubIds = Subscriptions.Select(s => s.Id).ToHashSet();
+                        foreach (ProxySubscription sub in fresh.Subscriptions ?? [])
+                        {
+                            if (existingSubIds.Add(sub.Id))
+                            {
+                                Subscriptions.Add(sub);
+                            }
+                        }
+
+                        _config.CnRulesLastUpdatedUtc = fresh.CnRulesLastUpdatedUtc;
+                    }
+                    finally
+                    {
+                        _isInitializing = prevInit;
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
         _config.Proxies = Proxies.ToList();
         _config.Subscriptions = Subscriptions.ToList();
         _config.IsProxiesGroupedView = IsProxiesGroupedView;

@@ -69,6 +69,7 @@ public sealed class BrowserProxyServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _connectionSlots = new(256, 256);
     private readonly ConcurrentDictionary<string, BrowserProxyRoute> _routes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ProxyFailoverState> _routeFailoverStates = new(StringComparer.Ordinal);
     private readonly byte[] _tokenBytes;
     private readonly byte[] _passwordBytes;
     private readonly Queue<BrowserProxyRequestLog> _recentLogs = new(MaxRecentLogs);
@@ -153,6 +154,7 @@ public sealed class BrowserProxyServer : IDisposable
         ArgumentNullException.ThrowIfNull(route);
         string normalized = NormalizeRouteKey(routeKey);
         _routes[normalized] = route;
+        _routeFailoverStates[normalized] = new ProxyFailoverState();
     }
 
     public bool RemoveRoute(string routeKey)
@@ -162,6 +164,7 @@ public sealed class BrowserProxyServer : IDisposable
         {
             return false;
         }
+        _routeFailoverStates.TryRemove(normalized, out _);
         return _routes.TryRemove(normalized, out _);
     }
 
@@ -657,7 +660,7 @@ public sealed class BrowserProxyServer : IDisposable
             try
             {
                 (upstreamClient, upstreamStream) = await ConnectUpstreamAsync(
-                    clientIp, route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+                    clientIp, routeKey, route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
             }
             catch (UnauthorizedAccessException)
             {
@@ -745,17 +748,51 @@ public sealed class BrowserProxyServer : IDisposable
             string target = requestParts[1];
             string version = requestParts[2];
 
+            if (!IsValidHttpToken(method) ||
+                !IsValidHttpVersion(version) ||
+                ContainsControlChars(target, allowHorizontalTab: false))
+            {
+                await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                return;
+            }
+
             string? proxyAuthValue = null;
+            bool hasContentLength = false;
+            bool hasTransferEncoding = false;
             for (int i = 1; i < lines.Length; i++)
             {
-                int colon = lines[i].IndexOf(':');
-                if (colon <= 0) continue;
-                string name = lines[i][..colon].Trim();
+                string line = lines[i];
+                if (line.Length == 0) continue;
+                int colon = line.IndexOf(':');
+                if (colon <= 0 || ContainsControlChars(line, allowHorizontalTab: true))
+                {
+                    await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                    return;
+                }
+                string name = line[..colon].Trim();
+                if (!IsValidHttpToken(name))
+                {
+                    await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                    return;
+                }
                 if (string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase))
                 {
-                    proxyAuthValue = lines[i][(colon + 1)..].Trim();
-                    break;
+                    proxyAuthValue ??= line[(colon + 1)..].Trim();
                 }
+                else if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasContentLength = true;
+                }
+                else if (string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasTransferEncoding = true;
+                }
+            }
+
+            if (hasContentLength && hasTransferEncoding)
+            {
+                await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                return;
             }
 
             string routeKey = DefaultRouteKey;
@@ -793,6 +830,11 @@ public sealed class BrowserProxyServer : IDisposable
                 targetHost = uri.Host;
                 targetPort = uri.IsDefaultPort ? (uri.Scheme == "https" ? 443 : 80) : uri.Port;
                 forwardPathAndQuery = string.IsNullOrEmpty(uri.PathAndQuery) ? "/" : uri.PathAndQuery;
+                if (ContainsControlChars(forwardPathAndQuery, allowHorizontalTab: false))
+                {
+                    await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                    return;
+                }
             }
 
             string trimmedHost = targetHost.Trim().Trim('[', ']');
@@ -828,7 +870,7 @@ public sealed class BrowserProxyServer : IDisposable
                 try
                 {
                     (upstreamClient, upstreamStream) = await ConnectUpstreamAsync(
-                        clientIp, route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
+                        clientIp, routeKey, route, decision, targetHost, targetPort, preResolvedIp, connectCts.Token);
                 }
                 catch (UnauthorizedAccessException)
                 {
@@ -884,6 +926,7 @@ public sealed class BrowserProxyServer : IDisposable
 
     private async Task<(TcpClient Client, Stream Stream)> ConnectUpstreamAsync(
         IPAddress? clientIp,
+        string routeKey,
         BrowserProxyRoute route,
         RouteDecision decision,
         string targetHost,
@@ -993,9 +1036,10 @@ public sealed class BrowserProxyServer : IDisposable
             }
         }
 
+        ProxyFailoverState failoverState = _routeFailoverStates.GetOrAdd(routeKey, _ => new ProxyFailoverState());
         var (upstream, stream, _, _) = await ProxyTunnelConnector.ConnectWithFailoverAsync(
             candidates,
-            failoverState: null,
+            failoverState,
             TimeSpan.FromSeconds(Math.Clamp(route.FailoverTimeoutSeconds, 1, 60)),
             targetHost,
             targetPort,
@@ -1044,6 +1088,33 @@ public sealed class BrowserProxyServer : IDisposable
         return false;
     }
 
+    private static bool IsValidHttpToken(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return false;
+        foreach (char ch in value)
+        {
+            if (ch <= 0x20 || ch >= 0x7F || "()<>@,;:\\\"/[]?={}".Contains(ch))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsValidHttpVersion(string version) =>
+        string.Equals(version, "HTTP/1.1", StringComparison.Ordinal) ||
+        string.Equals(version, "HTTP/1.0", StringComparison.Ordinal);
+
+    private static bool ContainsControlChars(string value, bool allowHorizontalTab)
+    {
+        foreach (char ch in value)
+        {
+            if (ch >= 0x7F) return true;
+            if (ch < 0x20 && !(allowHorizontalTab && ch == '\t')) return true;
+        }
+        return false;
+    }
+
     private static byte[] BuildForwardedHttpHeader(
         string method,
         string pathAndQuery,
@@ -1052,6 +1123,40 @@ public sealed class BrowserProxyServer : IDisposable
         string host,
         int port)
     {
+        var hopByHop = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Connection",
+            "Keep-Alive",
+            "Proxy-Authenticate",
+            "Proxy-Authorization",
+            "Proxy-Connection",
+            "TE",
+            "Trailers",
+            "Upgrade"
+        };
+
+        for (int i = 1; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            int colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            string name = line[..colon].Trim();
+            if (string.Equals(name, "Connection", StringComparison.OrdinalIgnoreCase))
+            {
+                string val = line[(colon + 1)..];
+                foreach (string rawToken in val.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (IsValidHttpToken(rawToken) &&
+                        !string.Equals(rawToken, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(rawToken, "Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(rawToken, "Host", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hopByHop.Add(rawToken);
+                    }
+                }
+            }
+        }
+
         var sb = new StringBuilder(512);
         sb.Append(method).Append(' ').Append(pathAndQuery).Append(' ').Append(version).Append("\r\n");
 
@@ -1062,9 +1167,7 @@ public sealed class BrowserProxyServer : IDisposable
             int colon = line.IndexOf(':');
             if (colon <= 0) continue;
             string name = line[..colon].Trim();
-            if (string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "Proxy-Connection", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "Connection", StringComparison.OrdinalIgnoreCase))
+            if (hopByHop.Contains(name))
             {
                 continue;
             }
