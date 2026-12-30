@@ -30,6 +30,18 @@
 - **可折叠订阅详情面板**：集中展示各订阅节点数、流量使用进度条、到期时间、最近更新与错误状态；支持单条 `↻` 与顶部 **全部更新**（内置共享并发锁防止重复提交）。
 - **双向配置热重载**：在扩展中修改分流规则或刷新订阅后，桌面端会自动通过文件监听检测内容变更并实时同步；在桌面端修改节点或规则后，扩展也会同步生效。
 
+## 商店发布与打包
+
+运行以下命令一键生成商店上传包（输出至 `artifacts\extensions\`，含 `SHA256SUMS.txt`）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package_extensions.ps1
+```
+
+- `AppProxy-Extension-Chromium-v<版本>-store.zip`：已自动移除开发用 `"key"` 字段，可直接上传 Chrome Web Store / Microsoft Edge Add-ons。商店分配官方 32 位扩展 ID 后，需补充到 `src/AppProxy.Core/Services/NativeMessagingRegistryService.cs` 的默认 `allowed_origins` 白名单。
+- `AppProxy-Extension-Firefox-v<版本>.zip`：已包含固定 Gecko ID、`alarms` 权限与 `data_collection_permissions` 声明，可直接上传 [Mozilla AMO](https://addons.mozilla.org/developers/)（选择公开上架或仅签名自托管 `.xpi`）。
+- 隐私政策 URL（商店必填）：[docs/EXTENSION_PRIVACY.md](../docs/EXTENSION_PRIVACY.md)
+
 ## 安全说明
 
 - 所有上游节点密码、订阅 URL/Token 与 VLESS UUID/公钥留在本地 `data\config.json`，扩展仅接收脱敏节点与订阅摘要。

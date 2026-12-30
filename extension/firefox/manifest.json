@@ -6,7 +6,10 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "appproxy@kagetsucey.github.io",
-      "strict_min_version": "115.0"
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   },
   "permissions": [
@@ -16,7 +19,8 @@
     "nativeMessaging",
     "contextualIdentities",
     "cookies",
-    "activeTab"
+    "activeTab",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"

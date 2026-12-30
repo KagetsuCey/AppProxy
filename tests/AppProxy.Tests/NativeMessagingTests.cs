@@ -728,6 +728,21 @@ public class NativeMessagingTests
             string geckoId = root.GetProperty("browser_specific_settings").GetProperty("gecko").GetProperty("id").GetString()!;
             Assert.Equal(NativeMessagingRegistryService.DefaultFirefoxExtensionId, geckoId);
 
+            string[] requiredData = root.GetProperty("browser_specific_settings")
+                .GetProperty("gecko")
+                .GetProperty("data_collection_permissions")
+                .GetProperty("required")
+                .EnumerateArray()
+                .Select(e => e.GetString() ?? string.Empty)
+                .ToArray();
+            Assert.Contains("none", requiredData);
+
+            string[] ffPerms = root.GetProperty("permissions")
+                .EnumerateArray()
+                .Select(e => e.GetString() ?? string.Empty)
+                .ToArray();
+            Assert.Contains("alarms", ffPerms);
+
             foreach (JsonElement script in root.GetProperty("background").GetProperty("scripts").EnumerateArray())
             {
                 Assert.True(File.Exists(Path.Combine(firefoxDir, script.GetString()!)));
