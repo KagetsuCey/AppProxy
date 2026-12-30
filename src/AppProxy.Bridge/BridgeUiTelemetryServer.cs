@@ -351,7 +351,7 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                 var security = new PipeSecurity();
                 security.AddAccessRule(new PipeAccessRule(
                     currentUser,
-                    PipeAccessRights.ReadWrite,
+                    PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
                     AccessControlType.Allow));
 
                 return NamedPipeServerStreamAcl.Create(
