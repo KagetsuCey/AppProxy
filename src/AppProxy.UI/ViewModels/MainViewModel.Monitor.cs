@@ -275,9 +275,9 @@ public partial class MainViewModel
             bool categoryMatch = EventCategoryFilter switch
             {
                 "Injection" => ev.EventType is "Launched" or "Injected" or "HookInit" or "ChildSpawned",
-                "Network" => ev.EventType is "ConnectRedirect" or "NetworkChanged" or "XrayCore" or "UdpBlocked",
+                "Network" => ev.EventType is "ConnectRedirect" or "NetworkChanged" or "XrayCore" or "UdpBlocked" or "ProxyFailover" or "ProxySwitched",
                 "Dns" => ev.EventType is "DnsResolved" or "DnsFakeIp",
-                "Issue" => ev.EventType is "Warning" or "JobCleanup" or "Error",
+                "Issue" => ev.EventType is "Warning" or "JobCleanup" or "Error" or "BridgeTerminated" or "BridgeExited",
                 _ => true
             };
             if (!categoryMatch) return false;
@@ -340,7 +340,7 @@ public partial class MainViewModel
                 var key = (dto.BridgePid, dto.Id);
                 if (_connectionIndex.TryGetValue(key, out var existing))
                 {
-                    existing.ApplySnapshot(dto.Status, dto.LatencyMs, dto.BytesUp, dto.BytesDown, dto.ErrorMessage);
+                    existing.ApplySnapshot(dto.Status, dto.LatencyMs, dto.BytesUp, dto.BytesDown, dto.ErrorMessage, dto.ProxyName, dto.Protocol);
                     existing.SyncToUi();
                 }
                 else
@@ -487,6 +487,23 @@ public partial class MainViewModel
         ProxyProfile? newProxy = targetProxyId == Guid.Empty
             ? null
             : Proxies.FirstOrDefault(p => p.Id == targetProxyId);
+
+        if (targetProxyId != Guid.Empty && newProxy is null)
+        {
+            item.IsSyncingSelection = true;
+            try
+            {
+                item.SelectedProxyId = previousId;
+            }
+            finally
+            {
+                item.IsSyncingSelection = false;
+            }
+            StatusMessage = AppLocalization.T(
+                "未找到所选代理节点，已取消热切换以防止意外直连。",
+                "Selected proxy node was not found; hot-switch aborted to prevent accidental direct leak.");
+            return;
+        }
 
         item.IsSwitching = true;
         try

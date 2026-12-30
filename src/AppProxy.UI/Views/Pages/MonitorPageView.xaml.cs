@@ -99,7 +99,10 @@ public partial class MonitorPageView : UserControl
         if (e.RemovedItems.Count == 0 && !combo.IsDropDownOpen && !combo.IsKeyboardFocusWithin) return;
         if (combo.DataContext is ActiveBridgeItem item && !item.IsSyncingSelection && !item.IsSwitching)
         {
-            Guid selectedId = combo.SelectedValue is Guid g ? g : Guid.Empty;
+            if (combo.SelectedValue is not Guid selectedId)
+            {
+                return;
+            }
             await vm.SwitchActiveBridgeProxyAsync(item, selectedId);
         }
     }

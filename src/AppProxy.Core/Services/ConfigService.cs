@@ -20,6 +20,7 @@ public sealed class ConfigService
     private readonly string _configPath;
     private readonly string _mutexName;
     private readonly object _fileLock = new();
+    private Dictionary<string, string> _preservedFailedBlobs = new(StringComparer.Ordinal);
 
     public string ConfigPath => _configPath;
     public int LastLoadDecryptionFailures { get; private set; }
@@ -90,7 +91,9 @@ public sealed class ConfigService
                         return CreateDefaultConfig();
                     }
 
-                    LastLoadDecryptionFailures = CredentialProtector.UnprotectConfigInPlace(cfg);
+                    var failedBlobs = new Dictionary<string, string>(StringComparer.Ordinal);
+                    LastLoadDecryptionFailures = CredentialProtector.UnprotectConfigInPlace(cfg, failedBlobs);
+                    _preservedFailedBlobs = failedBlobs;
                     return cfg;
                 }
                 catch (JsonException)
@@ -119,7 +122,9 @@ public sealed class ConfigService
         {
             if (File.Exists(_configPath) && new FileInfo(_configPath).Length > 0)
             {
-                File.Copy(_configPath, _configPath + ".corrupt", overwrite: true);
+                string corruptPath = _configPath + ".corrupt";
+                File.Copy(_configPath, corruptPath, overwrite: true);
+                TryRestrictFileToCurrentUser(corruptPath);
             }
         }
         catch
@@ -137,9 +142,29 @@ public sealed class ConfigService
                 Directory.CreateDirectory(dir);
             }
 
+            if (_preservedFailedBlobs.Count > 0 && File.Exists(_configPath))
+            {
+                try
+                {
+                    string backupPath = _configPath + ".dpapi-backup";
+                    if (!File.Exists(backupPath))
+                    {
+                        File.Copy(_configPath, backupPath, overwrite: false);
+                        TryRestrictFileToCurrentUser(backupPath);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
             AppConfig toPersist = config.EncryptCredentialsWithDpapi
                 ? CredentialProtector.CloneWithProtectedCredentials(config)
-                : config;
+                : (_preservedFailedBlobs.Count > 0 ? CredentialProtector.CloneConfig(config) : config);
+            if (_preservedFailedBlobs.Count > 0)
+            {
+                CredentialProtector.RestorePreservedFailedBlobs(toPersist, _preservedFailedBlobs);
+            }
             string json = JsonSerializer.Serialize(toPersist, JsonOptions);
             string tempPath = $"{_configPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
             try
@@ -187,7 +212,7 @@ public sealed class ConfigService
         return null;
     }
 
-    internal static void TryRestrictFileToCurrentUser(string path)
+    public static void TryRestrictFileToCurrentUser(string path)
     {
         try
         {

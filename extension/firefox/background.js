@@ -1,6 +1,8 @@
 const HOST_NAME = "com.appproxy.host";
+const KEEPALIVE_ALARM = "appproxy-ff-keepalive";
 const REQUEST_TIMEOUT_MS = 35000;
 const IDLE_DISCONNECT_MS = 15000;
+const FAIL_CLOSED_PROXY = Object.freeze({ type: "socks", host: "127.0.0.1", port: 9, proxyDNS: true });
 
 const DEFAULT_PREFS = {
   enabled: false,
@@ -16,8 +18,9 @@ const DEFAULT_PREFS = {
 let nativePort = null;
 let hostConnected = false;
 let lastHostError = "";
-let intentionalDisconnect = false;
+const intentionalPorts = new WeakSet();
 let idleDisconnectTimer = null;
+let lastDefaultResyncAt = 0;
 let nextReqId = 1;
 const pending = new Map();
 
@@ -119,7 +122,7 @@ function disconnectPortSilently() {
   clearIdleDisconnectTimer();
   if (!nativePort) return;
   const port = nativePort;
-  intentionalDisconnect = true;
+  intentionalPorts.add(port);
   nativePort = null;
   hostConnected = false;
   lastHostError = "";
@@ -156,8 +159,10 @@ function ensurePort() {
   });
 
   port.onDisconnect.addListener(() => {
-    const wasIntentional = intentionalDisconnect;
-    intentionalDisconnect = false;
+    const wasIntentional = intentionalPorts.has(port);
+    if (nativePort !== port) {
+      return;
+    }
     const errText = browser.runtime.lastError?.message || "Native messaging host disconnected.";
     nativePort = null;
     hostConnected = false;
@@ -304,7 +309,12 @@ browser.proxy.onRequest.addListener(
         return { type: "direct" };
       }
       if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
-        return cachedPrefs.failClosed ? { cancel: true } : { type: "direct" };
+        const now = Date.now();
+        if (now - lastContainerResyncAt >= 5000) {
+          lastContainerResyncAt = now;
+          void syncAllRoutesWithHost().catch(() => {});
+        }
+        return cachedPrefs.failClosed ? FAIL_CLOSED_PROXY : { type: "direct" };
       }
       const user = containerUsernames[cookieStoreId];
       if (!user) {
@@ -314,7 +324,7 @@ browser.proxy.onRequest.addListener(
           lastContainerResyncAt = now;
           void syncAllRoutesWithHost().catch(() => {});
         }
-        return { cancel: true };
+        return FAIL_CLOSED_PROXY;
       }
       return {
         type: "socks",
@@ -330,7 +340,12 @@ browser.proxy.onRequest.addListener(
       return { type: "direct" };
     }
     if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
-      return cachedPrefs.failClosed ? { cancel: true } : { type: "direct" };
+      const now = Date.now();
+      if (now - lastDefaultResyncAt >= 5000) {
+        lastDefaultResyncAt = now;
+        void syncAllRoutesWithHost().catch(() => {});
+      }
+      return cachedPrefs.failClosed ? FAIL_CLOSED_PROXY : { type: "direct" };
     }
 
     return {
@@ -362,22 +377,51 @@ async function listContainers() {
 browser.runtime.onMessage.addListener((msg) => {
   return (async () => {
     try {
+      await initPromise;
       const prefs = await getPrefs();
       switch (msg?.cmd) {
+        case "disableAllLocal": {
+          const clearedContainers = {};
+          for (const [k, v] of Object.entries(prefs.containerRoutes || {})) {
+            clearedContainers[k] = { ...v, enabled: false };
+          }
+          const nextPrefs = await savePrefs({
+            enabled: false,
+            failClosed: false,
+            containerRoutes: clearedContainers
+          });
+          disconnectPortSilently();
+          refreshBadge();
+          return { ok: true, prefs: nextPrefs };
+        }
+
         case "getPopupState": {
           const containers = await listContainers();
+          let hasAllUrlsPermission = true;
+          try {
+            if (browser.permissions?.contains) {
+              hasAllUrlsPermission = await browser.permissions.contains({ origins: ["<all_urls>"] });
+            }
+          } catch {
+            hasAllUrlsPermission = true;
+          }
           let hostState = null;
           let error = "";
+          let routeError = "";
           try {
-            if (!hostConnected && hasAnyEnabledRoute(prefs)) {
-              await syncAllRoutesWithHost();
-            }
             hostState = await sendNative("getState");
             if (hostState?.localProxy) {
               cachedLocalProxy = hostState.localProxy;
             }
             hostConnected = true;
             lastHostError = "";
+            if (hasAnyEnabledRoute(prefs)) {
+              try {
+                await syncAllRoutesWithHost();
+              } catch (syncErr) {
+                routeError = syncErr?.message || String(syncErr);
+              }
+            }
           } catch (err) {
             error = err?.message || lastHostError || "Failed to connect to AppProxy Native Host.";
             hostConnected = false;
@@ -385,7 +429,7 @@ browser.runtime.onMessage.addListener((msg) => {
           }
           refreshBadge();
           scheduleIdleDisconnectIfUnused(prefs);
-          return { ok: !error, error, hostConnected, prefs, hostState, containers };
+          return { ok: !error, error, routeError, hasAllUrlsPermission, hostConnected, prefs, hostState, containers };
         }
 
         case "updatePrefs": {
@@ -616,11 +660,32 @@ browser.runtime.onMessage.addListener((msg) => {
   })();
 });
 
+if (browser.alarms?.onAlarm) {
+  browser.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name !== KEEPALIVE_ALARM) return;
+    await initPromise;
+    const prefs = await getPrefs();
+    if (!hasAnyEnabledRoute(prefs)) {
+      browser.alarms.clear(KEEPALIVE_ALARM);
+      return;
+    }
+    if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
+      try {
+        await syncAllRoutesWithHost();
+        refreshBadge();
+      } catch {
+        updateBadge("error");
+      }
+    }
+  });
+}
+
 async function initialize() {
   try {
     const prefs = await getPrefs();
     await applyWebRtcPolicy(prefs.webrtcProtect);
     if (hasAnyEnabledRoute(prefs)) {
+      browser.alarms?.create?.(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
       try {
         await syncAllRoutesWithHost();
       } catch {

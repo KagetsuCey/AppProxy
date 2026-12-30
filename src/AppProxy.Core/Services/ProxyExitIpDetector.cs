@@ -117,12 +117,14 @@ public static class ProxyExitIpDetector
                         return null;
                     }
 
+                    using var sidecarCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    sidecarCts.CancelAfter(TimeSpan.FromSeconds(15));
                     sidecar = await XraySidecarSession.StartSingleAsync(
                         xrayExe,
                         proxy,
                         bypassGlobalTun,
                         preferredOutboundInterface,
-                        ct,
+                        sidecarCts.Token,
                         enableUdp: false,
                         upstreamHops: upstreamHops);
                     transportProxy = sidecar.PrimaryLocalSocksProfile;
@@ -180,6 +182,19 @@ public static class ProxyExitIpDetector
             proxy.ExitDetectError = string.IsNullOrWhiteSpace(lastFailure)
                 ? failedLabel
                 : (lastFailure.Length > 42 ? failedLabel : lastFailure);
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            proxy.ExitDetectError = AppLocalization.T("已取消", "Canceled");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            string failedLabel = AppLocalization.T("出口检测失败", "Exit check failed");
+            proxy.ExitDetectError = string.IsNullOrWhiteSpace(ex.Message) || ex.Message.Length > 42
+                ? failedLabel
+                : ex.Message;
             return null;
         }
         finally

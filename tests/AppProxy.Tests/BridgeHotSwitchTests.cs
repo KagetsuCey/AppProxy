@@ -308,4 +308,66 @@ public class BridgeHotSwitchTests
         Assert.DoesNotContain(nameof(AppProxy.UI.ViewModels.ActiveBridgeItem.BridgeMetaDisplay), changed);
         Assert.DoesNotContain(nameof(AppProxy.UI.ViewModels.ActiveBridgeItem.ActiveConnsDisplay), changed);
     }
+
+    [Fact]
+    public async Task BridgeUiTelemetryServer_RejectsUnauthorizedControlClient()
+    {
+        uint syntheticBridgePid = (uint)(920000 + (Environment.TickCount & 0xFFFF));
+        bool commandInvoked = false;
+        using var server = new BridgeUiTelemetryServer(
+            syntheticBridgePid,
+            alive => new BridgeStatusDto { BridgePid = syntheticBridgePid, Alive = alive },
+            (cmd, _) =>
+            {
+                commandInvoked = true;
+                return Task.FromResult(new UiBridgeCommandResult { CommandId = cmd.CommandId, Ok = true });
+            },
+            isControlClientAllowed: _ => false);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        server.Start(cts.Token);
+
+        using var client = new NamedPipeClientStream(
+            ".",
+            BridgeIpcCodec.GetUiPipeName(syntheticBridgePid),
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await client.ConnectAsync(2000, cts.Token);
+
+        string cmdLine = BridgeIpcCodec.SerializeLine(new UiBridgeCommand { CommandId = "unauth1", Type = "switch_proxy" }) + "\n";
+        await client.WriteAsync(Encoding.UTF8.GetBytes(cmdLine), cts.Token);
+        await client.FlushAsync(cts.Token);
+
+        using var reader = new StreamReader(client, Encoding.UTF8);
+        bool sawRejected = false;
+        while (!cts.IsCancellationRequested)
+        {
+            string? line = await reader.ReadLineAsync(cts.Token);
+            if (line is null) break;
+            var env = BridgeIpcCodec.DeserializeLine<UiBridgeEnvelope>(line);
+            if (env?.Type == "commandResult" && env.CommandResult?.CommandId == "unauth1")
+            {
+                Assert.False(env.CommandResult.Ok);
+                Assert.Contains("Unauthorized", env.CommandResult.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+                sawRejected = true;
+                break;
+            }
+        }
+        Assert.True(sawRejected);
+        Assert.False(commandInvoked);
+    }
+
+    [Fact]
+    public void BridgeDaemonHost_ShouldEnableUdpForChain_DisablesNativeMultiHopAndHttpUpstream()
+    {
+        var jumpSocks = new ProxyProfile { Name = "Jump", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 };
+        var exitSocks = new ProxyProfile { Name = "Exit", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1081 };
+        var jumpHttp = new ProxyProfile { Name = "JumpHttp", Protocol = ProxyProtocol.Http, Host = "127.0.0.1", Port = 8080 };
+        var exitVless = new ProxyProfile { Name = "ExitVless", Protocol = ProxyProtocol.Vless, Host = "example.com", Port = 443 };
+
+        Assert.True(BridgeDaemonHost.ShouldEnableUdpForChain(exitSocks, [], enableUdpProxy: true, blockPublicUdp: false));
+        Assert.False(BridgeDaemonHost.ShouldEnableUdpForChain(exitSocks, [jumpSocks], enableUdpProxy: true, blockPublicUdp: false));
+        Assert.False(BridgeDaemonHost.ShouldEnableUdpForChain(exitVless, [jumpHttp], enableUdpProxy: true, blockPublicUdp: false));
+        Assert.True(BridgeDaemonHost.ShouldEnableUdpForChain(exitVless, [jumpSocks], enableUdpProxy: true, blockPublicUdp: false));
+    }
 }

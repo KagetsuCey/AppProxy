@@ -6,6 +6,10 @@ const I18N = {
     errTitle: "未连接到 AppProxy Native Host",
     errHint: "请先在 AppProxy「系统设置 → 浏览器扩展」中点击注册。若移动了便携版目录，打开一次 AppProxy 即可自动刷新路径。",
     retry: "重试连接",
+    disableAll: "关闭代理与阻断",
+    permTitle: "需要授予网站访问权限",
+    permHint: "Firefox MV3 需显式授权 <all_urls> 主机权限，代理拦截才会生效。",
+    grantPerm: "立即授权",
     scope: "分流范围",
     defaultScope: "默认（全部标签页）",
     resetContainer: "恢复默认",
@@ -55,6 +59,10 @@ const I18N = {
     errTitle: "AppProxy Native Host Unavailable",
     errHint: "Register browser extension support in AppProxy Settings → Browser Extension. If you moved a portable folder, open AppProxy once to refresh the path.",
     retry: "Retry",
+    disableAll: "Disable Proxy",
+    permTitle: "Site Permission Required",
+    permHint: "Firefox MV3 requires granting <all_urls> host access for proxy routing to take effect.",
+    grantPerm: "Grant Access",
     scope: "Scope",
     defaultScope: "Default (All Tabs)",
     resetContainer: "Reset",
@@ -151,6 +159,10 @@ function applyStaticLabels() {
   $("errorTitle").textContent = s.errTitle;
   $("errorHint").textContent = s.errHint;
   $("retryBtn").textContent = s.retry;
+  $("disableAllBtn").textContent = s.disableAll;
+  $("permTitle").textContent = s.permTitle;
+  $("permHint").textContent = s.permHint;
+  $("grantPermBtn").textContent = s.grantPerm;
   $("lblScope").textContent = s.scope;
   $("resetContainerBtn").textContent = s.resetContainer;
   $("lblProxyToggle").textContent = s.proxyToggle;
@@ -677,8 +689,14 @@ async function loadState() {
   }
 
   $("errorCard").classList.add("hidden");
+  $("permCard").classList.toggle("hidden", res.hasAllUrlsPermission !== false);
   $("mainContent").classList.remove("hidden");
-  setStatus("ready", t().ready);
+  if (res.routeError) {
+    setStatus("error", res.routeError);
+    $("footerMeta").textContent = res.routeError;
+  } else {
+    setStatus("ready", t().ready);
+  }
   renderAll();
   await refreshActiveSiteEvaluation();
 }
@@ -692,6 +710,7 @@ async function updateScopePrefs(partial) {
       await refreshActiveSiteEvaluation();
     }
   } else {
+    renderAll();
     setStatus("error", res.error || "Error");
   }
 }
@@ -703,6 +722,7 @@ async function updateGlobalPrefs(partial) {
     state.lang = resolveLang(state.prefs?.lang, state.hostState?.language);
     renderAll();
   } else {
+    renderAll();
     setStatus("error", res.error || "Error");
   }
 }
@@ -751,6 +771,26 @@ document.addEventListener("DOMContentLoaded", () => {
     renderNodes();
   });
   $("retryBtn").addEventListener("click", () => loadState());
+  $("disableAllBtn").addEventListener("click", async () => {
+    const res = await sendMsg({ cmd: "disableAllLocal" });
+    if (res.ok && res.prefs) {
+      state.prefs = res.prefs;
+    }
+    setStatus("ready", t().ready);
+    $("errorMsg").textContent = "";
+    await loadState();
+  });
+  $("grantPermBtn").addEventListener("click", async () => {
+    try {
+      const granted = await browser.permissions.request({ origins: ["<all_urls>"] });
+      if (granted) {
+        $("permCard").classList.add("hidden");
+        await loadState();
+      }
+    } catch {
+      // ignore
+    }
+  });
   $("reloadBtn").addEventListener("click", async () => {
     const res = await sendMsg({ cmd: "reloadConfig" });
     if (res.ok) {

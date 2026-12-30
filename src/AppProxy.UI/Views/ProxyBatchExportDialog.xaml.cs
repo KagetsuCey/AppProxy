@@ -101,6 +101,18 @@ public partial class ProxyBatchExportDialog : FluentWindow
         {
             EncryptCredentialsCheck.IsChecked = defaultEncryptCredentials;
         }
+        if (defaultEncryptCredentials && FormatCombo is not null)
+        {
+            foreach (object obj in FormatCombo.Items)
+            {
+                if (obj is ComboBoxItem cbi &&
+                    string.Equals(cbi.Tag?.ToString(), "Json", StringComparison.OrdinalIgnoreCase))
+                {
+                    FormatCombo.SelectedItem = cbi;
+                    break;
+                }
+            }
+        }
 
         RefreshOutput();
     }
@@ -214,11 +226,25 @@ public partial class ProxyBatchExportDialog : FluentWindow
             EncryptCredentialsCheck.Visibility = isJson ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        OutputTextBox.Text = !hasSelection
-            ? string.Empty
-            : isJson
-                ? ProxyBatchParser.ExportToJson(target, EncryptCredentialsCheck?.IsChecked == true)
-                : ProxyBatchParser.ExportToUriLines(target);
+        if (!hasSelection)
+        {
+            OutputTextBox.Text = string.Empty;
+        }
+        else if (isJson)
+        {
+            try
+            {
+                OutputTextBox.Text = ProxyBatchParser.ExportToJson(target, EncryptCredentialsCheck?.IsChecked == true);
+            }
+            catch (Exception ex)
+            {
+                OutputTextBox.Text = AppLocalization.T($"导出失败: {ex.Message}", $"Export failed: {ex.Message}");
+            }
+        }
+        else
+        {
+            OutputTextBox.Text = ProxyBatchParser.ExportToUriLines(target);
+        }
 
         SummaryTextBlock.Text = AppLocalization.T(
             $"已选 {checkedCount} / {_allItems.Count} 个节点",

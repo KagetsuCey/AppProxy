@@ -175,4 +175,60 @@ public class CredentialProtectorTests
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         });
+
+    [Fact]
+    public void ConfigService_PreservesUndecryptableDpapiBlobsAcrossSaveAndCreatesBackup()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_DpapiKeep_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string cfgPath = Path.Combine(tempDir, "config.json");
+        try
+        {
+            const string badBlob = "dpapi:v1:invalid-base64!!!";
+            Guid proxyId = Guid.NewGuid();
+            string rawJson = $$"""
+                {
+                  "EncryptCredentialsWithDpapi": true,
+                  "SharedProxyPassword": "{{badBlob}}",
+                  "Proxies": [
+                    {
+                      "Id": "{{proxyId}}",
+                      "Name": "P1",
+                      "Protocol": "Socks5",
+                      "Host": "127.0.0.1",
+                      "Port": 1080,
+                      "Password": "{{badBlob}}"
+                    }
+                  ]
+                }
+                """;
+            File.WriteAllText(cfgPath, rawJson);
+
+            var svc = new ConfigService(cfgPath);
+            AppConfig loaded = svc.Load();
+            Assert.Equal(2, svc.LastLoadDecryptionFailures);
+            Assert.Equal(string.Empty, loaded.SharedProxyPassword);
+            Assert.Equal(string.Empty, loaded.Proxies[0].Password);
+
+            // Simulate closing the window and saving window bounds without touching credentials.
+            loaded.WindowWidth = 1280;
+            svc.Save(loaded);
+
+            Assert.True(File.Exists(cfgPath + ".dpapi-backup"));
+            string savedJson = File.ReadAllText(cfgPath);
+            Assert.Contains($"\"SharedProxyPassword\": \"{badBlob}\"", savedJson, StringComparison.Ordinal);
+            Assert.Contains($"\"Password\": \"{badBlob}\"", savedJson, StringComparison.Ordinal);
+
+            // Replacing one credential clears only that preserved blob.
+            loaded.SharedProxyPassword = "new-plain-password";
+            svc.Save(loaded);
+            string updatedJson = File.ReadAllText(cfgPath);
+            Assert.DoesNotContain($"\"SharedProxyPassword\": \"{badBlob}\"", updatedJson, StringComparison.Ordinal);
+            Assert.Contains($"\"Password\": \"{badBlob}\"", updatedJson, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

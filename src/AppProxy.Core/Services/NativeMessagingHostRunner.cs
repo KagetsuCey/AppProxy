@@ -378,8 +378,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
             }
 
             var state = new NativeRouteState(routeKey, enabled, proxyId, bypassCn, bypassLan);
-            _routeStates[routeKey] = state;
             _proxyServer.SetRoute(routeKey, BuildServerRoute(state));
+            _routeStates[routeKey] = state;
             await CleanupUnusedXraySidecarsAsync(ct);
 
             return new
@@ -1170,6 +1170,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
+            string? diskHashBefore = _configService.TryComputeFileHash();
+            bool externalConfigChanged = !string.Equals(diskHashBefore, _lastConfigHash, StringComparison.Ordinal);
             AppConfig latest = _configService.Load();
             latest.RoutingRules ??= [];
 
@@ -1206,9 +1208,19 @@ public sealed class NativeMessagingHostRunner : IDisposable
             _configService.Save(latest);
             _config = latest;
             _lastConfigHash = _configService.TryComputeFileHash();
+            if (externalConfigChanged)
+            {
+                await DisposeAllXraySidecarsAsync(ct);
+            }
             foreach (var key in _routeStates.Keys.ToList())
             {
-                _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));
+                NativeRouteState st = _routeStates[key];
+                if (externalConfigChanged && st.ProxyId.HasValue && latest.Proxies.All(p => p.Id != st.ProxyId.Value))
+                {
+                    st = st with { ProxyId = null, Enabled = false };
+                    _routeStates[key] = st;
+                }
+                _proxyServer.SetRoute(key, BuildServerRoute(st));
             }
 
             return new
@@ -1242,6 +1254,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
+            string? diskHashBefore = _configService.TryComputeFileHash();
+            bool externalConfigChanged = !string.Equals(diskHashBefore, _lastConfigHash, StringComparison.Ordinal);
             AppConfig latest = _configService.Load();
             latest.RoutingRules ??= [];
 
@@ -1269,9 +1283,19 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 _configService.Save(latest);
                 _config = latest;
                 _lastConfigHash = _configService.TryComputeFileHash();
+                if (externalConfigChanged)
+                {
+                    await DisposeAllXraySidecarsAsync(ct);
+                }
                 foreach (var key in _routeStates.Keys.ToList())
                 {
-                    _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));
+                    NativeRouteState st = _routeStates[key];
+                    if (externalConfigChanged && st.ProxyId.HasValue && latest.Proxies.All(p => p.Id != st.ProxyId.Value))
+                    {
+                        st = st with { ProxyId = null, Enabled = false };
+                        _routeStates[key] = st;
+                    }
+                    _proxyServer.SetRoute(key, BuildServerRoute(st));
                 }
             }
 

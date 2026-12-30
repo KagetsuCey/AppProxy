@@ -44,13 +44,14 @@ internal sealed class BridgeDaemonHost : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly CancellationTokenSource _telemetryCts;
 
+    private sealed record ActiveProxyInfo(Guid? Id, string Name);
+
     private uint _targetPid;
     private string _appDisplayName = string.Empty;
     private string _lastOutboundLabel = string.Empty;
     private bool _effectiveBypassTun;
     private XraySidecarSession? _xraySidecar;
-    private Guid? _currentProxyId;
-    private string _currentProxyName = "Direct";
+    private volatile ActiveProxyInfo _activeProxy = new(null, "Direct");
     private readonly SemaphoreSlim _switchLock = new(1, 1);
     private int _disposed;
 
@@ -62,7 +63,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         _shm = new SharedMemoryService(_bridgePid);
         _bridge = new LocalProxyBridge(_shm);
         _jobTracker = new JobObjectTracker();
-        _telemetryServer = new BridgeUiTelemetryServer(_bridgePid, BuildStatusDto, HandleUiCommandAsync);
+        _telemetryServer = new BridgeUiTelemetryServer(_bridgePid, BuildStatusDto, HandleUiCommandAsync, IsControlClientAllowed);
         _nativeLogReceiver = new NativeLogPipeReceiver(
             _bridgePid,
             _jobTracker.TrackPidFallback,
@@ -99,7 +100,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         _nativeLogReceiver.Start(_telemetryCts.Token);
         _telemetryServer.Start(_telemetryCts.Token);
 
-        var prepared = await PrepareCandidatesAndSidecarAsync(_request.Proxy, _request.XrayCorePath, _cts.Token);
+        var prepared = await PrepareCandidatesAndSidecarAsync(_request.Proxy, _cts.Token);
         if (!prepared.Ok)
         {
             FailHandshake(sendHandshake, prepared.Error);
@@ -107,8 +108,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         }
 
         _xraySidecar = prepared.Sidecar;
-        _currentProxyId = proxyProfile?.Id;
-        _currentProxyName = proxyProfile is not null ? proxyProfile.Name : "Direct";
+        _activeProxy = new ActiveProxyInfo(proxyProfile?.Id, proxyProfile is not null ? proxyProfile.Name : "Direct");
 
         RegisterBridgeSession(
             prepared.PrimaryTransport,
@@ -260,13 +260,49 @@ internal sealed class BridgeDaemonHost : IDisposable
         return true;
     }
 
-    private bool ShouldEnableUdpProxy(ProxyProfile? proxyProfile) =>
-        proxyProfile is not null &&
-        proxyProfile.SupportsUdpProxy &&
-        _request.EnableUdpProxy &&
-        !_request.BlockPublicUdp;
+    private bool IsControlClientAllowed(uint clientPid)
+    {
+        if (clientPid == 0 || clientPid == _targetPid)
+        {
+            return false;
+        }
+        return !_jobTracker.ContainsProcess(clientPid);
+    }
 
-    private NativeSessionFlags BuildSessionFlags(ProxyProfile? proxyProfile, bool activeTunDetected)
+    internal static bool ShouldEnableUdpForChain(
+        ProxyProfile? leaf,
+        IReadOnlyList<ProxyProfile>? upstreamHops,
+        bool enableUdpProxy,
+        bool blockPublicUdp)
+    {
+        if (leaf is null || !enableUdpProxy || blockPublicUdp || !leaf.SupportsUdpProxy)
+        {
+            return false;
+        }
+
+        if (upstreamHops is { Count: > 0 })
+        {
+            // Pure native multi-hop chains do not tunnel UDP through upstream hops (would bypass upstream and leak IP).
+            if (!ProxyChainResolver.RequiresXrayCore(leaf, upstreamHops))
+            {
+                return false;
+            }
+            if (upstreamHops.Any(h => h.Protocol is ProxyProtocol.Http or ProxyProtocol.Https))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool ShouldEnableUdpProxy(ProxyProfile? proxyProfile, IReadOnlyList<ProxyProfile>? upstreamHops = null) =>
+        ShouldEnableUdpForChain(proxyProfile, upstreamHops, _request.EnableUdpProxy, _request.BlockPublicUdp);
+
+    private NativeSessionFlags BuildSessionFlags(
+        ProxyProfile? proxyProfile,
+        bool activeTunDetected,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null)
     {
         bool bypassDirectThroughBridge = proxyProfile is null && _effectiveBypassTun && activeTunDetected;
         NativeSessionFlags flags = NativeSessionFlags.None;
@@ -276,7 +312,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         if (_request.InjectChildren) flags |= NativeSessionFlags.InjectChildren;
         if (_request.IgnoreSystemProxy) flags |= NativeSessionFlags.IgnoreSystemProxy;
         if (_request.BlockPublicUdp) flags |= NativeSessionFlags.BlockPublicUdp;
-        if (ShouldEnableUdpProxy(proxyProfile)) flags |= NativeSessionFlags.UdpProxy;
+        if (ShouldEnableUdpProxy(proxyProfile, upstreamHops)) flags |= NativeSessionFlags.UdpProxy;
         return flags;
     }
 
@@ -316,7 +352,6 @@ internal sealed class BridgeDaemonHost : IDisposable
 
     private async Task<PreparedTransport> PrepareCandidatesAndSidecarAsync(
         BridgeProxyConfig? proxyConfig,
-        string? xrayPathOverride,
         CancellationToken ct)
     {
         if (proxyConfig is null)
@@ -332,23 +367,53 @@ internal sealed class BridgeDaemonHost : IDisposable
 
         var xrayLeaves = new List<ProxyProfile>();
         var xrayChains = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
-        foreach (var (leaf, upstream) in flattened)
+        var skippedBackupIds = new HashSet<Guid>();
+        bool primaryNeedsXray = ProxyChainResolver.RequiresXrayCore(flattened[0].Leaf, flattened[0].UpstreamHops);
+        string? trustedXrayPath = _request.XrayCorePath;
+        if (string.IsNullOrWhiteSpace(trustedXrayPath))
         {
-            if (ProxyChainResolver.RequiresXrayCore(leaf, upstream))
+            try { trustedXrayPath = new ConfigService().Load().XrayCorePath; } catch { }
+        }
+        string? resolvedXrayExe = XrayCoreManager.ResolveXrayPath(trustedXrayPath);
+
+        for (int i = 0; i < flattened.Count; i++)
+        {
+            var (leaf, upstream) = flattened[i];
+            if (!ProxyChainResolver.RequiresXrayCore(leaf, upstream)) continue;
+
+            if (i > 0)
             {
-                xrayLeaves.Add(leaf);
-                if (upstream.Count > 0)
+                if (resolvedXrayExe is null ||
+                    !leaf.ValidateXraySettings(out _) ||
+                    upstream.Any(h => h.RequiresXrayCore && !h.ValidateXraySettings(out _)))
                 {
-                    xrayChains[leaf.Id] = upstream;
+                    skippedBackupIds.Add(leaf.Id);
+                    RecordAndBroadcastEvent(new ProcessEventRecord
+                    {
+                        Timestamp = DateTime.Now,
+                        BridgePid = _bridgePid,
+                        SessionId = SessionId,
+                        Pid = _targetPid,
+                        ParentPid = _bridgePid,
+                        ProcessName = Path.GetFileName(_request.ExePath),
+                        EventType = "Warning",
+                        Message = $"Skipped invalid failover backup node \"{leaf.Name}\" (missing Xray-core or invalid settings)."
+                    });
+                    continue;
                 }
+            }
+
+            xrayLeaves.Add(leaf);
+            if (upstream.Count > 0)
+            {
+                xrayChains[leaf.Id] = upstream;
             }
         }
 
         XraySidecarSession? newSidecar = null;
         if (xrayLeaves.Count > 0)
         {
-            string? xrayExe = XrayCoreManager.ResolveXrayPath(xrayPathOverride ?? _request.XrayCorePath);
-            if (xrayExe is null)
+            if (resolvedXrayExe is null)
             {
                 ProxyProfile firstXrayHop = flattened
                     .SelectMany(f => f.UpstreamHops.Append(f.Leaf))
@@ -362,17 +427,36 @@ internal sealed class BridgeDaemonHost : IDisposable
                     null, [], null, false, null, false, null);
             }
 
-            bool enableUdp = xrayLeaves.Any(ShouldEnableUdpProxy);
+            bool enableUdp = flattened.Any(f => !skippedBackupIds.Contains(f.Leaf.Id) && ShouldEnableUdpProxy(f.Leaf, f.UpstreamHops));
             try
             {
                 newSidecar = await XraySidecarSession.StartBatchAsync(
-                    xrayExe,
+                    resolvedXrayExe,
                     xrayLeaves,
                     _effectiveBypassTun,
                     _request.PreferredOutboundInterface,
                     ct,
                     enableUdp: enableUdp,
                     upstreamChainsByProxyId: xrayChains.Count > 0 ? xrayChains : null);
+            }
+            catch (Exception ex) when (!primaryNeedsXray && xrayLeaves.Count > 0)
+            {
+                // Keep healthy native primary running when only an Xray backup fails to start.
+                foreach (ProxyProfile skipped in xrayLeaves)
+                {
+                    skippedBackupIds.Add(skipped.Id);
+                }
+                RecordAndBroadcastEvent(new ProcessEventRecord
+                {
+                    Timestamp = DateTime.Now,
+                    BridgePid = _bridgePid,
+                    SessionId = SessionId,
+                    Pid = _targetPid,
+                    ParentPid = _bridgePid,
+                    ProcessName = Path.GetFileName(_request.ExePath),
+                    EventType = "Warning",
+                    Message = $"Skipped Xray failover backup(s): {ex.Message}"
+                });
             }
             catch (Exception ex)
             {
@@ -382,19 +466,22 @@ internal sealed class BridgeDaemonHost : IDisposable
                     null, [], null, false, null, false, null);
             }
 
-            RecordAndBroadcastEvent(new ProcessEventRecord
+            if (newSidecar is not null)
             {
-                Timestamp = DateTime.Now,
-                BridgePid = _bridgePid,
-                SessionId = SessionId,
-                Pid = (uint)newSidecar.ProcessId,
-                ParentPid = _bridgePid,
-                Arch = Environment.Is64BitOperatingSystem ? "x64" : "x86",
-                ProcessName = "xray.exe",
-                EventType = "XrayCore",
-                Message = $"Managed Xray-core started for {xrayLeaves.Count} node(s) on 127.0.0.1:{newSidecar.PrimaryLocalSocksProfile.Port}" +
-                    (enableUdp ? " [UDP]" : string.Empty)
-            });
+                RecordAndBroadcastEvent(new ProcessEventRecord
+                {
+                    Timestamp = DateTime.Now,
+                    BridgePid = _bridgePid,
+                    SessionId = SessionId,
+                    Pid = (uint)newSidecar.ProcessId,
+                    ParentPid = _bridgePid,
+                    Arch = Environment.Is64BitOperatingSystem ? "x64" : "x86",
+                    ProcessName = "xray.exe",
+                    EventType = "XrayCore",
+                    Message = $"Managed Xray-core started for {xrayLeaves.Count} node(s) on 127.0.0.1:{newSidecar.PrimaryLocalSocksProfile.Port}" +
+                        (enableUdp ? " [UDP]" : string.Empty)
+                });
+            }
         }
 
         var dialCandidates = new List<ProxyDialCandidate>(flattened.Count);
@@ -407,6 +494,8 @@ internal sealed class BridgeDaemonHost : IDisposable
         for (int i = 0; i < flattened.Count; i++)
         {
             var (leaf, upstream) = flattened[i];
+            if (skippedBackupIds.Contains(leaf.Id)) continue;
+
             ProxyProfile hopTransport;
             IReadOnlyList<ProxyProfile> hops;
             bool hopBypassTun;
@@ -436,7 +525,7 @@ internal sealed class BridgeDaemonHost : IDisposable
                 primaryBypassTun = hopBypassTun;
                 protocolDisplayOverride = hopProtoOverride;
             }
-            else if (failoverUdpProxy is null && hopTransport.Protocol == ProxyProtocol.Socks5)
+            else if (failoverUdpProxy is null && ShouldEnableUdpProxy(leaf, upstream) && hopTransport.Protocol == ProxyProtocol.Socks5)
             {
                 failoverUdpProxy = hopTransport;
                 failoverUdpBypassTun = hopBypassTun;
@@ -543,10 +632,34 @@ internal sealed class BridgeDaemonHost : IDisposable
 
     private async Task<UiBridgeCommandResult> SwitchProxyAsync(UiBridgeCommand cmd, CancellationToken ct)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return new UiBridgeCommandResult
+            {
+                CommandId = cmd.CommandId,
+                Ok = false,
+                Message = AppLocalization.T("后台桥接正在关闭。", "Bridge is shutting down.")
+            };
+        }
+
         await _switchLock.WaitAsync(ct);
+        XraySidecarSession? pendingSidecar = null;
+        bool committed = false;
         try
         {
-            PreparedTransport prepared = await PrepareCandidatesAndSidecarAsync(cmd.Proxy, cmd.XrayCorePath, ct);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return new UiBridgeCommandResult
+                {
+                    CommandId = cmd.CommandId,
+                    Ok = false,
+                    Message = AppLocalization.T("后台桥接正在关闭。", "Bridge is shutting down.")
+                };
+            }
+
+            // Ignore untrusted cmd.XrayCorePath from pipe input; always use bridge-trusted path.
+            PreparedTransport prepared = await PrepareCandidatesAndSidecarAsync(cmd.Proxy, ct);
+            pendingSidecar = prepared.Sidecar;
             if (!prepared.Ok)
             {
                 return new UiBridgeCommandResult
@@ -557,14 +670,26 @@ internal sealed class BridgeDaemonHost : IDisposable
                 };
             }
 
+            if (Volatile.Read(ref _disposed) != 0 || ct.IsCancellationRequested)
+            {
+                return new UiBridgeCommandResult
+                {
+                    CommandId = cmd.CommandId,
+                    Ok = false,
+                    Message = AppLocalization.T("后台桥接正在关闭。", "Bridge is shutting down.")
+                };
+            }
+
             ProxyProfile? newProfile = cmd.Proxy?.ToProfile();
+            List<ProxyProfile>? upstreamHops = cmd.Proxy?.UpstreamChain?
+                .Take(ProxyChainResolver.MaxChainDepth - 1)
+                .Select(h => h.ToProfile())
+                .ToList();
             bool activeTun = PhysicalNetworkSelector.HasActiveTunAdapter();
-            NativeSessionFlags newFlags = BuildSessionFlags(newProfile, activeTun);
-            _shm.RegisterSession(SessionId, newFlags);
+            NativeSessionFlags newFlags = BuildSessionFlags(newProfile, activeTun, upstreamHops);
 
-            XraySidecarSession? previousSidecar = _xraySidecar;
-            _xraySidecar = prepared.Sidecar;
-
+            // Register new bridge session BEFORE flipping shared memory flags so redirected sockets
+            // never hit a stale Direct session during Direct -> Proxy hot-switches.
             RegisterBridgeSession(
                 prepared.PrimaryTransport,
                 prepared.PrimaryBypassTun,
@@ -573,6 +698,13 @@ internal sealed class BridgeDaemonHost : IDisposable
                 prepared.FailoverUdpProxy,
                 prepared.FailoverUdpBypassTun,
                 TimeSpan.FromSeconds(Math.Clamp(newProfile?.FailoverTimeoutSeconds ?? 5, 1, 60)));
+
+            _shm.RegisterSession(SessionId, newFlags);
+
+            XraySidecarSession? previousSidecar = Interlocked.Exchange(ref _xraySidecar, pendingSidecar);
+            committed = true;
+            pendingSidecar = null;
+
             _bridge.CloseUdpFlowsForSession(SessionId);
 
             if (previousSidecar is not null)
@@ -580,10 +712,11 @@ internal sealed class BridgeDaemonHost : IDisposable
                 try { previousSidecar.Dispose(); } catch { }
             }
 
-            _currentProxyId = cmd.ProxyId ?? newProfile?.Id;
-            _currentProxyName = newProfile is not null
+            string nextName = newProfile is not null
                 ? (string.IsNullOrWhiteSpace(newProfile.Name) ? newProfile.EndpointDisplay : newProfile.Name)
                 : "Direct";
+            var active = new ActiveProxyInfo(cmd.ProxyId ?? newProfile?.Id, nextName);
+            _activeProxy = active;
 
             RecordAndBroadcastEvent(new ProcessEventRecord
             {
@@ -594,7 +727,7 @@ internal sealed class BridgeDaemonHost : IDisposable
                 ParentPid = _bridgePid,
                 ProcessName = Path.GetFileName(_request.ExePath),
                 EventType = "ProxySwitched",
-                Message = $"Hot-switched active proxy to \"{_currentProxyName}\""
+                Message = $"Hot-switched active proxy to \"{active.Name}\""
             });
 
             await _telemetryServer.BroadcastStatusAsync(alive: true, ct);
@@ -602,13 +735,17 @@ internal sealed class BridgeDaemonHost : IDisposable
             {
                 CommandId = cmd.CommandId,
                 Ok = true,
-                ProxyId = _currentProxyId,
-                ProxyName = _currentProxyName,
-                Message = AppLocalization.T($"已热切换至 {_currentProxyName}", $"Hot-switched to {_currentProxyName}")
+                ProxyId = active.Id,
+                ProxyName = active.Name,
+                Message = AppLocalization.T($"已热切换至 {active.Name}", $"Hot-switched to {active.Name}")
             };
         }
         finally
         {
+            if (!committed && pendingSidecar is not null)
+            {
+                try { pendingSidecar.Dispose(); } catch { }
+            }
             _switchLock.Release();
         }
     }
@@ -841,20 +978,24 @@ internal sealed class BridgeDaemonHost : IDisposable
     private void RecordAndBroadcastEvent(ProcessEventRecord record) =>
         _telemetryServer.RecordAndBroadcastEvent(record, _telemetryCts.Token);
 
-    private BridgeStatusDto BuildStatusDto(bool alive) => new()
+    private BridgeStatusDto BuildStatusDto(bool alive)
     {
-        BridgePid = _bridgePid,
-        AppName = _appDisplayName,
-        TargetPid = _targetPid,
-        PortV4 = _bridge.PortV4,
-        PortV6 = _bridge.PortV6,
-        ActiveConnections = alive ? _bridge.ActiveConnections : 0,
-        Alive = alive,
-        AccountId = _request.AccountId,
-        AccountName = _request.AccountName,
-        CurrentProxyId = _currentProxyId,
-        CurrentProxyName = _currentProxyName
-    };
+        ActiveProxyInfo active = _activeProxy;
+        return new BridgeStatusDto
+        {
+            BridgePid = _bridgePid,
+            AppName = _appDisplayName,
+            TargetPid = _targetPid,
+            PortV4 = _bridge.PortV4,
+            PortV6 = _bridge.PortV6,
+            ActiveConnections = alive ? _bridge.ActiveConnections : 0,
+            Alive = alive,
+            AccountId = _request.AccountId,
+            AccountName = _request.AccountName,
+            CurrentProxyId = active.Id,
+            CurrentProxyName = active.Name
+        };
+    }
 
     private async Task MonitorEarlySingleInstanceExitAsync(uint pid, uint sessionId, string processName, bool hadExisting)
     {
@@ -934,9 +1075,9 @@ internal sealed class BridgeDaemonHost : IDisposable
 
         _telemetryServer.Dispose();
         _bridge.Dispose();
-        _xraySidecar?.Dispose();
+        XraySidecarSession? sidecar = Interlocked.Exchange(ref _xraySidecar, null);
+        sidecar?.Dispose();
         _shm.Dispose();
         _jobTracker.Dispose();
-        try { _switchLock.Dispose(); } catch { }
     }
 }

@@ -758,7 +758,9 @@ public sealed class BrowserProxyServer : IDisposable
 
             string? proxyAuthValue = null;
             bool hasContentLength = false;
+            long contentLength = 0;
             bool hasTransferEncoding = false;
+            bool hasHostHeader = false;
             for (int i = 1; i < lines.Length; i++)
             {
                 string line = lines[i];
@@ -770,6 +772,7 @@ public sealed class BrowserProxyServer : IDisposable
                     return;
                 }
                 string name = line[..colon].Trim();
+                string value = line[(colon + 1)..].Trim();
                 if (!IsValidHttpToken(name))
                 {
                     await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
@@ -777,15 +780,29 @@ public sealed class BrowserProxyServer : IDisposable
                 }
                 if (string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase))
                 {
-                    proxyAuthValue ??= line[(colon + 1)..].Trim();
+                    proxyAuthValue ??= value;
                 }
                 else if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (hasContentLength || !long.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out contentLength) || contentLength < 0)
+                    {
+                        await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                        return;
+                    }
                     hasContentLength = true;
                 }
                 else if (string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
                 {
                     hasTransferEncoding = true;
+                }
+                else if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (hasHostHeader)
+                    {
+                        await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
+                        return;
+                    }
+                    hasHostHeader = true;
                 }
             }
 
@@ -822,13 +839,13 @@ public sealed class BrowserProxyServer : IDisposable
             else
             {
                 if (!Uri.TryCreate(target, UriKind.Absolute, out Uri? uri) ||
-                    (uri.Scheme is not ("http" or "https")))
+                    !string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase))
                 {
                     await SendHttpStatusAsync(localStream, "400 Bad Request", hct);
                     return;
                 }
                 targetHost = uri.Host;
-                targetPort = uri.IsDefaultPort ? (uri.Scheme == "https" ? 443 : 80) : uri.Port;
+                targetPort = uri.IsDefaultPort ? 80 : uri.Port;
                 forwardPathAndQuery = string.IsNullOrEmpty(uri.PathAndQuery) ? "/" : uri.PathAndQuery;
                 if (ContainsControlChars(forwardPathAndQuery, allowHorizontalTab: false))
                 {
@@ -862,7 +879,9 @@ public sealed class BrowserProxyServer : IDisposable
             }
 
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+            int candidateCount = route.FailoverCandidates is { Count: > 0 } fc ? fc.Count : 1;
+            int failoverSec = Math.Clamp(route.FailoverTimeoutSeconds, 1, 60);
+            connectCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(candidateCount * failoverSec + 10, 15, 90)));
 
             (TcpClient? upstreamClient, Stream? upstreamStream) = (null, null);
             try
@@ -895,19 +914,44 @@ public sealed class BrowserProxyServer : IDisposable
                     {
                         await upstreamStream.WriteAsync(buffer.AsMemory(bodyStart, remainingLen), connectCts.Token);
                     }
+                    await RelayBidirectionalAsync(localClient.Client, localStream, upstreamClient.Client, upstreamStream, ct);
                 }
                 else
                 {
                     byte[] rewrittenHeader = BuildForwardedHttpHeader(
                         method, forwardPathAndQuery, version, lines, targetHost, targetPort);
                     await upstreamStream.WriteAsync(rewrittenHeader, connectCts.Token);
-                    if (remainingLen > 0)
+
+                    if (hasContentLength)
                     {
-                        await upstreamStream.WriteAsync(buffer.AsMemory(bodyStart, remainingLen), connectCts.Token);
+                        long toForward = Math.Min(remainingLen, contentLength);
+                        if (toForward > 0)
+                        {
+                            await upstreamStream.WriteAsync(buffer.AsMemory(bodyStart, (int)toForward), ct);
+                        }
+                        long remainingBody = contentLength - toForward;
+                        if (remainingBody > 0)
+                        {
+                            await CopyExactAsync(localStream, upstreamStream, remainingBody, ct);
+                        }
+                        try { upstreamClient.Client.Shutdown(SocketShutdown.Send); } catch { }
+                        await CopyStreamAsync(upstreamStream, localStream, localClient.Client, ct);
+                    }
+                    else if (hasTransferEncoding)
+                    {
+                        if (remainingLen > 0)
+                        {
+                            await upstreamStream.WriteAsync(buffer.AsMemory(bodyStart, remainingLen), ct);
+                        }
+                        await RelayBidirectionalAsync(localClient.Client, localStream, upstreamClient.Client, upstreamStream, ct);
+                    }
+                    else
+                    {
+                        // Disallow pipelined 2nd HTTP request smuggling (and Proxy-Authorization leak) after header-only request.
+                        try { upstreamClient.Client.Shutdown(SocketShutdown.Send); } catch { }
+                        await CopyStreamAsync(upstreamStream, localStream, localClient.Client, ct);
                     }
                 }
-
-                await RelayBidirectionalAsync(localClient.Client, localStream, upstreamClient.Client, upstreamStream, ct);
             }
             finally
             {
@@ -971,7 +1015,7 @@ public sealed class BrowserProxyServer : IDisposable
                     throw new SocketException((int)SocketError.HostNotFound);
                 }
 
-                bool checkLocalInterfaces = !isLoopbackClient && targetPort == Port && !IPAddress.IsLoopback(ListenAddress);
+                bool checkLocalInterfaces = targetPort == Port && !IPAddress.IsLoopback(ListenAddress);
                 foreach (IPAddress resolved in resolvedIps)
                 {
                     if (IsLocalOrUnspecifiedAddress(resolved) ||
@@ -1001,12 +1045,31 @@ public sealed class BrowserProxyServer : IDisposable
             ? route.FailoverCandidates
             : [route.Proxy];
 
-        var candidates = new List<ProxyDialCandidate>(candidateProfiles.Count);
+        ProxyFailoverState failoverState = _routeFailoverStates.GetOrAdd(routeKey, _ => new ProxyFailoverState());
+        TimeSpan attemptTimeout = TimeSpan.FromSeconds(Math.Clamp(route.FailoverTimeoutSeconds, 1, 60));
+
+        var ordered = new List<(ProxyProfile Profile, int OriginalIndex)>(candidateProfiles.Count);
+        var cooled = new List<(ProxyProfile Profile, int OriginalIndex)>();
         for (int i = 0; i < candidateProfiles.Count; i++)
         {
-            ProxyProfile candidateProfile = candidateProfiles[i];
+            if (candidateProfiles.Count > 1 && failoverState.IsCandidateInCooldown(i))
+            {
+                cooled.Add((candidateProfiles[i], i));
+            }
+            else
+            {
+                ordered.Add((candidateProfiles[i], i));
+            }
+        }
+        ordered.AddRange(cooled);
+
+        Exception? lastError = null;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            (ProxyProfile candidateProfile, int originalIndex) = ordered[i];
+            bool hasMore = i < ordered.Count - 1;
             IReadOnlyList<ProxyProfile>? candidateUpstream = null;
-            if (i == 0 && route.UpstreamHops is { Count: > 0 } explicitHops)
+            if (originalIndex == 0 && route.UpstreamHops is { Count: > 0 } explicitHops)
             {
                 candidateUpstream = explicitHops;
             }
@@ -1017,37 +1080,58 @@ public sealed class BrowserProxyServer : IDisposable
                 candidateUpstream = resolvedHops;
             }
 
-            if (ProxyChainResolver.RequiresXrayCore(candidateProfile, candidateUpstream))
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (hasMore)
             {
-                if (route.XrayTransportResolver is null)
-                {
-                    throw new InvalidOperationException("Xray-core transport resolver is not configured.");
-                }
-                var (transportProxy, effectiveBypass) = await route.XrayTransportResolver(candidateProfile, ct);
-                candidates.Add(new ProxyDialCandidate(candidateProfile.Name, [transportProxy], effectiveBypass));
+                attemptCts.CancelAfter(attemptTimeout);
             }
-            else
-            {
-                IReadOnlyList<ProxyProfile> hops = candidateUpstream is { Count: > 0 }
-                    ? [.. candidateUpstream, candidateProfile]
-                    : [candidateProfile];
 
-                candidates.Add(new ProxyDialCandidate(candidateProfile.Name, hops, route.BypassGlobalTun));
+            try
+            {
+                IReadOnlyList<ProxyProfile> hops;
+                bool effectiveBypass;
+                if (ProxyChainResolver.RequiresXrayCore(candidateProfile, candidateUpstream))
+                {
+                    if (route.XrayTransportResolver is null)
+                    {
+                        throw new InvalidOperationException("Xray-core transport resolver is not configured.");
+                    }
+                    // Lazy per-candidate sidecar resolution so healthy primaries aren't broken by bad backups.
+                    var (transportProxy, xrayBypass) = await route.XrayTransportResolver(candidateProfile, attemptCts.Token);
+                    hops = [transportProxy];
+                    effectiveBypass = xrayBypass;
+                }
+                else
+                {
+                    hops = candidateUpstream is { Count: > 0 }
+                        ? [.. candidateUpstream, candidateProfile]
+                        : [candidateProfile];
+                    effectiveBypass = route.BypassGlobalTun;
+                }
+
+                var (upstream, stream) = await ProxyTunnelConnector.ConnectChainAsync(
+                    hops,
+                    targetHost,
+                    targetPort,
+                    preResolvedIp,
+                    effectiveBypass,
+                    route.PreferredOutboundInterface,
+                    attemptCts.Token);
+
+                failoverState.RecordCandidateSuccess(originalIndex);
+                return (upstream, stream);
+            }
+            catch (Exception ex) when (
+                hasMore &&
+                !ct.IsCancellationRequested &&
+                ex is IOException or SocketException or TimeoutException or OperationCanceledException or InvalidOperationException)
+            {
+                lastError = ex;
+                failoverState.RecordCandidateFailure(originalIndex);
             }
         }
 
-        ProxyFailoverState failoverState = _routeFailoverStates.GetOrAdd(routeKey, _ => new ProxyFailoverState());
-        var (upstream, stream, _, _) = await ProxyTunnelConnector.ConnectWithFailoverAsync(
-            candidates,
-            failoverState,
-            TimeSpan.FromSeconds(Math.Clamp(route.FailoverTimeoutSeconds, 1, 60)),
-            targetHost,
-            targetPort,
-            preResolvedIp,
-            route.PreferredOutboundInterface,
-            onFailover: null,
-            ct);
-        return (upstream, stream);
+        throw lastError ?? new IOException("All proxy candidates failed.");
     }
 
     private bool TryAuthenticateHttpHeader(string? headerValue, out string routeKey)
@@ -1160,35 +1244,47 @@ public sealed class BrowserProxyServer : IDisposable
         var sb = new StringBuilder(512);
         sb.Append(method).Append(' ').Append(pathAndQuery).Append(' ').Append(version).Append("\r\n");
 
-        bool hasHost = false;
+        string hostHeader = port == 80
+            ? host
+            : (host.Contains(':') && !host.StartsWith('[') ? $"[{host}]:{port}" : $"{host}:{port}");
+        sb.Append("Host: ").Append(hostHeader).Append("\r\n");
+
         for (int i = 1; i < lines.Length; i++)
         {
             string line = lines[i];
             int colon = line.IndexOf(':');
             if (colon <= 0) continue;
             string name = line[..colon].Trim();
-            if (hopByHop.Contains(name))
+            if (hopByHop.Contains(name) || string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
-            if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase))
-            {
-                hasHost = true;
-            }
             sb.Append(line).Append("\r\n");
-        }
-
-        if (!hasHost)
-        {
-            string hostHeader = port == 80
-                ? host
-                : (host.Contains(':') && !host.StartsWith('[') ? $"[{host}]:{port}" : $"{host}:{port}");
-            sb.Append("Host: ").Append(hostHeader).Append("\r\n");
         }
 
         // Prevent HTTP/1.1 Keep-Alive reuse from smuggling a second request's Proxy-Authorization header upstream.
         sb.Append("Connection: close\r\n\r\n");
         return Encoding.ASCII.GetBytes(sb.ToString());
+    }
+
+    private static async Task CopyExactAsync(Stream source, Stream destination, long remainingBytes, CancellationToken ct)
+    {
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(32768);
+        try
+        {
+            while (remainingBytes > 0 && !ct.IsCancellationRequested)
+            {
+                int toRead = (int)Math.Min(buffer.Length, remainingBytes);
+                int read = await source.ReadAsync(buffer.AsMemory(0, toRead), ct);
+                if (read <= 0) break;
+                await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+                remainingBytes -= read;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static bool TryParseAuthority(string authority, int defaultPort, out string host, out int port)

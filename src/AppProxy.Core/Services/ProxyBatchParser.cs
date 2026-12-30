@@ -52,7 +52,9 @@ public static class ProxyBatchParser
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         Guid? FailoverProxyId = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        int? FailoverTimeoutSeconds = null);
+        int? FailoverTimeoutSeconds = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? Id = null);
 
     public static ProxyBatchParseResult Parse(
         string? input,
@@ -547,7 +549,8 @@ public static class ProxyBatchParser
                     string.IsNullOrWhiteSpace(source.GroupName) ? null : source.GroupName.Trim(),
                     source.UpstreamProxyId,
                     source.FailoverProxyId,
-                    source.FailoverProxyId.HasValue ? source.FailoverTimeoutSeconds : null);
+                    source.FailoverProxyId.HasValue ? source.FailoverTimeoutSeconds : null,
+                    source.Id);
             })
             .ToList();
         return JsonSerializer.Serialize(items, IndentedJsonOptions);
@@ -587,6 +590,7 @@ public static class ProxyBatchParser
 
             var valid = new List<ProxyProfile>();
             var errors = new List<ProxyBatchParseError>();
+            var idRemap = new Dictionary<Guid, Guid>();
             for (int i = 0; i < rawList.Count; i++)
             {
                 ProxyProfile item = rawList[i];
@@ -621,9 +625,15 @@ public static class ProxyBatchParser
                     }
                 }
 
+                Guid newId = Guid.NewGuid();
+                if (item.Id != Guid.Empty)
+                {
+                    idRemap[item.Id] = newId;
+                }
+
                 var fresh = new ProxyProfile
                 {
-                    Id = Guid.NewGuid(),
+                    Id = newId,
                     Protocol = item.Protocol,
                     GroupName = ProxyAutoGrouper.NormalizeGroupName(item.GroupName),
                     Host = host,
@@ -642,6 +652,19 @@ public static class ProxyBatchParser
                     ? $"{fresh.ProtocolDisplay} {fresh.Host}:{fresh.Port}"
                     : item.Name.Trim();
                 valid.Add(fresh);
+            }
+
+            // Remap chain/failover GUID references to the freshly generated IDs in this batch.
+            foreach (ProxyProfile p in valid)
+            {
+                if (p.UpstreamProxyId is Guid upId)
+                {
+                    p.UpstreamProxyId = idRemap.TryGetValue(upId, out Guid mappedUp) ? mappedUp : null;
+                }
+                if (p.FailoverProxyId is Guid foId)
+                {
+                    p.FailoverProxyId = idRemap.TryGetValue(foId, out Guid mappedFo) ? mappedFo : null;
+                }
             }
 
             if (valid.Count > 0 || errors.Count > 0)

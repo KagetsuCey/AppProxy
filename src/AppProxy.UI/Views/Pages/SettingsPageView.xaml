@@ -152,12 +152,15 @@
                             <ui:TextBox Grid.Column="0"
                                         Text="{Binding TestProbeHost, UpdateSourceTrigger=LostFocus}"
                                         PlaceholderText="www.gstatic.com" />
-                            <ui:TextBox Grid.Column="2"
+                            <ui:TextBox x:Name="TestProbePortBox"
+                                        Grid.Column="2"
                                         MaxLength="5"
                                         ClearButtonEnabled="False"
-                                        Text="{Binding TestProbePort, UpdateSourceTrigger=LostFocus}"
+                                        Text="{Binding TestProbePort, UpdateSourceTrigger=Explicit}"
                                         PlaceholderText="80"
-                                        PreviewTextInput="OnPortPreviewTextInput" />
+                                        PreviewTextInput="OnPortPreviewTextInput"
+                                        PreviewKeyDown="OnPortPreviewKeyDown"
+                                        LostFocus="OnTestProbePortLostFocus" />
                             <ui:Button Grid.Column="4"
                                        Content="{DynamicResource Str_Settings_ApplyProbe}"
                                        Appearance="Primary"
@@ -980,8 +983,9 @@
                                         ClearButtonEnabled="False"
                                         PlaceholderText="10808"
                                         ToolTip="1024–65535"
-                                        Text="{Binding SharedProxyPort, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                        Text="{Binding SharedProxyPort, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
                                         PreviewTextInput="OnPortPreviewTextInput"
+                                        PreviewKeyDown="OnPortPreviewKeyDown"
                                         LostFocus="OnSharedProxyPortLostFocus" />
                             <TextBlock Grid.Column="4" Text="{DynamicResource Str_Settings_SharedProxyNode}" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             <ComboBox Grid.Column="6"

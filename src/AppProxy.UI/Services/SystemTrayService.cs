@@ -96,6 +96,7 @@ public sealed class SystemTrayService : IDisposable
     private readonly bool _ownsIcon;
     private string _currentTooltip = "AppProxy";
     private ContextMenu? _activeMenu;
+    private bool _useVersion4;
     private int _disposed;
 
     public bool IsIconVisible { get; private set; }
@@ -130,8 +131,13 @@ public sealed class SystemTrayService : IDisposable
         if (Shell_NotifyIconW(NIM_ADD, ref data))
         {
             data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
-            Shell_NotifyIconW(NIM_SETVERSION, ref data);
+            _useVersion4 = Shell_NotifyIconW(NIM_SETVERSION, ref data);
             IsIconVisible = true;
+        }
+        else
+        {
+            _useVersion4 = false;
+            IsIconVisible = false;
         }
     }
 
@@ -174,20 +180,37 @@ public sealed class SystemTrayService : IDisposable
         if (msg == WM_TRAYICON)
         {
             int eventCode = (int)(lParam.ToInt64() & 0xFFFF);
-            switch (eventCode)
+            if (_useVersion4)
             {
-                case WM_LBUTTONUP:
-                case WM_LBUTTONDBLCLK:
-                case NIN_SELECT:
-                case NIN_KEYSELECT:
-                    RestoreRequested?.Invoke();
-                    handled = true;
-                    break;
-                case WM_RBUTTONUP:
-                case WM_CONTEXTMENU:
-                    ShowContextMenu();
-                    handled = true;
-                    break;
+                switch (eventCode)
+                {
+                    case NIN_SELECT:
+                    case NIN_KEYSELECT:
+                    case WM_LBUTTONDBLCLK:
+                        RestoreRequested?.Invoke();
+                        handled = true;
+                        break;
+                    case WM_CONTEXTMENU:
+                        ShowContextMenu();
+                        handled = true;
+                        break;
+                }
+            }
+            else
+            {
+                switch (eventCode)
+                {
+                    case WM_LBUTTONUP:
+                    case WM_LBUTTONDBLCLK:
+                        RestoreRequested?.Invoke();
+                        handled = true;
+                        break;
+                    case WM_RBUTTONUP:
+                    case WM_CONTEXTMENU:
+                        ShowContextMenu();
+                        handled = true;
+                        break;
+                }
             }
         }
 

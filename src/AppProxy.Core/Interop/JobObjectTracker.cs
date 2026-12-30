@@ -214,6 +214,15 @@ public sealed class JobObjectTracker : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetExitCodeProcess(SafeProcessHandle hProcess, out uint lpExitCode);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessInJob(IntPtr processHandle, IntPtr jobHandle, [MarshalAs(UnmanagedType.Bool)] out bool result);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
     private readonly object _jobSync = new();
     private IntPtr _hJob;
     private IntPtr _hIocp;
@@ -269,6 +278,30 @@ public sealed class JobObjectTracker : IDisposable
             Name = "AppProxy-JobObject-IOCP"
         };
         _iocpThread.Start();
+    }
+
+    public bool ContainsProcess(uint pid)
+    {
+        if (pid == 0) return false;
+        if (_trackedPids.ContainsKey(pid)) return true;
+
+        IntPtr hJob = Volatile.Read(ref _hJob);
+        if (hJob == IntPtr.Zero) return false;
+
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, bInheritHandle: false, pid);
+        if (hProc == IntPtr.Zero) return false;
+        try
+        {
+            return IsProcessInJob(hProc, hJob, out bool inJob) && inJob;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
     }
 
     public void TrackPidFallback(uint pid)
@@ -1111,6 +1144,15 @@ public static class DetachedProcessLauncher
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetExitCodeProcess(SafeProcessHandle hProcess, out uint lpExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsProcessInJob(IntPtr processHandle, IntPtr jobHandle, [MarshalAs(UnmanagedType.Bool)] out bool result);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     public static async Task<(uint ProcessId, string FirstLine)> StartDetachedAndReadFirstLineAsync(
         string exePath,

@@ -346,7 +346,14 @@ public sealed class XraySidecarSession : IDisposable
             }
             catch
             {
-                await Task.Delay(25, readyCts.Token);
+                try
+                {
+                    await Task.Delay(25, readyCts.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    break;
+                }
             }
         }
 

@@ -29,7 +29,16 @@
       <div class="error-title" id="errorTitle">Host Not Connected</div>
       <div class="error-msg" id="errorMsg"></div>
       <div class="error-hint" id="errorHint"></div>
-      <button id="retryBtn" class="btn primary small">Retry</button>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button id="retryBtn" class="btn primary small">Retry</button>
+        <button id="disableAllBtn" class="btn small">Disable Proxy</button>
+      </div>
+    </section>
+
+    <section id="permCard" class="error-card hidden">
+      <div class="error-title" id="permTitle">Site Permission Required</div>
+      <div class="error-hint" id="permHint">Firefox MV3 requires granting site access (&lt;all_urls&gt;) before proxy routing takes effect.</div>
+      <button id="grantPermBtn" class="btn primary small">Grant Access</button>
     </section>
 
     <main id="mainContent">

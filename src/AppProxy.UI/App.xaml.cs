@@ -45,7 +45,19 @@ public partial class App : Application
             {
                 try
                 {
-                    Dispatcher.BeginInvoke(() => mainWindow.BringToForeground());
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        try
+                        {
+                            if (mainWindow.IsLoaded)
+                            {
+                                mainWindow.BringToForeground();
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    });
                 }
                 catch
                 {
@@ -163,6 +175,7 @@ public partial class App : Application
                 Directory.CreateDirectory(dir);
             }
             File.AppendAllText(path, content);
+            ConfigService.TryRestrictFileToCurrentUser(path);
             return path;
         }
         catch

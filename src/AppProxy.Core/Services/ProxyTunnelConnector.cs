@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -18,26 +19,31 @@ public sealed record ProxyDialCandidate(
 public sealed class ProxyFailoverState
 {
     private readonly TimeSpan _cooldown;
-    private long _primaryFailedUntilUtcTicks;
+    private readonly ConcurrentDictionary<int, long> _candidateFailedUntilUtcTicks = new();
 
     public ProxyFailoverState(TimeSpan? cooldown = null)
     {
         _cooldown = cooldown ?? TimeSpan.FromSeconds(30);
     }
 
-    public bool IsPrimaryInCooldown =>
-        DateTimeOffset.UtcNow.UtcTicks < Interlocked.Read(ref _primaryFailedUntilUtcTicks);
+    public bool IsPrimaryInCooldown => IsCandidateInCooldown(0);
 
-    public void RecordPrimaryFailure()
+    public bool IsCandidateInCooldown(int index) =>
+        _candidateFailedUntilUtcTicks.TryGetValue(index, out long until) &&
+        DateTimeOffset.UtcNow.UtcTicks < until;
+
+    public void RecordPrimaryFailure() => RecordCandidateFailure(0);
+
+    public void RecordCandidateFailure(int index)
     {
         long until = DateTimeOffset.UtcNow.Add(_cooldown).UtcTicks;
-        Interlocked.Exchange(ref _primaryFailedUntilUtcTicks, until);
+        _candidateFailedUntilUtcTicks[index] = until;
     }
 
-    public void RecordPrimarySuccess()
-    {
-        Interlocked.Exchange(ref _primaryFailedUntilUtcTicks, 0);
-    }
+    public void RecordPrimarySuccess() => RecordCandidateSuccess(0);
+
+    public void RecordCandidateSuccess(int index) =>
+        _candidateFailedUntilUtcTicks.TryRemove(index, out _);
 }
 
 public static class ProxyTunnelConnector
@@ -133,23 +139,20 @@ public static class ProxyTunnelConnector
             return (client, stream, candidates[0], false);
         }
 
-        bool primaryInCooldown = failoverState?.IsPrimaryInCooldown == true;
         var ordered = new List<(ProxyDialCandidate Candidate, int OriginalIndex)>(candidates.Count);
-        if (primaryInCooldown)
+        var cooled = new List<(ProxyDialCandidate Candidate, int OriginalIndex)>();
+        for (int i = 0; i < candidates.Count; i++)
         {
-            for (int i = 1; i < candidates.Count; i++)
+            if (failoverState?.IsCandidateInCooldown(i) == true)
             {
-                ordered.Add((candidates[i], i));
+                cooled.Add((candidates[i], i));
             }
-            ordered.Add((candidates[0], 0));
-        }
-        else
-        {
-            for (int i = 0; i < candidates.Count; i++)
+            else
             {
                 ordered.Add((candidates[i], i));
             }
         }
+        ordered.AddRange(cooled);
 
         TimeSpan effectiveAttemptTimeout = primaryTimeout <= TimeSpan.Zero
             ? TimeSpan.FromSeconds(5)
@@ -177,11 +180,7 @@ public static class ProxyTunnelConnector
                     preferredOutboundInterface,
                     attemptCts.Token);
 
-                if (originalIndex == 0)
-                {
-                    failoverState?.RecordPrimarySuccess();
-                }
-
+                failoverState?.RecordCandidateSuccess(originalIndex);
                 return (client, stream, candidate, originalIndex != 0);
             }
             catch (Exception ex) when (
@@ -190,10 +189,7 @@ public static class ProxyTunnelConnector
                 ex is IOException or SocketException or TimeoutException or OperationCanceledException or InvalidOperationException)
             {
                 lastError = ex;
-                if (originalIndex == 0)
-                {
-                    failoverState?.RecordPrimaryFailure();
-                }
+                failoverState?.RecordCandidateFailure(originalIndex);
                 string nextName = ordered[i + 1].Candidate.DisplayName;
                 string errText = ex is OperationCanceledException
                     ? $"Timed out after {effectiveAttemptTimeout.TotalSeconds:0.#}s"

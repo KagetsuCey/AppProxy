@@ -373,4 +373,30 @@ public class UiUxOptimizationsTests
             }
             finally { groupDlg.Close(); }
         });
+
+    [Fact]
+    public Task SharedProxyPortBox_ClampsInvalidInputOnLostFocusWithoutPrematureBindingError() =>
+        WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            var settingsView = new SettingsPageView();
+            Window win = WpfTestHost.CreateHiddenWindow(vm, settingsView);
+            try
+            {
+                win.Show();
+                WpfTestHost.UpdateLayout(win);
+                vm.SharedProxyPort = 10808;
+                var portBox = settingsView.FindName("SharedProxyPortBox") as Wpf.Ui.Controls.TextBox;
+                Assert.NotNull(portBox);
+
+                portBox!.Text = "80";
+                portBox.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+                Assert.Equal(1024, vm.SharedProxyPort);
+                Assert.Equal("1024", portBox.Text);
+                Assert.NotEqual("Error", vm.SharedProxyState);
+            }
+            finally
+            {
+                win.Close();
+            }
+        }, seedEmptyConfig: true, prefix: "AppProxy_PortClamp_");
 }

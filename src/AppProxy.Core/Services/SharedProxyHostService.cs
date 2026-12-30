@@ -32,6 +32,7 @@ public sealed class SharedProxyHostService : IDisposable
     private string _effectiveUsername = string.Empty;
     private string _effectivePassword = string.Empty;
     private int _disposed;
+    private long _routeGeneration;
 
     public bool IsRunning
     {
@@ -99,8 +100,19 @@ public sealed class SharedProxyHostService : IDisposable
             else
             {
                 StopInternal();
-                newServer = new BrowserProxyServer(route, options);
+                try
+                {
+                    newServer = new BrowserProxyServer(route, options);
+                }
+                catch
+                {
+                    DisposeAllXraySidecars();
+                    throw;
+                }
             }
+
+            Interlocked.Increment(ref _routeGeneration);
+            DisposeAllXraySidecars();
 
             _server = newServer;
             _activeConfig = config;
@@ -110,8 +122,6 @@ public sealed class SharedProxyHostService : IDisposable
             _effectiveUsername = username;
             _effectivePassword = password;
         }
-
-        DisposeAllXraySidecars();
     }
 
     public void UpdateRouting(SharedProxySettings settings, AppConfig config, string? baseDir = null)
@@ -137,6 +147,8 @@ public sealed class SharedProxyHostService : IDisposable
             if (!needsRestart)
             {
                 ValidateSettings(settings, config, baseDir);
+                Interlocked.Increment(ref _routeGeneration);
+                DisposeAllXraySidecars();
                 _activeConfig = config;
                 _activeBaseDir = baseDir;
                 _activeSettings = settings;
@@ -147,10 +159,6 @@ public sealed class SharedProxyHostService : IDisposable
         if (needsRestart)
         {
             Start(settings, config, baseDir);
-        }
-        else
-        {
-            DisposeAllXraySidecars();
         }
     }
 
@@ -310,6 +318,9 @@ public sealed class SharedProxyHostService : IDisposable
         await _xrayLock.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            long genBefore = Volatile.Read(ref _routeGeneration);
+
             if (_xraySidecars.TryGetValue(proxy.Id, out XraySidecarSession? existing))
             {
                 if (existing.IsAlive)
@@ -342,6 +353,13 @@ public sealed class SharedProxyHostService : IDisposable
 
             XraySidecarSession session = await XraySidecarSession.StartSingleAsync(
                 xrayExe, proxy, cfg.BypassGlobalTun, preferredNic, ct, enableUdp: false, upstreamHops: upstreamHops);
+
+            if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _routeGeneration) != genBefore)
+            {
+                try { session.Dispose(); } catch { }
+                throw new OperationCanceledException("Shared proxy was stopped or reconfigured while starting Xray-core.");
+            }
+
             _xraySidecars[proxy.Id] = session;
             return (session.PrimaryLocalSocksProfile, false);
         }
@@ -387,7 +405,7 @@ public sealed class SharedProxyHostService : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Interlocked.Increment(ref _routeGeneration);
         Stop();
-        try { _xrayLock.Dispose(); } catch { }
     }
 }

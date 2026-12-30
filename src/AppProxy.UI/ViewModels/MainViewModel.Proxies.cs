@@ -856,6 +856,7 @@ public partial class MainViewModel
         }
         RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
+        SyncSharedProxyRoutingIfRunning();
         SaveConfiguration();
         StatusMessage = $"Saved proxy: {edited.Name}";
     }
@@ -888,7 +889,7 @@ public partial class MainViewModel
 
                 var toAdd = new ProxyProfile
                 {
-                    Id = Guid.NewGuid(),
+                    Id = candidate.Id != Guid.Empty ? candidate.Id : Guid.NewGuid(),
                     Protocol = candidate.Protocol,
                     GroupName = ProxyAutoGrouper.NormalizeGroupName(candidate.GroupName),
                     Host = candidate.Host.Trim(),
@@ -898,7 +899,10 @@ public partial class MainViewModel
                     Vless = candidate.Protocol == ProxyProtocol.Vless ? candidate.Vless?.Clone() : null,
                     Trojan = candidate.Protocol == ProxyProtocol.Trojan ? candidate.Trojan?.Clone() : null,
                     Vmess = candidate.Protocol == ProxyProtocol.Vmess ? candidate.Vmess?.Clone() : null,
-                    Shadowsocks = candidate.Protocol == ProxyProtocol.Shadowsocks ? candidate.Shadowsocks?.Clone() : null
+                    Shadowsocks = candidate.Protocol == ProxyProtocol.Shadowsocks ? candidate.Shadowsocks?.Clone() : null,
+                    UpstreamProxyId = candidate.UpstreamProxyId,
+                    FailoverProxyId = candidate.FailoverProxyId,
+                    FailoverTimeoutSeconds = candidate.FailoverTimeoutSeconds
                 };
 
                 string desiredName = string.IsNullOrWhiteSpace(candidate.Name)
@@ -1203,8 +1207,9 @@ public partial class MainViewModel
         string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
             ? null
             : PreferredOutboundInterface;
+        IReadOnlyList<ProxyProfile>? upstreamHops = ResolveUpstreamHopsSnapshot(proxy);
         ProxyUdpTestResult result = await ProxyUdpTester.TestUdpAsync(
-            proxy, BypassGlobalTun, preferredNic, xrayCorePath: XrayCorePath);
+            proxy, BypassGlobalTun, preferredNic, xrayCorePath: XrayCorePath, upstreamHops: upstreamHops);
 
         if (HasActiveProxyFilter)
         {
@@ -1249,7 +1254,7 @@ public partial class MainViewModel
         XraySidecarSession? batchSidecar = null;
         try
         {
-            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTestingUdp && p.ValidateXraySettings(out _)).ToList();
+            var vlessProxies = list.Where(p => p.RequiresXrayCore && !p.IsTestingUdp && ResolveUpstreamHopsSnapshot(p) is not { Count: > 0 } && p.ValidateXraySettings(out _)).ToList();
             if (vlessProxies.Count > 1 && XrayCoreManager.ResolveXrayPath(XrayCorePath) is string xrayExe)
             {
                 try
@@ -1288,9 +1293,11 @@ public partial class MainViewModel
                     try
                     {
                         if (proxy.IsTestingUdp) return;
+                        IReadOnlyList<ProxyProfile>? upstreamHops = ResolveUpstreamHopsSnapshot(proxy);
                         ProxyUdpTestResult result = await ProxyUdpTester.TestUdpAsync(
                             proxy, BypassGlobalTun, preferredNic, ct: ct, xrayCorePath: XrayCorePath,
-                            resolvedTransportOverride: batchSidecar?.GetLocalSocksProfile(proxy.Id));
+                            resolvedTransportOverride: upstreamHops is { Count: > 0 } ? null : batchSidecar?.GetLocalSocksProfile(proxy.Id),
+                            upstreamHops: upstreamHops);
                         if (result.Supported)
                         {
                             Interlocked.Increment(ref succeeded);
@@ -1621,6 +1628,10 @@ public partial class MainViewModel
                     SyncAppBoundProxyName(app);
                 }
             }
+            if (SharedProxyNodeId != Guid.Empty && removedIds.Contains(SharedProxyNodeId))
+            {
+                SharedProxyNodeId = Guid.Empty;
+            }
         }
         finally
         {
@@ -1629,6 +1640,7 @@ public partial class MainViewModel
 
         RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
+        SyncSharedProxyRoutingIfRunning();
         SaveConfiguration();
         StatusMessage = AppLocalization.T($"已删除 {selected.Count} 个选中代理节点", $"Deleted {selected.Count} selected proxy node(s)");
         return selected.Count;
@@ -1663,6 +1675,10 @@ public partial class MainViewModel
                     SyncAppBoundProxyName(app);
                 }
             }
+            if (SharedProxyNodeId == proxy.Id)
+            {
+                SharedProxyNodeId = Guid.Empty;
+            }
         }
         finally
         {
@@ -1671,6 +1687,7 @@ public partial class MainViewModel
 
         RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
+        SyncSharedProxyRoutingIfRunning();
         SaveConfiguration();
         StatusMessage = $"Removed proxy: {proxy.Name}";
     }

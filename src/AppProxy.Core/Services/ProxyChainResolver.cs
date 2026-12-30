@@ -173,6 +173,41 @@ public static class ProxyChainResolver
             cur = next;
         }
 
+        // Also verify every downstream node referencing this node doesn't exceed max chain depth or failover length.
+        foreach (ProxyProfile node in lookup.Values)
+        {
+            if (node.Id == editing.Id) continue;
+
+            _ = ResolveUpstreamChain(node, lookup, out string? downstreamChainErr);
+            if (!string.IsNullOrEmpty(downstreamChainErr))
+            {
+                error = downstreamChainErr;
+                return false;
+            }
+
+            var dVisited = new HashSet<Guid> { node.Id };
+            ProxyProfile dCur = node;
+            while (dCur.FailoverProxyId is Guid dNextId && dNextId != Guid.Empty)
+            {
+                if (!lookup.TryGetValue(dNextId, out ProxyProfile? dNext)) break;
+                if (!dVisited.Add(dNext.Id))
+                {
+                    error = AppLocalization.T(
+                        $"检测到主备故障转移循环引用：{dNext.Name}",
+                        $"Detected failover cycle at \"{dNext.Name}\"");
+                    return false;
+                }
+                if (dVisited.Count > MaxFailoverCandidates)
+                {
+                    error = AppLocalization.T(
+                        $"主备故障转移链长度超过上限（最多 {MaxFailoverCandidates} 个节点）",
+                        $"Failover chain exceeds maximum length ({MaxFailoverCandidates} nodes)");
+                    return false;
+                }
+                dCur = dNext;
+            }
+        }
+
         return true;
     }
 

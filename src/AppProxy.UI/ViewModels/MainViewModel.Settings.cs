@@ -899,7 +899,8 @@ public partial class MainViewModel
     {
         try
         {
-            NativeMessagingRegistryService.Register();
+            IReadOnlyList<string> extraIds = NativeMessagingRegistryService.GetExistingExtraChromiumExtensionIds();
+            NativeMessagingRegistryService.Register(extraChromiumExtensionIds: extraIds);
             RefreshNativeHostStatus();
             StatusMessage = AppLocalization.T(
                 "已注册浏览器扩展 Native Messaging Host (HKCU)",

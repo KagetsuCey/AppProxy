@@ -6,6 +6,7 @@ const I18N = {
     errTitle: "未连接到 AppProxy Native Host",
     errHint: "请先在 AppProxy「系统设置 → 浏览器扩展」中点击注册。若移动了便携版目录，打开一次 AppProxy 即可自动刷新路径。",
     retry: "重试连接",
+    disableAll: "关闭代理与阻断",
     proxyToggle: "浏览器代理",
     proxySub: "经由本地 Native Host 转发（支持 TUN 绕过与全协议）",
     bypassCn: "绕过国内 (CN)",
@@ -51,6 +52,7 @@ const I18N = {
     errTitle: "AppProxy Native Host Unavailable",
     errHint: "Register browser extension support in AppProxy Settings → Browser Extension. If you moved a portable folder, open AppProxy once to refresh the path.",
     retry: "Retry",
+    disableAll: "Disable Proxy",
     proxyToggle: "Browser Proxy",
     proxySub: "Tunnel via local Native Host (TUN bypass & Xray supported)",
     bypassCn: "Bypass CN",
@@ -138,6 +140,7 @@ function applyStaticLabels() {
   $("errorTitle").textContent = s.errTitle;
   $("errorHint").textContent = s.errHint;
   $("retryBtn").textContent = s.retry;
+  $("disableAllBtn").textContent = s.disableAll;
   $("lblProxyToggle").textContent = s.proxyToggle;
   $("lblProxySub").textContent = s.proxySub;
   $("lblBypassCn").textContent = s.bypassCn;
@@ -642,7 +645,12 @@ async function loadState() {
 
   $("errorCard").classList.add("hidden");
   $("mainContent").classList.remove("hidden");
-  setStatus("ready", t().ready);
+  if (res.routeError) {
+    setStatus("error", res.routeError);
+    $("footerMeta").textContent = res.routeError;
+  } else {
+    setStatus("ready", t().ready);
+  }
   renderAll();
   await refreshActiveSiteEvaluation();
 }
@@ -657,6 +665,7 @@ async function updatePrefs(partial) {
       await refreshActiveSiteEvaluation();
     }
   } else {
+    renderAll();
     setStatus("error", res.error || "Error");
   }
 }
@@ -692,6 +701,15 @@ document.addEventListener("DOMContentLoaded", () => {
     renderNodes();
   });
   $("retryBtn").addEventListener("click", () => loadState());
+  $("disableAllBtn").addEventListener("click", async () => {
+    const res = await sendMsg({ cmd: "disableAllLocal" });
+    if (res.ok && res.prefs) {
+      state.prefs = res.prefs;
+    }
+    setStatus("ready", t().ready);
+    $("errorMsg").textContent = "";
+    await loadState();
+  });
   $("reloadBtn").addEventListener("click", async () => {
     const res = await sendMsg({ cmd: "reloadConfig" });
     if (res.ok) {

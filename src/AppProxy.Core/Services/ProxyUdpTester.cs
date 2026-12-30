@@ -47,8 +47,9 @@ public static class ProxyUdpTester
         string? preferredOutboundInterface = null,
         CancellationToken ct = default,
         string? xrayCorePath = null,
-        ProxyProfile? resolvedTransportOverride = null) =>
-        TestUdpAsync(proxy, options: null, bypassGlobalTun, preferredOutboundInterface, ct, xrayCorePath, resolvedTransportOverride);
+        ProxyProfile? resolvedTransportOverride = null,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null) =>
+        TestUdpAsync(proxy, options: null, bypassGlobalTun, preferredOutboundInterface, ct, xrayCorePath, resolvedTransportOverride, upstreamHops);
 
     public static async Task<ProxyUdpTestResult> TestUdpAsync(
         ProxyProfile proxy,
@@ -57,18 +58,29 @@ public static class ProxyUdpTester
         string? preferredOutboundInterface = null,
         CancellationToken ct = default,
         string? xrayCorePath = null,
-        ProxyProfile? resolvedTransportOverride = null)
+        ProxyProfile? resolvedTransportOverride = null,
+        IReadOnlyList<ProxyProfile>? upstreamHops = null)
     {
         ArgumentNullException.ThrowIfNull(proxy);
         options ??= new ProxyUdpProbeOptions();
 
-        if (!proxy.SupportsUdpProxy)
+        bool requiresXray = ProxyChainResolver.RequiresXrayCore(proxy, upstreamHops);
+        bool hasUnsupportedNativeHop = upstreamHops is { Count: > 0 } && upstreamHops.Any(h => h.Protocol is ProxyProtocol.Http or ProxyProtocol.Https);
+        if (!proxy.SupportsUdpProxy || hasUnsupportedNativeHop || (!requiresXray && upstreamHops is { Count: > 0 }))
         {
             proxy.IsTestingUdp = false;
             proxy.IsUdpAvailable = false;
             proxy.UdpTestState = "Unsupported";
-            proxy.UdpBadgeText = AppLocalization.T("仅 TCP", "TCP Only");
-            proxy.UdpTooltipText = AppLocalization.T("HTTP / HTTPS 协议仅代理 TCP，不支持 UDP 转发", "HTTP / HTTPS only proxy TCP and do not support UDP forwarding");
+            proxy.UdpBadgeText = hasUnsupportedNativeHop
+                ? AppLocalization.T("链式仅 TCP", "Chain TCP Only")
+                : (!requiresXray && upstreamHops is { Count: > 0 }
+                    ? AppLocalization.T("链式 UDP 暂不支持", "Chain UDP N/A")
+                    : AppLocalization.T("仅 TCP", "TCP Only"));
+            proxy.UdpTooltipText = hasUnsupportedNativeHop
+                ? AppLocalization.T("前置代理包含 HTTP / HTTPS，链式链路不支持 UDP 转发", "Upstream chain contains HTTP / HTTPS and does not support UDP forwarding")
+                : (!requiresXray && upstreamHops is { Count: > 0 }
+                    ? AppLocalization.T("纯原生多跳 SOCKS5 链不支持 UDP 转发（避免绕过前置跳泄露 IP）", "Native multi-hop SOCKS5 chains do not probe/forward UDP directly (prevents upstream bypass)")
+                    : AppLocalization.T("HTTP / HTTPS 协议仅代理 TCP，不支持 UDP 转发", "HTTP / HTTPS only proxy TCP and do not support UDP forwarding"));
             return new ProxyUdpTestResult(false, ProtocolUnsupported: true, false, null, null, null, null, proxy.UdpTooltipText);
         }
 
@@ -85,7 +97,7 @@ public static class ProxyUdpTester
             ProxyProfile transportProxy = proxy;
             bool effectiveBypass = bypassGlobalTun;
 
-            if (proxy.RequiresXrayCore)
+            if (requiresXray)
             {
                 if (resolvedTransportOverride is not null)
                 {
@@ -107,7 +119,7 @@ public static class ProxyUdpTester
                     using var sidecarCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     sidecarCts.CancelAfter(options.AssociationTimeoutMs);
                     sidecar = await XraySidecarSession.StartSingleAsync(
-                        xrayExe, proxy, bypassGlobalTun, preferredOutboundInterface, sidecarCts.Token, enableUdp: true);
+                        xrayExe, proxy, bypassGlobalTun, preferredOutboundInterface, sidecarCts.Token, enableUdp: true, upstreamHops: upstreamHops);
                     transportProxy = sidecar.PrimaryLocalSocksProfile;
                 }
 

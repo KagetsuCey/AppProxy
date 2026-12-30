@@ -282,6 +282,30 @@ bool IsUdpSocket(SOCKET s) {
 
 bool ShouldBypassTarget(const sockaddr* name, int namelen, uint32_t flags, bool isUdp = false) {
     if (!name || namelen < static_cast<int>(sizeof(name->sa_family))) return true;
+
+    // Always route Fake-IP addresses through LocalProxyBridge even after hot-switching to DirectMode,
+    // so cached domains resolve back to real hosts instead of connecting to the 198.18.0.0/15 blackhole.
+    if (name->sa_family == AF_INET && namelen >= static_cast<int>(sizeof(sockaddr_in))) {
+        const auto* sa4 = reinterpret_cast<const sockaddr_in*>(name);
+        if (ntohs(sa4->sin_port) != 0 && IPC::IsFakeIpv4HostOrder(ntohl(sa4->sin_addr.s_addr))) {
+            return false;
+        }
+    } else if (name->sa_family == AF_INET6 && namelen >= static_cast<int>(sizeof(sockaddr_in6))) {
+        const auto* sa6 = reinterpret_cast<const sockaddr_in6*>(name);
+        if (ntohs(sa6->sin6_port) != 0) {
+            if (IN6_IS_ADDR_V4MAPPED(&sa6->sin6_addr)) {
+                const uint8_t* b = sa6->sin6_addr.s6_addr + 12;
+                uint32_t ipHost = (static_cast<uint32_t>(b[0]) << 24) |
+                                  (static_cast<uint32_t>(b[1]) << 16) |
+                                  (static_cast<uint32_t>(b[2]) << 8) |
+                                  static_cast<uint32_t>(b[3]);
+                if (IPC::IsFakeIpv4HostOrder(ipHost)) return false;
+            } else if (IPC::IsFakeIpv6Bytes(sa6->sin6_addr.s6_addr)) {
+                return false;
+            }
+        }
+    }
+
     if (flags & IPC::FLAG_DIRECT_MODE) return true;
 
     bool bypassLan = (flags & IPC::FLAG_BYPASS_LAN) != 0;

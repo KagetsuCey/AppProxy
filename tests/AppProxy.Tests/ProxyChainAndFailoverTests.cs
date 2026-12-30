@@ -379,4 +379,104 @@ public class ProxyChainAndFailoverTests
         });
         return Task.FromResult(server);
     }
+
+    [Fact]
+    public void ProxyBatchParser_JsonRoundTrip_RemapsChainAndFailoverGuids()
+    {
+        var jump = new ProxyProfile { Id = Guid.NewGuid(), Name = "Jump", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1080 };
+        var backup = new ProxyProfile { Id = Guid.NewGuid(), Name = "Backup", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1082 };
+        var main = new ProxyProfile
+        {
+            Id = Guid.NewGuid(),
+            Name = "Main",
+            Protocol = ProxyProtocol.Socks5,
+            Host = "127.0.0.1",
+            Port = 1081,
+            UpstreamProxyId = jump.Id,
+            FailoverProxyId = backup.Id,
+            FailoverTimeoutSeconds = 9
+        };
+
+        string json = ProxyBatchParser.ExportToJson([jump, backup, main]);
+        ProxyBatchParseResult parsed = ProxyBatchParser.Parse(json);
+        Assert.Empty(parsed.Errors);
+        Assert.Equal(3, parsed.Proxies.Count);
+
+        ProxyProfile pJump = parsed.Proxies.Single(p => p.Name == "Jump");
+        ProxyProfile pBackup = parsed.Proxies.Single(p => p.Name == "Backup");
+        ProxyProfile pMain = parsed.Proxies.Single(p => p.Name == "Main");
+
+        Assert.NotEqual(jump.Id, pJump.Id);
+        Assert.Equal(pJump.Id, pMain.UpstreamProxyId);
+        Assert.Equal(pBackup.Id, pMain.FailoverProxyId);
+        Assert.Equal(9, pMain.FailoverTimeoutSeconds);
+    }
+
+    [Fact]
+    public void ProxyChainResolver_ValidateReferences_RejectsDownstreamDepthOverflow()
+    {
+        var p0 = new ProxyProfile { Id = Guid.NewGuid(), Name = "P0", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1000 };
+        var p1 = new ProxyProfile { Id = Guid.NewGuid(), Name = "P1", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1001 };
+        var p2 = new ProxyProfile { Id = Guid.NewGuid(), Name = "P2", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1002, UpstreamProxyId = p1.Id };
+        var p3 = new ProxyProfile { Id = Guid.NewGuid(), Name = "P3", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1003, UpstreamProxyId = p2.Id };
+        var p4 = new ProxyProfile { Id = Guid.NewGuid(), Name = "P4", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = 1004, UpstreamProxyId = p3.Id };
+
+        // Linking P1 -> P0 pushes downstream P4 chain to 5 hops (> MaxChainDepth = 4).
+        p1.UpstreamProxyId = p0.Id;
+        Assert.False(ProxyChainResolver.ValidateReferences(p1, [p0, p1, p2, p3, p4], out string err));
+        Assert.False(string.IsNullOrWhiteSpace(err));
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_LazyXrayFailover_BadBackupDoesNotBreakHealthyPrimary()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var primarySocks = await StartMockSocks5ServerAsync("primary", cts.Token);
+        using var echo = new TcpListener(IPAddress.Loopback, 0);
+        echo.Start();
+        int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;
+        Task serveEcho = Task.Run(async () =>
+        {
+            using TcpClient c = await echo.AcceptTcpClientAsync(cts.Token);
+            using NetworkStream ns = c.GetStream();
+            byte[] buf = new byte[16];
+            int n = await ns.ReadAsync(buf, cts.Token);
+            await ns.WriteAsync(buf.AsMemory(0, n), cts.Token);
+        }, cts.Token);
+
+        var primaryProfile = new ProxyProfile { Name = "Primary", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = primarySocks.Port };
+        var badXrayBackup = new ProxyProfile { Name = "BadXray", Protocol = ProxyProtocol.Vless, Host = "example.com", Port = 443 };
+        bool backupResolverCalled = false;
+
+        var route = new BrowserProxyRoute(
+            Proxy: primaryProfile,
+            Router: TrafficRouter.CreateFromData(bypassLan: false, bypassCn: false, customRules: null, cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null,
+            XrayTransportResolver: (_, _) =>
+            {
+                backupResolverCalled = true;
+                throw new InvalidOperationException("Xray backup broken");
+            },
+            FailoverCandidates: [primaryProfile, badXrayBackup],
+            FailoverTimeoutSeconds: 5);
+
+        using var server = new BrowserProxyServer(route, new BrowserProxyServerOptions(ListenPort: 0, RequireAuth: false));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+        using NetworkStream ns = client.GetStream();
+        await ns.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\n\r\n"), cts.Token);
+        byte[] hdrBuf = new byte[256];
+        int hdrN = await ns.ReadAsync(hdrBuf, cts.Token);
+        Assert.Contains("200 Connection Established", Encoding.ASCII.GetString(hdrBuf, 0, hdrN), StringComparison.Ordinal);
+
+        byte[] ping = Encoding.ASCII.GetBytes("ok");
+        await ns.WriteAsync(ping, cts.Token);
+        byte[] pong = new byte[2];
+        await ns.ReadExactlyAsync(pong, cts.Token);
+        Assert.Equal("ok", Encoding.ASCII.GetString(pong));
+        Assert.False(backupResolverCalled);
+        await serveEcho;
+    }
 }

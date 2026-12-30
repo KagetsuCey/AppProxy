@@ -292,11 +292,7 @@ public partial class MainWindow : FluentWindow
         }
         _trayService?.Dispose();
         _trayService = null;
-        if (Application.Current is App && _allowExit)
-        {
-            Application.Current.Shutdown();
-        }
-        else if (Application.Current is App && !App.ViewModel!.MinimizeToTrayOnClose)
+        if (Application.Current is App)
         {
             Application.Current.Shutdown();
         }

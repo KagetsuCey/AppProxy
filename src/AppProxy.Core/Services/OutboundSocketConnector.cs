@@ -22,7 +22,7 @@ public static class OutboundSocketConnector
         }
 
         if (string.IsNullOrWhiteSpace(host)) return false;
-        string trimmed = host.Trim();
+        string trimmed = host.Trim().Trim('[', ']').TrimEnd('.');
         if (string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase) ||
             trimmed.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {

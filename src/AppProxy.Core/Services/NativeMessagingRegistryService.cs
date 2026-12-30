@@ -210,6 +210,27 @@ public static class NativeMessagingRegistryService
     /// Automatically refreshes HKCU Native Messaging registration when a portable AppProxy folder
     /// was moved after the user previously registered browser extension support.
     /// </summary>
+    public static IReadOnlyList<string> GetExistingExtraChromiumExtensionIds(string? baseDir = null)
+    {
+        string manifestPath = AppPaths.GetNativeHostChromiumManifestPath(baseDir);
+        if (File.Exists(manifestPath))
+        {
+            return ReadExtraChromiumExtensionIds(manifestPath);
+        }
+
+        try
+        {
+            string? regManifest = ChromiumRegistrySubKeys
+                .Select(WindowsCurrentUserRegistryStore.Instance.GetDefaultValue)
+                .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+            return regManifest is not null ? ReadExtraChromiumExtensionIds(regManifest) : [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     public static bool SyncRegistrationIfMoved(string? baseDir = null) =>
         SyncRegistrationIfMoved(baseDir, WindowsCurrentUserRegistryStore.Instance);
 

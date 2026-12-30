@@ -28,7 +28,7 @@ const DEFAULT_PREFS = {
 let nativePort = null;
 let hostConnected = false;
 let lastHostError = "";
-let intentionalDisconnect = false;
+const intentionalPorts = new WeakSet();
 let idleDisconnectTimer = null;
 let nextReqId = 1;
 const pending = new Map();
@@ -109,7 +109,7 @@ function disconnectPortSilently() {
   clearIdleDisconnectTimer();
   if (!nativePort) return;
   const port = nativePort;
-  intentionalDisconnect = true;
+  intentionalPorts.add(port);
   nativePort = null;
   hostConnected = false;
   lastHostError = "";
@@ -224,8 +224,10 @@ function ensurePort() {
   });
 
   port.onDisconnect.addListener(async () => {
-    const wasIntentional = intentionalDisconnect;
-    intentionalDisconnect = false;
+    const wasIntentional = intentionalPorts.has(port);
+    if (nativePort !== port) {
+      return;
+    }
     const errText = chrome.runtime.lastError?.message || "Native messaging host disconnected.";
     nativePort = null;
     hostConnected = false;
@@ -386,6 +388,9 @@ chrome.webRequest.onErrorOccurred.addListener(
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== KEEPALIVE_ALARM) return;
+  if (initPromise) {
+    try { await initPromise; } catch { }
+  }
   const prefs = await getPrefs();
   if (!prefs.enabled) {
     chrome.alarms.clear(KEEPALIVE_ALARM);
@@ -416,23 +421,47 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
+    if (initPromise) {
+      try { await initPromise; } catch { }
+    }
     const prefs = await getPrefs();
     switch (msg?.cmd) {
+      case "disableAllLocal": {
+        const nextPrefs = await savePrefs({ enabled: false, failClosed: false });
+        await setSessionState(false, null);
+        await applyBrowserProxy(false, null);
+        disconnectPortSilently();
+        updateBadge("off");
+        return { ok: true, prefs: nextPrefs };
+      }
+
       case "getPopupState": {
         let hostState = null;
         let error = "";
-        try
-        {
-          if (!hostConnected && prefs.enabled) {
-            await syncRouteWithHost(prefs);
-          }
+        let routeError = "";
+        try {
           hostState = await sendNative("getState");
-          if (hostState?.localProxy && prefs.enabled) {
-            await setSessionState(true, hostState.localProxy);
-          }
-          await applyBrowserProxy(prefs.enabled, hostState?.localProxy || cachedLocalProxy);
           hostConnected = true;
           lastHostError = "";
+          if (prefs.enabled) {
+            try {
+              const routeRes = await syncRouteWithHost(prefs);
+              if (routeRes?.localProxy) {
+                hostState.localProxy = routeRes.localProxy;
+              }
+            } catch (syncErr) {
+              routeError = syncErr?.message || String(syncErr);
+              await setSessionState(false, null);
+              if (prefs.failClosed) {
+                await applyFailClosedBlackhole();
+              } else {
+                await applyBrowserProxy(false, null);
+              }
+              updateBadge("error");
+            }
+          } else {
+            await applyBrowserProxy(false, null);
+          }
         } catch (err) {
           error = err?.message || lastHostError || "Failed to connect to AppProxy Native Host.";
           hostConnected = false;
@@ -440,7 +469,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           updateBadge("error");
         }
         scheduleIdleDisconnectIfUnused(prefs);
-        return { ok: !error, error, hostConnected, prefs, hostState };
+        return { ok: !error, error, routeError, hostConnected, prefs, hostState };
       }
 
       case "updatePrefs": {

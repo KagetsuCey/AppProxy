@@ -281,7 +281,10 @@ public sealed class LocalUdpProxyRelay : IDisposable
         bool isFakeIp = nat.TargetType == NativeTargetAddrType.FakeIp;
 
         if (_flows.TryGetValue(key, out UdpFlowEntry? entry) &&
-            (!entry.IsAlive || entry.SessionId != nat.SessionId || entry.Record.Pid != nat.Pid))
+            (!entry.IsAlive ||
+             entry.SessionId != nat.SessionId ||
+             !ReferenceEquals(entry.Session, session) ||
+             entry.Record.Pid != nat.Pid))
         {
             CloseFlow(key, entry);
             entry = null;
@@ -352,10 +355,11 @@ public sealed class LocalUdpProxyRelay : IDisposable
         {
             _onCreated(record);
             var sw = Stopwatch.StartNew();
-            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+            int udpFailoverSec = Math.Max(1, (int)Math.Ceiling(session.FailoverTimeout.TotalSeconds));
             if (key.IsDirect)
             {
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                connectCts.CancelAfter(TimeSpan.FromSeconds(15));
                 bool isLoopbackTarget =
                     (nat.TargetIp is not null && IPAddress.IsLoopback(nat.TargetIp)) ||
                     OutboundSocketConnector.IsLoopbackHostOrIp(nat.TargetHost);
@@ -366,54 +370,101 @@ public sealed class LocalUdpProxyRelay : IDisposable
             }
             else
             {
+                bool hasBackup = session.FailoverUdpProxy is { Protocol: ProxyProtocol.Socks5 };
+                bool primaryInCooldown = hasBackup && session.FailoverState.IsPrimaryInCooldown;
+
+                ProxyProfile firstProxy = primaryInCooldown ? session.FailoverUdpProxy! : session.Proxy!;
+                bool firstBypass = primaryInCooldown ? session.FailoverUdpBypassGlobalTun : session.BypassGlobalTun;
+                ProxyProfile? secondProxy = hasBackup
+                    ? (primaryInCooldown ? session.Proxy! : session.FailoverUdpProxy!)
+                    : null;
+                bool secondBypass = primaryInCooldown ? session.BypassGlobalTun : session.FailoverUdpBypassGlobalTun;
+                int firstTimeoutSec = hasBackup ? Math.Clamp(udpFailoverSec, 1, 60) : 15;
+
                 try
                 {
+                    using var firstCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    firstCts.CancelAfter(TimeSpan.FromSeconds(firstTimeoutSec));
                     Socks5UdpAssociation association = await Socks5UdpAssociation.CreateAsync(
-                        session.Proxy!, session.BypassGlobalTun, session.PreferredOutboundInterface, connectCts.Token);
+                        firstProxy, firstBypass, session.PreferredOutboundInterface, firstCts.Token);
                     transport = new Socks5UdpTransport(association);
+                    if (!primaryInCooldown)
+                    {
+                        session.FailoverState.RecordPrimarySuccess();
+                    }
+                    else
+                    {
+                        record.UpdateRouteDisplay($"{firstProxy.Name} (Failover)", record.RawProtocol);
+                    }
                 }
-                catch (Exception primaryEx) when (
-                    !ct.IsCancellationRequested &&
-                    session.FailoverUdpProxy is { Protocol: ProxyProtocol.Socks5 } backupUdp)
+                catch (Exception primaryEx) when (!ct.IsCancellationRequested && secondProxy is not null)
                 {
-                    session.OnProxyFailover?.Invoke(session.Proxy!.Name, backupUdp.Name, primaryEx.Message);
-                    using var backupCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    backupCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    if (!primaryInCooldown)
+                    {
+                        session.FailoverState.RecordPrimaryFailure();
+                    }
+                    session.OnProxyFailover?.Invoke(firstProxy.Name, secondProxy.Name, primaryEx.Message);
+                    using var secondCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    secondCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(udpFailoverSec + 5, 10, 60)));
                     Socks5UdpAssociation backupAssoc = await Socks5UdpAssociation.CreateAsync(
-                        backupUdp, session.FailoverUdpBypassGlobalTun, session.PreferredOutboundInterface, backupCts.Token);
+                        secondProxy, secondBypass, session.PreferredOutboundInterface, secondCts.Token);
                     transport = new Socks5UdpTransport(backupAssoc);
-                    record.ProxyName = $"{backupUdp.Name} (Failover)";
+                    if (primaryInCooldown)
+                    {
+                        session.FailoverState.RecordPrimarySuccess();
+                        record.UpdateRouteDisplay(secondProxy.Name, record.RawProtocol);
+                    }
+                    else
+                    {
+                        record.UpdateRouteDisplay($"{secondProxy.Name} (Failover)", record.RawProtocol);
+                    }
                 }
             }
             record.UpdateState("Active", (int)sw.ElapsedMilliseconds);
             _onUpdated(record);
 
-            entry = new UdpFlowEntry(transport, client, nat.SessionId, record);
+            entry = new UdpFlowEntry(transport, client, nat.SessionId, session, record);
             ((byte IpFamily, ushort LocalPort, bool IsDirect) Key, UdpFlowEntry Entry)? evicted = null;
+            bool sessionBecameStale = false;
             lock (_flowLock)
             {
                 if (_disposed) throw new OperationCanceledException(ct);
-                if (_flows.Count >= MaxActiveFlows && !_flows.ContainsKey(key))
+                if (!ReferenceEquals(_sessionLookup(nat.SessionId), session))
                 {
-                    long oldestTicks = long.MaxValue;
-                    (byte IpFamily, ushort LocalPort, bool IsDirect) oldestKey = default;
-                    UdpFlowEntry? oldestEntry = null;
-                    foreach (var kv in _flows)
+                    sessionBecameStale = true;
+                }
+                else
+                {
+                    if (_flows.Count >= MaxActiveFlows && !_flows.ContainsKey(key))
                     {
-                        long ticks = Interlocked.Read(ref kv.Value.LastActivityTicks);
-                        if (ticks < oldestTicks)
+                        long oldestTicks = long.MaxValue;
+                        (byte IpFamily, ushort LocalPort, bool IsDirect) oldestKey = default;
+                        UdpFlowEntry? oldestEntry = null;
+                        foreach (var kv in _flows)
                         {
-                            oldestTicks = ticks;
-                            oldestKey = kv.Key;
-                            oldestEntry = kv.Value;
+                            long ticks = Interlocked.Read(ref kv.Value.LastActivityTicks);
+                            if (ticks < oldestTicks)
+                            {
+                                oldestTicks = ticks;
+                                oldestKey = kv.Key;
+                                oldestEntry = kv.Value;
+                            }
+                        }
+                        if (oldestEntry is not null)
+                        {
+                            evicted = (oldestKey, oldestEntry);
                         }
                     }
-                    if (oldestEntry is not null)
-                    {
-                        evicted = (oldestKey, oldestEntry);
-                    }
+                    _flows[key] = entry;
                 }
-                _flows[key] = entry;
+            }
+            if (sessionBecameStale)
+            {
+                transport.Dispose();
+                record.UpdateState("Closed", error: "Session hot-switched");
+                try { _onUpdated(record); }
+                finally { _onFlowClosed(); }
+                return null;
             }
             if (evicted is not null)
             {
@@ -813,12 +864,13 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private sealed class UdpFlowEntry(
-        IUdpRelayTransport transport, IPEndPoint clientEndPoint, uint sessionId, ConnectionRecord record)
+        IUdpRelayTransport transport, IPEndPoint clientEndPoint, uint sessionId, SessionContext session, ConnectionRecord record)
     {
         public IUdpRelayTransport Transport { get; } = transport;
         public bool IsAlive => Transport.IsAlive;
         public IPEndPoint ClientEndPoint { get; } = clientEndPoint;
         public uint SessionId { get; } = sessionId;
+        public SessionContext Session { get; } = session;
         public ConnectionRecord Record { get; } = record;
         public long LastActivityTicks = Stopwatch.GetTimestamp();
     }

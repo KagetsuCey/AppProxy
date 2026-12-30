@@ -1946,4 +1946,51 @@ public class NativeMessagingTests
         await TestProcessHelper.ReadExactAsync(stream, rep, ct);
         return rep[1];
     }
+
+    [Fact]
+    public async Task SecurityHardening_TrailingDotLoopbackHttpSmugglingAndExtensionRecovery()
+    {
+        Assert.True(OutboundSocketConnector.IsLoopbackHostOrIp("localhost."));
+        Assert.True(OutboundSocketConnector.IsLoopbackHostOrIp("sub.localhost."));
+
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string ffBg = File.ReadAllText(Path.Combine(repoRoot, "extension", "firefox", "background.js"));
+        Assert.DoesNotContain("{ cancel: true }", ffBg, StringComparison.Ordinal);
+        Assert.Contains("FAIL_CLOSED_PROXY", ffBg, StringComparison.Ordinal);
+        Assert.Contains("disableAllLocal", ffBg, StringComparison.Ordinal);
+
+        string chBg = File.ReadAllText(Path.Combine(repoRoot, "extension", "chromium", "background.js"));
+        Assert.Contains("intentionalPorts", chBg, StringComparison.Ordinal);
+        Assert.Contains("disableAllLocal", chBg, StringComparison.Ordinal);
+
+        string chHtml = File.ReadAllText(Path.Combine(repoRoot, "extension", "chromium", "popup.html"));
+        string ffHtml = File.ReadAllText(Path.Combine(repoRoot, "extension", "firefox", "popup.html"));
+        Assert.Contains("id=\"disableAllBtn\"", chHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"disableAllBtn\"", ffHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"permCard\"", ffHtml, StringComparison.Ordinal);
+
+        // BrowserProxyServer rejects duplicate Content-Length and non-CONNECT https:// URIs
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var server = new BrowserProxyServer(initialDefaultRoute: null, options: new BrowserProxyServerOptions(ListenPort: 0, RequireAuth: false));
+
+        using (var c1 = new TcpClient())
+        {
+            await c1.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c1.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                "POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\nContent-Length: 8\r\n\r\ntest"), cts.Token);
+            string resp = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("400 Bad Request", resp, StringComparison.Ordinal);
+        }
+
+        using (var c2 = new TcpClient())
+        {
+            await c2.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c2.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                "GET https://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n"), cts.Token);
+            string resp = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("400 Bad Request", resp, StringComparison.Ordinal);
+        }
+    }
 }

@@ -208,7 +208,10 @@ public sealed class LocalProxyBridge : IDisposable
 
             var sw = Stopwatch.StartNew();
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+            int candidateCount = session?.DialCandidates?.Count ?? 1;
+            int failoverSec = Math.Max(1, (int)Math.Ceiling((session?.FailoverTimeout ?? TimeSpan.FromSeconds(5)).TotalSeconds));
+            int budgetSec = Math.Clamp(candidateCount * failoverSec + 10, 15, 90);
+            connectCts.CancelAfter(TimeSpan.FromSeconds(budgetSec));
 
             bool bypassGlobalTun = session?.BypassGlobalTun ?? true;
             bool directBypassGlobalTun = session?.DirectBypassGlobalTun ?? bypassGlobalTun;
@@ -239,18 +242,13 @@ public sealed class LocalProxyBridge : IDisposable
                     connectCts.Token);
                 upstreamClient = dialClient;
                 upstreamStream = dialStream;
-                if (failedOver)
-                {
-                    record.ProxyName = $"{usedCandidate.DisplayName} (Failover)";
-                }
-                else
-                {
-                    record.ProxyName = usedCandidate.DisplayName;
-                }
-                if (!string.IsNullOrEmpty(usedCandidate.ProtocolDisplayOverride))
-                {
-                    record.Protocol = usedCandidate.ProtocolDisplayOverride;
-                }
+                string nextProxyName = failedOver
+                    ? $"{usedCandidate.DisplayName} (Failover)"
+                    : usedCandidate.DisplayName;
+                string nextProtocol = !string.IsNullOrEmpty(usedCandidate.ProtocolDisplayOverride)
+                    ? usedCandidate.ProtocolDisplayOverride
+                    : usedCandidate.Hops[^1].ProtocolDisplay;
+                record.UpdateRouteDisplay(nextProxyName, nextProtocol);
             }
             else
             {
@@ -363,9 +361,11 @@ public sealed class LocalProxyBridge : IDisposable
                 onBytes(read);
             }
 
-            Stream effectiveDest = destination is HttpConnectTunnelClient.PrefixedReadStream prs
-                ? prs.InnerStream
-                : destination;
+            Stream effectiveDest = destination;
+            while (effectiveDest is HttpConnectTunnelClient.PrefixedReadStream prs)
+            {
+                effectiveDest = prs.InnerStream;
+            }
             if (effectiveDest is NetworkStream)
             {
                 try { destSocket.Shutdown(SocketShutdown.Send); } catch { }

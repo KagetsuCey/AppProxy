@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using Microsoft.Win32.SafeHandles;
 
 namespace AppProxy.Bridge;
 
@@ -114,10 +116,18 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
         }
     }
 
+    private const int MaxUiSubscribers = 16;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint clientProcessId);
+
     private readonly uint _bridgePid;
     private readonly Func<bool, BridgeStatusDto> _buildStatusDto;
     private readonly Func<UiBridgeCommand, CancellationToken, Task<UiBridgeCommandResult>>? _onCommandReceived;
+    private readonly Func<uint, bool>? _isControlClientAllowed;
     private readonly ConcurrentQueue<BridgeEventDto> _recentEvents = new();
+    private int _firstPipeCreated;
     private readonly ConcurrentDictionary<long, ConnectionRecord> _trackedConnections = new();
     private readonly ConcurrentQueue<long> _trackedConnectionOrder = new();
     private readonly ConcurrentDictionary<long, (string Status, long Up, long Down)> _lastBroadcastConnState = new();
@@ -128,11 +138,13 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
     public BridgeUiTelemetryServer(
         uint bridgePid,
         Func<bool, BridgeStatusDto> buildStatusDto,
-        Func<UiBridgeCommand, CancellationToken, Task<UiBridgeCommandResult>>? onCommandReceived = null)
+        Func<UiBridgeCommand, CancellationToken, Task<UiBridgeCommandResult>>? onCommandReceived = null,
+        Func<uint, bool>? isControlClientAllowed = null)
     {
         _bridgePid = bridgePid;
         _buildStatusDto = buildStatusDto;
         _onCommandReceived = onCommandReceived;
+        _isControlClientAllowed = isControlClientAllowed;
     }
 
     public bool HasSubscribers => !_uiSubscribers.IsEmpty;
@@ -326,8 +338,10 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
         }
     }
 
-    private static NamedPipeServerStream CreateUiTelemetryPipeServer(string pipeName)
+    private NamedPipeServerStream CreateUiTelemetryPipeServer(string pipeName)
     {
+        bool isFirstInstance = Interlocked.Exchange(ref _firstPipeCreated, 1) == 0;
+        PipeOptions pipeOptions = PipeOptions.Asynchronous | (isFirstInstance ? PipeOptions.FirstPipeInstance : PipeOptions.None);
         try
         {
             using WindowsIdentity identity = WindowsIdentity.GetCurrent();
@@ -337,15 +351,15 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                 var security = new PipeSecurity();
                 security.AddAccessRule(new PipeAccessRule(
                     currentUser,
-                    PipeAccessRights.FullControl,
+                    PipeAccessRights.ReadWrite,
                     AccessControlType.Allow));
 
                 return NamedPipeServerStreamAcl.Create(
                     pipeName,
                     PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    MaxUiSubscribers,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous,
+                    pipeOptions,
                     inBufferSize: 0,
                     outBufferSize: 0,
                     security);
@@ -359,9 +373,9 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
         return new NamedPipeServerStream(
             pipeName,
             PipeDirection.InOut,
-            NamedPipeServerStream.MaxAllowedServerInstances,
+            MaxUiSubscribers,
             PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            pipeOptions | PipeOptions.CurrentUserOnly);
     }
 
     private void StartAcceptLoop(CancellationToken ct)
@@ -381,10 +395,11 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                     var sub = new UiSubscriber(server);
                     server = null;
 
-                    if (Volatile.Read(ref _disposed) != 0)
+                    if (Volatile.Read(ref _disposed) != 0 || _uiSubscribers.Count >= MaxUiSubscribers)
                     {
                         sub.Dispose();
-                        break;
+                        if (Volatile.Read(ref _disposed) != 0) break;
+                        continue;
                     }
 
                     int id = Interlocked.Increment(ref _nextSubscriberId);
@@ -502,6 +517,20 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
         int chunkOffset = 0;
         int chunkLen = 0;
 
+        bool controlAllowed = true;
+        if (_isControlClientAllowed is not null)
+        {
+            try
+            {
+                controlAllowed = GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint clientPid) &&
+                                 _isControlClientAllowed(clientPid);
+            }
+            catch
+            {
+                controlAllowed = false;
+            }
+        }
+
         try
         {
             while (!ct.IsCancellationRequested && !sub.IsDisposed && pipe.IsConnected)
@@ -518,6 +547,11 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                 }
 
                 if (line is null) break;
+                if (lineBuffer.Capacity > 16 * 1024)
+                {
+                    lineBuffer.SetLength(0);
+                    lineBuffer.Capacity = 4096;
+                }
                 if (string.IsNullOrWhiteSpace(line)) continue;
 
                 UiBridgeCommand? cmd;
@@ -532,18 +566,30 @@ internal sealed class BridgeUiTelemetryServer : IDisposable
                 if (cmd is null || string.IsNullOrWhiteSpace(cmd.CommandId)) continue;
 
                 UiBridgeCommandResult result;
-                try
-                {
-                    result = await _onCommandReceived!(cmd, ct);
-                }
-                catch (Exception ex)
+                if (!controlAllowed)
                 {
                     result = new UiBridgeCommandResult
                     {
                         CommandId = cmd.CommandId,
                         Ok = false,
-                        Message = ex.Message
+                        Message = "Unauthorized control pipe client."
                     };
+                }
+                else
+                {
+                    try
+                    {
+                        result = await _onCommandReceived!(cmd, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        result = new UiBridgeCommandResult
+                        {
+                            CommandId = cmd.CommandId,
+                            Ok = false,
+                            Message = ex.Message
+                        };
+                    }
                 }
 
                 if (string.IsNullOrEmpty(result.CommandId))

@@ -2,15 +2,20 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using AppProxy.Core.Interop;
 using AppProxy.Core.Models;
 using AppProxy.Core.Services;
+using Microsoft.Win32.SafeHandles;
 
 namespace AppProxy.UI.Services;
 
 public sealed class AppLauncherService : IDisposable
 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
     private sealed class BridgePipeClient : IDisposable
     {
         private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -56,6 +61,7 @@ public sealed class AppLauncherService : IDisposable
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
+                Dispose();
                 return new UiBridgeCommandResult
                 {
                     CommandId = command.CommandId,
@@ -65,6 +71,7 @@ public sealed class AppLauncherService : IDisposable
             }
             catch (Exception ex)
             {
+                Dispose();
                 return new UiBridgeCommandResult
                 {
                     CommandId = command.CommandId,
@@ -362,9 +369,22 @@ public sealed class AppLauncherService : IDisposable
         UiBridgeCommandResult res = await pipeClient.SendCommandAsync(cmd, ct, TimeSpan.FromSeconds(15));
         if (res.Ok && _activeBridges.TryGetValue(bridgePid, out BridgeStatusDto? existing))
         {
-            existing.CurrentProxyId = res.ProxyId;
-            existing.CurrentProxyName = res.ProxyName ?? (newProxy?.Name ?? "Direct");
-            BridgeStatusUpdated?.Invoke(existing);
+            var updated = new BridgeStatusDto
+            {
+                BridgePid = existing.BridgePid,
+                AppName = existing.AppName,
+                TargetPid = existing.TargetPid,
+                PortV4 = existing.PortV4,
+                PortV6 = existing.PortV6,
+                ActiveConnections = existing.ActiveConnections,
+                Alive = existing.Alive,
+                AccountId = existing.AccountId,
+                AccountName = existing.AccountName,
+                CurrentProxyId = res.ProxyId,
+                CurrentProxyName = res.ProxyName ?? (newProxy?.Name ?? "Direct")
+            };
+            _activeBridges[bridgePid] = updated;
+            BridgeStatusUpdated?.Invoke(updated);
         }
         return (res.Ok, res.Message ?? (res.Ok ? "OK" : "Failed"));
     }
@@ -397,6 +417,11 @@ public sealed class AppLauncherService : IDisposable
         try
         {
             await client.ConnectAsync(2000, ct);
+            if (!GetNamedPipeServerProcessId(client.SafePipeHandle, out uint serverPid) || serverPid != bridgePid)
+            {
+                client.Dispose();
+                return;
+            }
         }
         catch
         {
