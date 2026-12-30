@@ -1870,9 +1870,66 @@ public partial class MainViewModel
                 $"Latency test complete ({scopeLabel}): {list.Count} node(s)");
     }
 
+    private int CleanupRemovedProxyReferences()
+    {
+        var validIds = Proxies.Select(p => p.Id).ToHashSet();
+        int clearedAppBindings = 0;
+
+        foreach (AppProfile app in Apps)
+        {
+            if (app.ProxyProfileId is Guid pid && !validIds.Contains(pid))
+            {
+                app.ProxyProfileId = null;
+                clearedAppBindings++;
+            }
+
+            foreach (BrowserAccountProfile account in app.BrowserAccounts)
+            {
+                if (account.ProxyProfileId is Guid apid && !validIds.Contains(apid))
+                {
+                    account.ProxyProfileId = null;
+                    clearedAppBindings++;
+                }
+            }
+        }
+
+        foreach (ProxyProfile p in Proxies)
+        {
+            if (p.UpstreamProxyId is Guid uid && !validIds.Contains(uid))
+            {
+                p.UpstreamProxyId = null;
+            }
+            if (p.FailoverProxyId is Guid fid && !validIds.Contains(fid))
+            {
+                p.FailoverProxyId = null;
+            }
+        }
+
+        foreach (ProxySubscription sub in Subscriptions)
+        {
+            if (sub.FetchProxyId is Guid sid && !validIds.Contains(sid))
+            {
+                sub.FetchProxyId = null;
+            }
+        }
+
+        if (SharedProxyNodeId != Guid.Empty && !validIds.Contains(SharedProxyNodeId))
+        {
+            SharedProxyNodeId = Guid.Empty;
+        }
+
+        return clearedAppBindings;
+    }
+
     public SubscriptionMergeStats ApplySubscriptionNodes(
         ProxySubscription subscription,
-        SubscriptionFetchResult fetchResult)
+        SubscriptionFetchResult fetchResult) =>
+        ApplySubscriptionNodes(subscription, fetchResult, out _);
+
+    internal SubscriptionMergeStats ApplySubscriptionNodes(
+        ProxySubscription subscription,
+        SubscriptionFetchResult fetchResult,
+        out int clearedBindings)
     {
         ArgumentNullException.ThrowIfNull(subscription);
         ArgumentNullException.ThrowIfNull(fetchResult);
@@ -1893,12 +1950,14 @@ public partial class MainViewModel
             _suppressProxyCollectionRefresh = false;
         }
 
+        clearedBindings = CleanupRemovedProxyReferences();
+        RefreshProxyChoices();
         foreach (AppProfile app in Apps)
         {
             SyncAppBoundProxyName(app);
         }
-        RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
+        SyncSharedProxyRoutingIfRunning();
         SaveConfiguration();
         return stats;
     }
@@ -1934,11 +1993,17 @@ public partial class MainViewModel
                 xrayCorePath: XrayCorePath,
                 ct: ct);
 
-            SubscriptionMergeStats stats = ApplySubscriptionNodes(subscription, result);
+            SubscriptionMergeStats stats = ApplySubscriptionNodes(subscription, result, out int clearedBindings);
 
             string summary = AppLocalization.T(
                 $"订阅「{subscription.Name}」更新成功：新增 {stats.Added}，更新 {stats.Updated}，移除 {stats.Removed}",
                 $"Subscription \"{subscription.Name}\" updated: +{stats.Added} added, ~{stats.Updated} updated, -{stats.Removed} removed");
+            if (clearedBindings > 0)
+            {
+                summary += AppLocalization.T(
+                    $"；{clearedBindings} 个应用/账户绑定的已下线节点已重置为直连",
+                    $"; {clearedBindings} app/account binding(s) to removed nodes reset to Direct");
+            }
             string unsupportedSummary = ProxySubscriptionService.FormatUnsupportedSummary(result.UnsupportedProtocols);
             if (!string.IsNullOrEmpty(unsupportedSummary))
             {
@@ -2022,12 +2087,17 @@ public partial class MainViewModel
             _suppressProxyCollectionRefresh = false;
         }
 
+        if (removeNodes)
+        {
+            CleanupRemovedProxyReferences();
+        }
+        RefreshProxyChoices();
         foreach (AppProfile app in Apps)
         {
             SyncAppBoundProxyName(app);
         }
-        RefreshProxyChoices();
         RefreshProxyViewAfterCollectionChange();
+        SyncSharedProxyRoutingIfRunning();
         SaveConfiguration();
         StatusMessage = removeNodes
             ? AppLocalization.T($"已删除订阅「{subscription.Name}」及其关联节点", $"Deleted subscription \"{subscription.Name}\" and its nodes")

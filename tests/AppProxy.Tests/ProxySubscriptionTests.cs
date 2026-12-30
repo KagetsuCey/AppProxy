@@ -258,6 +258,164 @@ public class ProxySubscriptionTests
         Assert.Equal(expected, ProxySubscriptionService.IsLoopbackOrPrivateHost(host));
     }
 
+    [Fact]
+    public void MergeIntoProxyList_PreservesNodeIdAndAppBindings_WhenCredentialsHostPortOrProtocolRotate()
+    {
+        var sub = new ProxySubscription { Name = "Airport", Url = "https://sub.example.com/feed" };
+        var meta = new SubscriptionMetadata("Airport", 0, 0, 10240, 1801942401, 12);
+
+        var n1 = new ProxyProfile { Name = "Pass1-Rename", Protocol = ProxyProtocol.Socks5, Host = "h1.example", Port = 1080, Username = "u1", Password = "old-password", ExitIp = "1.1.1.1" };
+        var n2 = new ProxyProfile { Name = "JP Tokyo", Protocol = ProxyProtocol.Https, Host = "old-jp.example", Port = 443, Username = "tok-old", Password = "pw-old", ExitIp = "2.2.2.2", LastLatencyMs = 88 };
+        var n3 = new ProxyProfile { Name = "US Edge", Protocol = ProxyProtocol.Http, Host = "us.example", Port = 8080, Username = "u3", Password = "p3" };
+        var n4 = new ProxyProfile { Name = "SG Old", Protocol = ProxyProtocol.Socks5, Host = "sg.example", Port = 1080, Username = "sg-old", Password = "sg-pw-old" };
+
+        var proxies = new List<ProxyProfile>();
+        ProxySubscriptionService.MergeIntoProxyList(
+            proxies, sub, new SubscriptionFetchResult([n1, n2, n3, n4], [], new Dictionary<string, int>(), meta));
+
+        var p1 = proxies.Single(p => p.Host == "h1.example");
+        var p2 = proxies.Single(p => p.Name == "JP Tokyo");
+        var p3 = proxies.Single(p => p.Name == "US Edge");
+        var p4 = proxies.Single(p => p.Host == "sg.example");
+        Guid id1 = p1.Id, id2 = p2.Id, id3 = p3.Id, id4 = p4.Id;
+        p1.ExitIp = "1.1.1.1";
+        p2.ExitIp = "2.2.2.2";
+        p2.LastLatencyMs = 88;
+        p4.UpstreamProxyId = id2;
+
+        // Refresh:
+        // Pass 1 (same dedupe key, password updated + renamed)
+        var r1 = new ProxyProfile { Name = "Pass1-NewName", Protocol = ProxyProtocol.Socks5, Host = "h1.example", Port = 1080, Username = "u1", Password = "new-password" };
+        // Pass 2 (same protocol + name, rotated host/port/user/pass)
+        var r2 = new ProxyProfile { Name = "JP Tokyo", Protocol = ProxyProtocol.Https, Host = "new-jp.example", Port = 8443, Username = "tok-new", Password = "pw-new" };
+        // Pass 3 (same name, protocol changed HTTP -> HTTPS)
+        var r3 = new ProxyProfile { Name = "US Edge", Protocol = ProxyProtocol.Https, Host = "us-tls.example", Port = 443, Username = "u3-new", Password = "p3-new" };
+        // Pass 4 (same protocol + host + port, renamed + rotated credentials)
+        var r4 = new ProxyProfile { Name = "SG New", Protocol = ProxyProtocol.Socks5, Host = "sg.example", Port = 1080, Username = "sg-new", Password = "sg-pw-new" };
+
+        var stats = ProxySubscriptionService.MergeIntoProxyList(
+            proxies, sub, new SubscriptionFetchResult([r1, r2, r3, r4], [], new Dictionary<string, int>(), meta));
+        Assert.Equal((0, 4, 0), (stats.Added, stats.Updated, stats.Removed));
+        Assert.Equal(4, proxies.Count);
+
+        // Pass 1 preserved ID + stale-free ExitIp and updated password/name
+        Assert.Equal(id1, p1.Id);
+        Assert.Equal("Pass1-NewName", p1.Name);
+        Assert.Equal("new-password", p1.Password);
+        Assert.Equal("1.1.1.1", p1.ExitIp);
+
+        // Pass 2 preserved ID, updated endpoint/credentials, cleared stale ExitIp/latency
+        Assert.Equal(id2, p2.Id);
+        Assert.Equal("new-jp.example", p2.Host);
+        Assert.Equal(8443, p2.Port);
+        Assert.Equal("tok-new", p2.Username);
+        Assert.Equal("pw-new", p2.Password);
+        Assert.Equal(string.Empty, p2.ExitIp);
+        Assert.Null(p2.LastLatencyMs);
+
+        // Pass 3 preserved ID and updated protocol
+        Assert.Equal(id3, p3.Id);
+        Assert.Equal(ProxyProtocol.Https, p3.Protocol);
+        Assert.Equal("us-tls.example", p3.Host);
+
+        // Pass 4 preserved ID, upstream chain, updated name and credentials
+        Assert.Equal(id4, p4.Id);
+        Assert.Equal(id2, p4.UpstreamProxyId);
+        Assert.Equal("SG New", p4.Name);
+        Assert.Equal("sg-new", p4.Username);
+        Assert.Equal("sg-pw-new", p4.Password);
+    }
+
+    [Fact]
+    public Task ApplySubscriptionNodes_PreservesRenderedComboBoxSelection_AndResetsOnlyTrulyRemovedNodes() =>
+        WpfTestHost.RunAsync(() =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_SubKeep_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            string cfgPath = Path.Combine(tempDir, "config.json");
+            try
+            {
+                var vm = new MainViewModel(new ConfigService(cfgPath));
+                vm.Proxies.Clear();
+
+                var sub = new ProxySubscription { Name = "LiveSub", Url = "https://sub.example.com/live" };
+                var meta = new SubscriptionMetadata("LiveSub", 0, 0, 10240, 1801942401, 12);
+                var initNodes = new[]
+                {
+                    new ProxyProfile { Name = "Node-JP", Protocol = ProxyProtocol.Https, Host = "jp1.example", Port = 443, Username = "u-old", Password = "p-old" },
+                    new ProxyProfile { Name = "Node-US", Protocol = ProxyProtocol.Socks5, Host = "us1.example", Port = 1080, Username = "u2-old", Password = "p2-old" },
+                    new ProxyProfile { Name = "Node-Gone", Protocol = ProxyProtocol.Http, Host = "gone.example", Port = 8080, Username = "ug", Password = "pg" }
+                };
+                vm.ApplySubscriptionNodes(sub, new SubscriptionFetchResult(initNodes, [], new Dictionary<string, int>(), meta));
+
+                Guid jpId = vm.Proxies.Single(p => p.Name == "Node-JP").Id;
+                Guid usId = vm.Proxies.Single(p => p.Name == "Node-US").Id;
+                Guid goneId = vm.Proxies.Single(p => p.Name == "Node-Gone").Id;
+
+                var appKept = new AppProfile { Name = "AppKept", ExePath = "kept.exe", ProxyProfileId = jpId };
+                var appRemoved = new AppProfile { Name = "AppRemoved", ExePath = "gone.exe", ProxyProfileId = goneId };
+                var browser = new AppProfile { Name = "Chrome", ExePath = @"C:\chrome.exe" };
+                var acc = new BrowserAccountProfile { Name = "Work", ProfileFolderName = "Work", ProxyProfileId = usId };
+                browser.BrowserAccounts.Add(acc);
+                vm.Apps.Add(appKept);
+                vm.Apps.Add(appRemoved);
+                vm.Apps.Add(browser);
+
+                var comboKept = new System.Windows.Controls.ComboBox
+                {
+                    Style = (Style)Application.Current.FindResource("SearchableProxyComboBoxStyle"),
+                    ItemsSource = vm.ProxyChoices,
+                    DisplayMemberPath = "DisplayName",
+                    SelectedValuePath = "Id",
+                    DataContext = appKept
+                };
+                comboKept.SetBinding(
+                    System.Windows.Controls.Primitives.Selector.SelectedValueProperty,
+                    new System.Windows.Data.Binding(nameof(AppProfile.ProxySelectionId)) { Mode = System.Windows.Data.BindingMode.TwoWay });
+
+                var comboRemoved = new System.Windows.Controls.ComboBox
+                {
+                    Style = (Style)Application.Current.FindResource("SearchableProxyComboBoxStyle"),
+                    ItemsSource = vm.ProxyChoices,
+                    DisplayMemberPath = "DisplayName",
+                    SelectedValuePath = "Id",
+                    DataContext = appRemoved
+                };
+                comboRemoved.SetBinding(
+                    System.Windows.Controls.Primitives.Selector.SelectedValueProperty,
+                    new System.Windows.Data.Binding(nameof(AppProfile.ProxySelectionId)) { Mode = System.Windows.Data.BindingMode.TwoWay });
+
+                Assert.Equal(jpId, comboKept.SelectedValue);
+                Assert.Equal(goneId, comboRemoved.SelectedValue);
+
+                // Refresh: rotate host/port/creds for JP & US, remove Node-Gone
+                var refreshed = new[]
+                {
+                    new ProxyProfile { Name = "Node-JP", Protocol = ProxyProtocol.Https, Host = "jp2.example", Port = 8443, Username = "u-new", Password = "p-new" },
+                    new ProxyProfile { Name = "Node-US", Protocol = ProxyProtocol.Socks5, Host = "us2.example", Port = 1088, Username = "u2-new", Password = "p2-new" }
+                };
+                var mergeStats = vm.ApplySubscriptionNodes(sub, new SubscriptionFetchResult(refreshed, [], new Dictionary<string, int>(), meta), out int cleared);
+                Assert.Equal((0, 2, 1), (mergeStats.Added, mergeStats.Updated, mergeStats.Removed));
+                Assert.Equal(1, cleared);
+
+                // Bound app and browser account keep their exact node IDs and ComboBox selection stays intact
+                Assert.Equal(jpId, appKept.ProxyProfileId);
+                Assert.Equal("Node-JP", appKept.BoundProxyName);
+                Assert.Equal(jpId, comboKept.SelectedValue);
+                Assert.Equal(usId, acc.ProxyProfileId);
+                Assert.Equal("Node-US", acc.BoundProxyName);
+
+                // Truly removed node resets cleanly to Direct (Guid.Empty) instead of blank dangling Guid
+                Assert.Null(appRemoved.ProxyProfileId);
+                Assert.Equal("Direct", appRemoved.BoundProxyName);
+                Assert.Equal(Guid.Empty, comboRemoved.SelectedValue);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+
     [Theory]
     [InlineData("0.0.0.0", true)]
     [InlineData("0.1.2.3", true)]

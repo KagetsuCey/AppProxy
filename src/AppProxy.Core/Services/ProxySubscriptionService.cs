@@ -390,34 +390,86 @@ public static class ProxySubscriptionService
         int updated = 0;
         int removed = 0;
 
-        var existingByKey = new Dictionary<string, ProxyProfile>(StringComparer.Ordinal);
-        foreach (ProxyProfile p in proxies.Where(p => p.SubscriptionId == subscription.Id))
-        {
-            existingByKey.TryAdd(ProxyBatchParser.BuildDedupeKey(p), p);
-        }
-
+        List<ProxyProfile> existingSubNodes = proxies.Where(p => p.SubscriptionId == subscription.Id).ToList();
         var otherNames = new HashSet<string>(
             proxies.Where(p => p.SubscriptionId != subscription.Id)
                 .Select(p => p.Name)
                 .Where(n => !string.IsNullOrWhiteSpace(n)),
             StringComparer.OrdinalIgnoreCase);
 
+        var matchedByIncomingIndex = new Dictionary<int, ProxyProfile>();
         var keptIds = new HashSet<Guid>();
+        var incomingList = fetchResult.Proxies;
+
+        // Pass 1: exact dedupe key (preserves identity when node is unchanged or only renamed).
+        MatchPass(
+            incomingList,
+            existingSubNodes,
+            matchedByIncomingIndex,
+            keptIds,
+            p => ProxyBatchParser.BuildDedupeKey(p));
+
+        // Pass 2: same (protocol, normalized name) — preserves identity when host/port/token/UUID/password rotate.
+        MatchPass(
+            incomingList,
+            existingSubNodes,
+            matchedByIncomingIndex,
+            keptIds,
+            p =>
+            {
+                string norm = NormalizeNodeName(p.Name);
+                return norm.Length == 0 ? null : $"{p.Protocol}|{norm}";
+            });
+        MatchPass(
+            incomingList,
+            existingSubNodes,
+            matchedByIncomingIndex,
+            keptIds,
+            p =>
+            {
+                string norm = StripDuplicateSuffix(NormalizeNodeName(p.Name));
+                return norm.Length == 0 ? null : $"{p.Protocol}|{norm}";
+            });
+
+        // Pass 3: same normalized name across protocol changes (e.g., HTTP -> HTTPS or Trojan -> VLESS).
+        MatchPass(
+            incomingList,
+            existingSubNodes,
+            matchedByIncomingIndex,
+            keptIds,
+            p =>
+            {
+                string norm = NormalizeNodeName(p.Name);
+                return norm.Length == 0 ? null : norm;
+            });
+
+        // Pass 4: same (protocol, host, port) — preserves identity when both name and credentials rotate.
+        MatchPass(
+            incomingList,
+            existingSubNodes,
+            matchedByIncomingIndex,
+            keptIds,
+            p =>
+            {
+                string host = (p.Host ?? string.Empty).Trim().ToLowerInvariant();
+                return host.Length == 0 || p.Port <= 0 ? null : $"{p.Protocol}|{host}|{p.Port}";
+            });
+
         var usedNames = new HashSet<string>(otherNames, StringComparer.OrdinalIgnoreCase);
 
-        foreach (ProxyProfile incoming in fetchResult.Proxies)
+        for (int i = 0; i < incomingList.Count; i++)
         {
-            string key = ProxyBatchParser.BuildDedupeKey(incoming);
+            ProxyProfile incoming = incomingList[i];
             string groupName = targetGroup.Length > 0
                 ? targetGroup
                 : subscription.AutoGroupNodes
                     ? ProxyAutoGrouper.NormalizeGroupName(ProxyAutoGrouper.InferGroupName(incoming, ProxyAutoGroupStrategy.Smart))
                     : string.Empty;
 
-            if (existingByKey.TryGetValue(key, out ProxyProfile? existing) && keptIds.Add(existing.Id))
+            if (matchedByIncomingIndex.TryGetValue(i, out ProxyProfile? existing))
             {
                 string desiredName = string.IsNullOrWhiteSpace(incoming.Name)
-                    ? $"{existing.ProtocolDisplay} {existing.Host}:{existing.Port}"
+                    ? $"{incoming.ProtocolDisplay} {incoming.Host}:{incoming.Port}"
                     : incoming.Name.Trim();
                 if (!usedNames.Add(desiredName))
                 {
@@ -425,11 +477,12 @@ public static class ProxySubscriptionService
                     usedNames.Add(desiredName);
                 }
 
-                existing.Name = desiredName;
-                if (targetGroup.Length > 0 || subscription.AutoGroupNodes)
-                {
-                    existing.GroupName = groupName;
-                }
+                ApplyIncomingNodeUpdate(
+                    existing,
+                    incoming,
+                    desiredName,
+                    groupName,
+                    updateGroup: targetGroup.Length > 0 || subscription.AutoGroupNodes);
                 updated++;
             }
             else
@@ -466,6 +519,100 @@ public static class ProxySubscriptionService
         }
 
         return new SubscriptionMergeStats(added, updated, removed);
+    }
+
+    private static void MatchPass(
+        IReadOnlyList<ProxyProfile> incomingList,
+        IReadOnlyList<ProxyProfile> existingNodes,
+        Dictionary<int, ProxyProfile> matchedByIncomingIndex,
+        HashSet<Guid> keptIds,
+        Func<ProxyProfile, string?> keySelector)
+    {
+        var buckets = new Dictionary<string, Queue<ProxyProfile>>(StringComparer.Ordinal);
+        foreach (ProxyProfile existing in existingNodes)
+        {
+            if (keptIds.Contains(existing.Id)) continue;
+            string? key = keySelector(existing);
+            if (string.IsNullOrEmpty(key)) continue;
+            if (!buckets.TryGetValue(key, out Queue<ProxyProfile>? queue))
+            {
+                queue = new Queue<ProxyProfile>();
+                buckets[key] = queue;
+            }
+            queue.Enqueue(existing);
+        }
+
+        if (buckets.Count == 0) return;
+
+        for (int i = 0; i < incomingList.Count; i++)
+        {
+            if (matchedByIncomingIndex.ContainsKey(i)) continue;
+            string? key = keySelector(incomingList[i]);
+            if (string.IsNullOrEmpty(key)) continue;
+            if (buckets.TryGetValue(key, out Queue<ProxyProfile>? queue) && queue.Count > 0)
+            {
+                ProxyProfile existing = queue.Dequeue();
+                matchedByIncomingIndex[i] = existing;
+                keptIds.Add(existing.Id);
+            }
+        }
+    }
+
+    private static void ApplyIncomingNodeUpdate(
+        ProxyProfile existing,
+        ProxyProfile incoming,
+        string desiredName,
+        string groupName,
+        bool updateGroup)
+    {
+        bool endpointChanged =
+            existing.Protocol != incoming.Protocol ||
+            !string.Equals(existing.Host?.Trim(), incoming.Host?.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            existing.Port != incoming.Port;
+
+        existing.Name = desiredName;
+        if (updateGroup)
+        {
+            existing.GroupName = groupName;
+        }
+
+        existing.Protocol = incoming.Protocol;
+        existing.Host = incoming.Host ?? string.Empty;
+        existing.Port = incoming.Port;
+        existing.Username = incoming.Username;
+        existing.Password = incoming.Password;
+        existing.Vless = incoming.Vless?.Clone();
+        existing.Trojan = incoming.Trojan?.Clone();
+        existing.Vmess = incoming.Vmess?.Clone();
+        existing.Shadowsocks = incoming.Shadowsocks?.Clone();
+
+        if (endpointChanged)
+        {
+            existing.LastLatencyMs = null;
+            existing.LastTestStatus = "Untested";
+            existing.ExitIp = string.Empty;
+            existing.ExitCountryCode = string.Empty;
+            existing.ExitLocation = string.Empty;
+            existing.ExitIsp = string.Empty;
+            existing.ExitDetectError = string.Empty;
+        }
+    }
+
+    private static string NormalizeNodeName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        return string.Join(' ', name.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .ToLowerInvariant();
+    }
+
+    private static string StripDuplicateSuffix(string normalizedName)
+    {
+        if (normalizedName.Length < 4 || !normalizedName.EndsWith(')')) return normalizedName;
+        int openIdx = normalizedName.LastIndexOf(" (", StringComparison.Ordinal);
+        if (openIdx <= 0) return normalizedName;
+        string digits = normalizedName[(openIdx + 2)..^1];
+        if (digits.Length == 0 || digits.Any(c => c is < '0' or > '9')) return normalizedName;
+        return normalizedName[..openIdx];
     }
 
     private static bool TryGetHeaderValue(HttpResponseMessage response, string headerName, out string? value)
