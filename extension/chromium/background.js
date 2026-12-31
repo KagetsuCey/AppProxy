@@ -2,6 +2,7 @@ const HOST_NAME = "com.appproxy.host";
 const KEEPALIVE_ALARM = "appproxy-keepalive";
 const REQUEST_TIMEOUT_MS = 35000;
 const IDLE_DISCONNECT_MS = 15000;
+const RECONNECT_DELAYS_MS = [2000, 5000, 10000, 20000];
 const BYPASS_LIST = [
   "<local>",
   "localhost",
@@ -30,6 +31,8 @@ let hostConnected = false;
 let lastHostError = "";
 const intentionalPorts = new WeakSet();
 let idleDisconnectTimer = null;
+let reconnectTimer = null;
+let reconnectAttempt = 0;
 let nextReqId = 1;
 const pending = new Map();
 const authRetries = new Map();
@@ -105,8 +108,46 @@ function scheduleIdleDisconnectIfUnused(prefsOverride) {
   }, IDLE_DISCONNECT_MS);
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleAutoReconnect() {
+  if (reconnectTimer !== null || reconnectAttempt >= RECONNECT_DELAYS_MS.length) return;
+  const delay = RECONNECT_DELAYS_MS[reconnectAttempt++];
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    try {
+      const latest = await getPrefs();
+      if (!latest.enabled) {
+        reconnectAttempt = 0;
+        chrome.alarms.clear(KEEPALIVE_ALARM);
+        return;
+      }
+      if (hostConnected && cachedLocalProxy && cachedLocalProxy.port) {
+        reconnectAttempt = 0;
+        return;
+      }
+      await syncRouteWithHost(latest);
+    } catch {
+      try {
+        const latest = await getPrefs();
+        if (latest.enabled) {
+          scheduleAutoReconnect();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, delay);
+}
+
 function disconnectPortSilently() {
   clearIdleDisconnectTimer();
+  clearReconnectTimer();
   if (!nativePort) return;
   const port = nativePort;
   intentionalPorts.add(port);
@@ -147,11 +188,15 @@ async function applyWebRtcPolicy(enabled) {
   }
 }
 
-async function applyBrowserProxy(enabled, localProxy) {
+async function applyBrowserProxy(enabled, localProxy, keepAlarmOnDisconnect = false) {
   cachedEnabled = Boolean(enabled && localProxy && localProxy.port);
   if (!cachedEnabled) {
     await chrome.proxy.settings.clear({ scope: "regular" });
-    chrome.alarms.clear(KEEPALIVE_ALARM);
+    if (!keepAlarmOnDisconnect) {
+      chrome.alarms.clear(KEEPALIVE_ALARM);
+    } else {
+      chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+    }
     updateBadge(lastHostError ? "error" : "off");
     return;
   }
@@ -242,8 +287,13 @@ function ensurePort() {
 
     try {
       const prefs = await getPrefs();
-      if (prefs.enabled && prefs.failClosed) {
-        await applyFailClosedBlackhole();
+      if (prefs.enabled) {
+        if (prefs.failClosed) {
+          await applyFailClosedBlackhole();
+        } else {
+          await applyBrowserProxy(false, null, true);
+        }
+        scheduleAutoReconnect();
       } else {
         await applyBrowserProxy(false, null);
       }
@@ -300,9 +350,13 @@ async function syncRouteWithHost(prefsOverride) {
   });
 
   if (prefs.enabled && res && res.localProxy) {
+    clearReconnectTimer();
+    reconnectAttempt = 0;
     await setSessionState(true, res.localProxy);
     await applyBrowserProxy(true, res.localProxy);
   } else {
+    clearReconnectTimer();
+    reconnectAttempt = 0;
     await setSessionState(false, null);
     await applyBrowserProxy(false, null);
     disconnectPortSilently();
@@ -410,8 +464,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       if (prefs.failClosed) {
         await applyFailClosedBlackhole();
       } else {
-        await applyBrowserProxy(false, null);
+        await applyBrowserProxy(false, null, true);
       }
+      scheduleAutoReconnect();
     } catch {
       // ignore
     }
@@ -427,6 +482,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const prefs = await getPrefs();
     switch (msg?.cmd) {
       case "disableAllLocal": {
+        reconnectAttempt = 0;
         const nextPrefs = await savePrefs({ enabled: false, failClosed: false });
         await setSessionState(false, null);
         await applyBrowserProxy(false, null);
@@ -455,8 +511,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               if (prefs.failClosed) {
                 await applyFailClosedBlackhole();
               } else {
-                await applyBrowserProxy(false, null);
+                await applyBrowserProxy(false, null, true);
               }
+              scheduleAutoReconnect();
               updateBadge("error");
             }
           } else {
@@ -483,6 +540,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
         if (routeChanged) {
           if (!candidatePrefs.enabled) {
+            reconnectAttempt = 0;
             if (hostConnected) {
               await sendNative("setRoute", {
                 routeKey: "default",
@@ -519,7 +577,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (nextPrefs.failClosed) {
             await applyFailClosedBlackhole();
           } else {
-            await applyBrowserProxy(false, null);
+            await applyBrowserProxy(false, null, true);
           }
         }
         scheduleIdleDisconnectIfUnused(nextPrefs);
@@ -624,8 +682,9 @@ function initialize() {
         if (prefs.failClosed) {
           await applyFailClosedBlackhole();
         } else {
-          await applyBrowserProxy(false, null);
+          await applyBrowserProxy(false, null, true);
         }
+        scheduleAutoReconnect();
         updateBadge("error");
       }
     } else {

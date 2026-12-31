@@ -90,7 +90,7 @@ Targeted packaging or explicit version:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.0
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.1
 ```
 
 ### GitHub Actions CI & Automated Releases

@@ -26,8 +26,9 @@ internal static class Program
         {
             // Native Messaging registration CLI (used by Inno Setup and automation)
             bool registerNativeHost = args.Any(a => string.Equals(a, "--register-native-host", StringComparison.OrdinalIgnoreCase));
+            bool syncNativeHost = args.Any(a => string.Equals(a, "--sync-native-host", StringComparison.OrdinalIgnoreCase));
             bool unregisterNativeHost = args.Any(a => string.Equals(a, "--unregister-native-host", StringComparison.OrdinalIgnoreCase));
-            if (registerNativeHost || unregisterNativeHost)
+            if (registerNativeHost || syncNativeHost || unregisterNativeHost)
             {
                 string? customBaseDir = null;
                 bool onlyIfOwned = args.Any(a => string.Equals(a, "--only-if-owned", StringComparison.OrdinalIgnoreCase));
@@ -42,7 +43,12 @@ internal static class Program
 
                 if (registerNativeHost)
                 {
-                    NativeMessagingRegistryService.Register(customBaseDir);
+                    IReadOnlyList<string> extraIds = NativeMessagingRegistryService.GetExistingExtraChromiumExtensionIds(customBaseDir);
+                    NativeMessagingRegistryService.Register(customBaseDir, extraIds);
+                }
+                else if (syncNativeHost)
+                {
+                    NativeMessagingRegistryService.SyncRegistrationIfMoved(customBaseDir);
                 }
                 else
                 {

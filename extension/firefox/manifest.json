@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AppProxy Companion",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Connect Firefox (with Multi-Account Containers) to AppProxy via Native Messaging for VLESS/Trojan/VMess/SS, TUN bypass, Bypass CN, and WebRTC protection.",
   "browser_specific_settings": {
     "gecko": {

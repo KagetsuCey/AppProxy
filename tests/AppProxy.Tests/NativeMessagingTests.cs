@@ -1984,6 +1984,19 @@ public class NativeMessagingTests
         Assert.Contains("id=\"disableAllBtn\"", ffHtml, StringComparison.Ordinal);
         Assert.Contains("id=\"permCard\"", ffHtml, StringComparison.Ordinal);
 
+        // Overwrite-install & extension auto-reconnect regression checks
+        string issText = File.ReadAllText(Path.Combine(repoRoot, "installer", "AppProxy.iss"));
+        Assert.Contains("ExecAsOriginalUser", issText, StringComparison.Ordinal);
+        Assert.Contains("--sync-native-host", issText, StringComparison.Ordinal);
+
+        Assert.Contains("scheduleAutoReconnect", chBg, StringComparison.Ordinal);
+        Assert.Contains("KEEPALIVE_ALARM", chBg, StringComparison.Ordinal);
+        Assert.Contains("keepAlarmOnDisconnect", chBg, StringComparison.Ordinal);
+
+        Assert.Contains("scheduleAutoReconnect", ffBg, StringComparison.Ordinal);
+        Assert.Contains("KEEPALIVE_ALARM", ffBg, StringComparison.Ordinal);
+        Assert.Contains("updateKeepaliveAlarm", ffBg, StringComparison.Ordinal);
+
         // BrowserProxyServer rejects duplicate Content-Length and non-CONNECT https:// URIs
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var server = new BrowserProxyServer(initialDefaultRoute: null, options: new BrowserProxyServerOptions(ListenPort: 0, RequireAuth: false));

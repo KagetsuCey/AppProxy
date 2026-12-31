@@ -3,7 +3,7 @@
 ; Users can customize the install folder or switch to all-users installation via the setup mode dialog.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+  #define MyAppVersion "1.4.1"
 #endif
 
 #ifndef SourceDir
@@ -107,19 +107,28 @@ begin
   end;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+procedure RunBridgeForCurrentUser(const Params: string);
 var
+  ExePath: string;
   ResultCode: Integer;
 begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('browserext') then
+  ExePath := ExpandConstant('{app}\AppProxy.Bridge.exe');
+  if IsAdminInstallMode then
   begin
-    Exec(
-      ExpandConstant('{app}\AppProxy.Bridge.exe'),
-      '--register-native-host',
-      '',
-      SW_HIDE,
-      ewWaitUntilTerminated,
-      ResultCode);
+    if ExecAsOriginalUser(ExePath, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Exit;
+  end;
+  Exec(ExePath, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if WizardIsTaskSelected('browserext') then
+      RunBridgeForCurrentUser('--register-native-host')
+    else
+      RunBridgeForCurrentUser('--sync-native-host');
   end;
 end;
 

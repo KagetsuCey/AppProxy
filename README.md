@@ -90,7 +90,7 @@ scripts\package.bat   :: 精简框架依赖单文件打包（便携 ZIP + 安装
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.0
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.1
 ```
 
 ### GitHub Actions 自动打包与发布

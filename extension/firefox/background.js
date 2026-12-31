@@ -2,6 +2,7 @@ const HOST_NAME = "com.appproxy.host";
 const KEEPALIVE_ALARM = "appproxy-ff-keepalive";
 const REQUEST_TIMEOUT_MS = 35000;
 const IDLE_DISCONNECT_MS = 15000;
+const RECONNECT_DELAYS_MS = [2000, 5000, 10000, 20000];
 const FAIL_CLOSED_PROXY = Object.freeze({ type: "socks", host: "127.0.0.1", port: 9, proxyDNS: true });
 
 const DEFAULT_PREFS = {
@@ -20,6 +21,8 @@ let hostConnected = false;
 let lastHostError = "";
 const intentionalPorts = new WeakSet();
 let idleDisconnectTimer = null;
+let reconnectTimer = null;
+let reconnectAttempt = 0;
 let lastDefaultResyncAt = 0;
 let nextReqId = 1;
 const pending = new Map();
@@ -118,8 +121,50 @@ function scheduleIdleDisconnectIfUnused(prefsOverride) {
   }, IDLE_DISCONNECT_MS);
 }
 
+function clearReconnectTimer() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function updateKeepaliveAlarm(prefs) {
+  if (!browser.alarms) return;
+  if (hasAnyEnabledRoute(prefs)) {
+    browser.alarms.create?.(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+  } else {
+    browser.alarms.clear?.(KEEPALIVE_ALARM);
+  }
+}
+
+function scheduleAutoReconnect() {
+  if (reconnectTimer !== null || reconnectAttempt >= RECONNECT_DELAYS_MS.length) return;
+  const delay = RECONNECT_DELAYS_MS[reconnectAttempt++];
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    try {
+      const latest = await getPrefs();
+      if (!hasAnyEnabledRoute(latest)) {
+        reconnectAttempt = 0;
+        updateKeepaliveAlarm(latest);
+        return;
+      }
+      if (hostConnected && cachedLocalProxy && cachedLocalProxy.port) {
+        reconnectAttempt = 0;
+        return;
+      }
+      await syncAllRoutesWithHost();
+    } catch {
+      if (hasAnyEnabledRoute(cachedPrefs)) {
+        scheduleAutoReconnect();
+      }
+    }
+  }, delay);
+}
+
 function disconnectPortSilently() {
   clearIdleDisconnectTimer();
+  clearReconnectTimer();
   if (!nativePort) return;
   const port = nativePort;
   intentionalPorts.add(port);
@@ -176,6 +221,9 @@ function ensurePort() {
     }
     lastHostError = errText;
     updateBadge("error");
+    if (hasAnyEnabledRoute(cachedPrefs)) {
+      scheduleAutoReconnect();
+    }
   });
 
   return port;
@@ -265,6 +313,8 @@ async function syncAllRoutesWithHost() {
     }
   }
 
+  clearReconnectTimer();
+  reconnectAttempt = 0;
   refreshBadge();
   return defRes;
 }
@@ -381,6 +431,7 @@ browser.runtime.onMessage.addListener((msg) => {
       const prefs = await getPrefs();
       switch (msg?.cmd) {
         case "disableAllLocal": {
+          reconnectAttempt = 0;
           const clearedContainers = {};
           for (const [k, v] of Object.entries(prefs.containerRoutes || {})) {
             clearedContainers[k] = { ...v, enabled: false };
@@ -390,6 +441,7 @@ browser.runtime.onMessage.addListener((msg) => {
             failClosed: false,
             containerRoutes: clearedContainers
           });
+          updateKeepaliveAlarm(nextPrefs);
           disconnectPortSilently();
           refreshBadge();
           return { ok: true, prefs: nextPrefs };
@@ -457,7 +509,9 @@ browser.runtime.onMessage.addListener((msg) => {
               }
               failedContainers.delete(routeKey);
               const nextPrefs = await savePrefs({ containerRoutes: candidateContainerRoutes });
+              updateKeepaliveAlarm(nextPrefs);
               if (!hasAnyEnabledRoute(nextPrefs)) {
+                reconnectAttempt = 0;
                 disconnectPortSilently();
               }
               refreshBadge();
@@ -482,6 +536,7 @@ browser.runtime.onMessage.addListener((msg) => {
               failedContainers.add(routeKey);
             }
             const nextPrefs = await savePrefs({ containerRoutes: candidateContainerRoutes });
+            updateKeepaliveAlarm(nextPrefs);
             refreshBadge();
             return { ok: true, prefs: nextPrefs, routeRes };
           }
@@ -508,7 +563,9 @@ browser.runtime.onMessage.addListener((msg) => {
               if (typeof partial.webrtcProtect === "boolean") {
                 await applyWebRtcPolicy(nextPrefs.webrtcProtect);
               }
+              updateKeepaliveAlarm(nextPrefs);
               if (!hasAnyEnabledRoute(nextPrefs)) {
+                reconnectAttempt = 0;
                 disconnectPortSilently();
               }
               refreshBadge();
@@ -528,6 +585,7 @@ browser.runtime.onMessage.addListener((msg) => {
             if (typeof partial.webrtcProtect === "boolean") {
               await applyWebRtcPolicy(nextPrefs.webrtcProtect);
             }
+            updateKeepaliveAlarm(nextPrefs);
             refreshBadge();
             return { ok: true, prefs: nextPrefs, routeRes };
           }
@@ -553,7 +611,9 @@ browser.runtime.onMessage.addListener((msg) => {
           if (hostConnected) {
             await sendNative("clearContainerRoute", { routeKey }).catch(() => {});
           }
+          updateKeepaliveAlarm(nextPrefs);
           if (!hasAnyEnabledRoute(nextPrefs)) {
+            reconnectAttempt = 0;
             disconnectPortSilently();
           }
           refreshBadge();
@@ -606,8 +666,11 @@ browser.runtime.onMessage.addListener((msg) => {
               await savePrefs({ ...nextDefault, containerRoutes: nextContainers });
             }
             if (hasAnyEnabledRoute(cachedPrefs)) {
+              updateKeepaliveAlarm(cachedPrefs);
               await syncAllRoutesWithHost();
             } else {
+              reconnectAttempt = 0;
+              updateKeepaliveAlarm(cachedPrefs);
               disconnectPortSilently();
             }
           }
@@ -666,7 +729,9 @@ if (browser.alarms?.onAlarm) {
     await initPromise;
     const prefs = await getPrefs();
     if (!hasAnyEnabledRoute(prefs)) {
-      browser.alarms.clear(KEEPALIVE_ALARM);
+      reconnectAttempt = 0;
+      clearReconnectTimer();
+      updateKeepaliveAlarm(prefs);
       return;
     }
     if (!hostConnected || !cachedLocalProxy || !cachedLocalProxy.port) {
@@ -674,6 +739,7 @@ if (browser.alarms?.onAlarm) {
         await syncAllRoutesWithHost();
         refreshBadge();
       } catch {
+        scheduleAutoReconnect();
         updateBadge("error");
       }
     }
@@ -685,10 +751,11 @@ async function initialize() {
     const prefs = await getPrefs();
     await applyWebRtcPolicy(prefs.webrtcProtect);
     if (hasAnyEnabledRoute(prefs)) {
-      browser.alarms?.create?.(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+      updateKeepaliveAlarm(prefs);
       try {
         await syncAllRoutesWithHost();
       } catch {
+        scheduleAutoReconnect();
         updateBadge("error");
       }
     }
