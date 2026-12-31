@@ -23,6 +23,10 @@ public partial class MainWindow : FluentWindow
         Loaded += OnMainWindowLoaded;
         Closing += OnMainWindowClosing;
         PreviewKeyDown += OnMainWindowPreviewKeyDown;
+        if (App.ViewModel is not null)
+        {
+            App.ViewModel.ExitApplicationRequested += ExitApplication;
+        }
     }
 
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
@@ -104,6 +108,7 @@ public partial class MainWindow : FluentWindow
         if (App.ViewModel is not null)
         {
             App.ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            App.ViewModel.ExitApplicationRequested -= ExitApplication;
         }
         _trayService?.Dispose();
         _trayService = null;
@@ -305,6 +310,7 @@ public partial class MainWindow : FluentWindow
         if (App.ViewModel is not null)
         {
             App.ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            App.ViewModel.ExitApplicationRequested -= ExitApplication;
         }
         _trayService?.Dispose();
         _trayService = null;

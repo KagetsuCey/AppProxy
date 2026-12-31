@@ -219,6 +219,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string DataDirectoryPath => AppPaths.GetDataDirectory();
     public string AppVersionDisplay { get; } = ResolveAppVersionDisplay();
 
+    public event Action? ExitApplicationRequested;
+
     [ObservableProperty]
     private int _selectedNavIndex;
 
@@ -427,6 +429,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             try
             {
                 AutoStartService.SyncPathIfMoved();
+            }
+            catch
+            {
+            }
+            try
+            {
+                AppUpdateService.CleanupStaleUpdateArtifacts();
+                _lastUpdateRollbackError = AppUpdateService.ReadAndClearLastUpdateError() ?? string.Empty;
             }
             catch
             {

@@ -514,10 +514,11 @@
     <sys:String x:Key="Str_Settings_AutoStartTitle">Start with Windows (Minimized to Tray)</sys:String>
     <sys:String x:Key="Str_Settings_AutoStartDesc">Register under HKCU\...\Run to launch silently with --minimized into the system tray when signing in to Windows.</sys:String>
     <sys:String x:Key="Str_Settings_UpdateTitle">App Updates &amp; Version Check</sys:String>
-    <sys:String x:Key="Str_Settings_UpdateDesc">Check GitHub Releases (plus Xray-core update hints), strictly verify downloads against SHA256SUMS.txt, and warn about running Bridge processes before portable upgrades.</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateDesc">Check GitHub Releases (plus Xray-core update hints), strictly verify SHA256SUMS.txt, and apply installer or portable updates in-app with automatic restart (preserving data\).</sys:String>
     <sys:String x:Key="Str_Settings_UpdateProxy">Update Proxy</sys:String>
     <sys:String x:Key="Str_Settings_UpdateCheckBtn">Check Updates</sys:String>
     <sys:String x:Key="Str_Settings_UpdateDownloadBtn">Download &amp; Verify</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateApplyBtn">Install &amp; Restart</sys:String>
     <sys:String x:Key="Str_Settings_UpdateOpenFolder">Open Downloads</sys:String>
     <sys:String x:Key="Str_Settings_UpdateOpenRelease">Open Release Page</sys:String>
     <sys:String x:Key="Str_Settings_DpapiTitle">Encrypt Credentials with Windows DPAPI</sys:String>

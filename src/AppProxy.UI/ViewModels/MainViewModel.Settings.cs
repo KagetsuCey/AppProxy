@@ -203,7 +203,13 @@ public partial class MainViewModel
     [ObservableProperty]
     private bool _hasDownloadedUpdate;
 
+    [ObservableProperty]
+    private bool _isApplyingUpdate;
+
     private AppUpdateCheckResult? _lastUpdateResult;
+    private string _lastDownloadedSha256 = string.Empty;
+    private bool _lastDownloadIsPortable;
+    private string _lastUpdateRollbackError = string.Empty;
 
     partial void OnUpdateCheckProxyIdChanged(Guid value)
     {
@@ -1348,12 +1354,16 @@ public partial class MainViewModel
     {
         if (_lastUpdateResult is null)
         {
-            UpdateCheckState = "Idle";
-            UpdateBadgeText = AppVersionDisplay;
-            UpdateHeadline = AppLocalization.T(
-                $"当前版本：{AppVersionDisplay}（点击“检查更新”查询 GitHub 最新 Release）",
-                $"Current version: {AppVersionDisplay} (click Check Updates for the latest GitHub Release)");
-            UpdateDetailText = string.Empty;
+            UpdateCheckState = !string.IsNullOrWhiteSpace(_lastUpdateRollbackError) ? "Error" : "Idle";
+            UpdateBadgeText = !string.IsNullOrWhiteSpace(_lastUpdateRollbackError)
+                ? AppLocalization.T("更新已回滚", "Rolled Back")
+                : AppVersionDisplay;
+            UpdateHeadline = !string.IsNullOrWhiteSpace(_lastUpdateRollbackError)
+                ? AppLocalization.T("上次应用内更新失败并已自动回滚", "Last in-app update failed and was rolled back")
+                : AppLocalization.T(
+                    $"当前版本：{AppVersionDisplay}（点击“检查更新”查询 GitHub 最新 Release）",
+                    $"Current version: {AppVersionDisplay} (click Check Updates for the latest GitHub Release)");
+            UpdateDetailText = _lastUpdateRollbackError;
             HasAvailableUpdate = false;
             return;
         }
@@ -1478,6 +1488,8 @@ public partial class MainViewModel
                 existingXrayCorePath: XrayCorePath,
                 progress: progress);
             LastDownloadedUpdatePath = dl.FilePath;
+            _lastDownloadedSha256 = dl.ActualSha256;
+            _lastDownloadIsPortable = res.IsPortableInstall;
             HasDownloadedUpdate = true;
             RefreshUpdateDisplayText();
             StatusMessage = AppLocalization.T(
@@ -1493,6 +1505,95 @@ public partial class MainViewModel
         finally
         {
             IsDownloadingUpdate = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ApplyDownloadedUpdateAsync()
+    {
+        if (IsApplyingUpdate || IsDownloadingUpdate || string.IsNullOrWhiteSpace(LastDownloadedUpdatePath) || !File.Exists(LastDownloadedUpdatePath))
+        {
+            return;
+        }
+
+        IsApplyingUpdate = true;
+        try
+        {
+            bool shaOk = await AppUpdateService.VerifyFileSha256Async(LastDownloadedUpdatePath, _lastDownloadedSha256);
+            if (!shaOk)
+            {
+                HasDownloadedUpdate = false;
+                throw new InvalidDataException(AppLocalization.T(
+                    "本地更新包 SHA-256 二次校验失败（文件可能被修改或损坏），请重新下载。",
+                    "Local update package failed SHA-256 re-verification; please re-download."));
+            }
+
+            int runningBridges = AppUpdateService.CountRunningBridgeProcesses();
+            string bridgeNotice = runningBridges > 0
+                ? AppLocalization.T(
+                    $"\n\n注意：检测到 {runningBridges} 个运行中的 AppProxy.Bridge.exe（被注入应用或浏览器扩展连接中）。升级会保留 data\\ 配置并使用同卷重命名策略，但仍建议升级后重启相关应用以同步新内核。",
+                    $"\n\nNotice: {runningBridges} AppProxy.Bridge.exe process(es) are running. Your data\\ config is preserved and locked files will be renamed on the same volume, though restarting those apps afterward is recommended.")
+                : string.Empty;
+
+            string confirmMsg = _lastDownloadIsPortable
+                ? AppLocalization.T(
+                    $"即将退出 AppProxy，使用已校验的便携版更新包覆盖程序文件并自动重启（data\\ 用户数据将完整保留）。{bridgeNotice}\n\n是否立即更新？",
+                    $"AppProxy will exit, apply the verified portable update (keeping data\\ untouched), and restart automatically.{bridgeNotice}\n\nProceed now?")
+                : AppLocalization.T(
+                    $"即将启动已校验的安装程序并退出当前 AppProxy，完成后将自动重启新版。{bridgeNotice}\n\n是否立即更新？",
+                    $"AppProxy will launch the verified installer and exit so the upgrade can complete.{bridgeNotice}\n\nProceed now?");
+
+            var answer = System.Windows.MessageBox.Show(
+                Application.Current?.MainWindow,
+                confirmMsg,
+                AppLocalization.T("安装并重启", "Install & Restart"),
+                System.Windows.MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (answer != System.Windows.MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            if (_lastDownloadIsPortable)
+            {
+                if (!AppUpdateService.CanWriteToDirectory())
+                {
+                    throw new UnauthorizedAccessException(AppLocalization.T(
+                        "当前程序目录不可写（例如位于 Program Files），请以管理员身份运行或点击“打开下载目录”手动覆盖。",
+                        "Application directory is not writable. Run as administrator or open downloads to update manually."));
+                }
+
+                UpdateHeadline = AppLocalization.T("正在解压便携版更新包并准备替换...", "Staging portable update...");
+                PortableUpdateStagingResult staging = AppUpdateService.StagePortableUpdateFromZip(LastDownloadedUpdatePath);
+                PortableUpdaterLaunchInfo updater = AppUpdateService.PreparePortableUpdaterScript(staging, Environment.ProcessId);
+                SaveConfiguration();
+                _sharedProxyService.Stop();
+                AppUpdateService.LaunchPreparedPortableUpdater(updater);
+            }
+            else
+            {
+                SaveConfiguration();
+                _sharedProxyService.Stop();
+                AppUpdateService.LaunchInstallerUpdate(LastDownloadedUpdatePath);
+            }
+
+            ExitApplicationRequested?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            UpdateCheckState = "Error";
+            UpdateHeadline = AppLocalization.T($"应用更新失败：{ex.Message}", $"Failed to apply update: {ex.Message}");
+            StatusMessage = UpdateHeadline;
+            System.Windows.MessageBox.Show(
+                Application.Current?.MainWindow,
+                ex.Message,
+                AppLocalization.T("应用更新失败", "Update Failed"),
+                System.Windows.MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            IsApplyingUpdate = false;
         }
     }
 

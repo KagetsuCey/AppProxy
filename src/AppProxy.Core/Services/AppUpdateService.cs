@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -33,6 +34,17 @@ public sealed record AppUpdateDownloadResult(
     string ActualSha256,
     bool Verified);
 
+public sealed record PortableUpdateStagingResult(
+    string StagingDir,
+    IReadOnlyList<string> RelativeFiles);
+
+public sealed record PortableUpdaterLaunchInfo(
+    string ScriptPath,
+    string ConfigPath,
+    string StagingDir,
+    string RollbackDir,
+    string ErrorLogPath);
+
 /// <summary>
 /// Checks GitHub Releases for AppProxy and optional Xray-core updates, warns about running
 /// AppProxy.Bridge.exe instances for portable upgrades, and downloads assets with mandatory SHA-256 verification.
@@ -42,9 +54,13 @@ public static class AppUpdateService
     public const string AppReleaseApiUrl = "https://api.github.com/repos/KagetsuCey/AppProxy/releases/latest";
     public const string XrayReleaseApiUrl = "https://api.github.com/repos/XTLS/Xray-core/releases/latest";
     public const string UpdatesFolderName = "updates";
+    public const string OldFileSuffix = ".appproxy-old";
+    public const string LastUpdateErrorFileName = "last-update-error.txt";
     private const long MaxReleaseJsonBytes = 2L * 1024 * 1024;
     private const long MaxChecksumsBytes = 256L * 1024;
     private const long MaxAssetBytes = 256L * 1024 * 1024;
+    private const long MaxExtractedTotalBytes = 512L * 1024 * 1024;
+    private const int MaxExtractedEntries = 2000;
 
     public static bool DetectIsPortableInstall(string? baseDir = null)
     {
@@ -559,5 +575,469 @@ public static class AppUpdateService
             ms.Write(buf, 0, read);
         }
         return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    public static bool CanWriteToDirectory(string? baseDir = null)
+    {
+        string root = AppPaths.ResolveBaseDirectory(baseDir);
+        string probe = Path.Combine(root, $".appproxy-write-test.{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(root);
+            using (File.Create(probe, 1, FileOptions.DeleteOnClose))
+            {
+            }
+            return true;
+        }
+        catch
+        {
+            try { if (File.Exists(probe)) File.Delete(probe); } catch { }
+            return false;
+        }
+    }
+
+    public static void CleanupStaleUpdateArtifacts(string? baseDir = null)
+    {
+        string root = AppPaths.ResolveBaseDirectory(baseDir);
+        foreach (string dir in new[]
+                 {
+                     root,
+                     Path.Combine(root, AppPaths.NativeFolderName),
+                     Path.Combine(root, AppPaths.ExtensionFolderName)
+                 })
+        {
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir, "*" + OldFileSuffix, SearchOption.AllDirectories))
+                {
+                    try { File.Delete(file); } catch { }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        string updatesDir = Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName);
+        if (!Directory.Exists(updatesDir)) return;
+        DateTime cutoffUtc = DateTime.UtcNow.AddMinutes(-10);
+        try
+        {
+            foreach (string subDir in Directory.EnumerateDirectories(updatesDir))
+            {
+                string name = Path.GetFileName(subDir);
+                if (!name.StartsWith("staging-", StringComparison.OrdinalIgnoreCase) &&
+                    !name.StartsWith("rollback-", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(subDir) <= cutoffUtc)
+                    {
+                        Directory.Delete(subDir, recursive: true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            foreach (string file in Directory.EnumerateFiles(updatesDir, "apply-update-*"))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) <= cutoffUtc)
+                    {
+                        File.Delete(file);
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    public static string? ReadAndClearLastUpdateError(string? baseDir = null)
+    {
+        string path = Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName, LastUpdateErrorFileName);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            string text = File.ReadAllText(path, Encoding.UTF8).Trim();
+            File.Delete(path);
+            return string.IsNullOrWhiteSpace(text) ? null : text;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static async Task<bool> VerifyFileSha256Async(string filePath, string expectedSha256, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) ||
+            string.IsNullOrWhiteSpace(expectedSha256) || expectedSha256.Trim().Length != 64)
+        {
+            return false;
+        }
+
+        await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        byte[] hash = await SHA256.HashDataAsync(fs, ct);
+        string actual = Convert.ToHexString(hash);
+        return string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static PortableUpdateStagingResult StagePortableUpdateFromZip(string zipPath, string? baseDir = null)
+    {
+        if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
+        {
+            throw new FileNotFoundException(AppLocalization.T("找不到便携版更新包。", "Portable update archive not found."), zipPath);
+        }
+
+        string updatesDir = Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName);
+        Directory.CreateDirectory(updatesDir);
+        string stamp = $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..23];
+        string stagingDir = Path.GetFullPath(Path.Combine(updatesDir, $"staging-{stamp}"));
+        Directory.CreateDirectory(stagingDir);
+        string stagingPrefix = stagingDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        try
+        {
+            using ZipArchive archive = ZipFile.OpenRead(zipPath);
+            if (archive.Entries.Count > MaxExtractedEntries)
+            {
+                throw new InvalidDataException(AppLocalization.T(
+                    "更新包内文件数量超出安全上限。",
+                    "Update archive contains too many entries."));
+            }
+
+            var fileEntries = new List<(ZipArchiveEntry Entry, string NormalizedPath)>();
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string raw = entry.FullName.Replace('\\', '/');
+                if (string.IsNullOrEmpty(raw) || raw.EndsWith('/')) continue;
+                if (raw.StartsWith('/') || raw.Contains(':') || raw.Split('/').Any(seg => seg == ".."))
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"更新包包含不安全的路径: {entry.FullName}",
+                        $"Update archive contains unsafe path: {entry.FullName}"));
+                }
+                fileEntries.Add((entry, raw));
+            }
+
+            if (fileEntries.Count == 0)
+            {
+                throw new InvalidDataException(AppLocalization.T("更新包为空。", "Update archive is empty."));
+            }
+
+            // Strip a single shared top-level directory (e.g. "AppProxy/") produced by package.ps1.
+            string? commonTop = null;
+            bool allShareTop = true;
+            foreach (var (_, norm) in fileEntries)
+            {
+                int slash = norm.IndexOf('/');
+                if (slash <= 0)
+                {
+                    allShareTop = false;
+                    break;
+                }
+                string top = norm[..slash];
+                if (commonTop is null) commonTop = top;
+                else if (!string.Equals(commonTop, top, StringComparison.OrdinalIgnoreCase))
+                {
+                    allShareTop = false;
+                    break;
+                }
+            }
+            string stripPrefix = allShareTop && commonTop is not null ? commonTop + "/" : string.Empty;
+
+            var relativeFiles = new List<string>(fileEntries.Count);
+            long totalExtracted = 0;
+            byte[] buf = new byte[81920];
+
+            foreach (var (entry, norm) in fileEntries)
+            {
+                string rel = !string.IsNullOrEmpty(stripPrefix) && norm.StartsWith(stripPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? norm[stripPrefix.Length..]
+                    : norm;
+                rel = rel.TrimStart('/');
+                if (string.IsNullOrEmpty(rel)) continue;
+
+                // Never overwrite user data or configuration inside portable updates.
+                if (rel.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rel, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rel, "config.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string winRel = rel.Replace('/', Path.DirectorySeparatorChar);
+                string destPath = Path.GetFullPath(Path.Combine(stagingDir, winRel));
+                if (!destPath.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"更新包路径越界: {entry.FullName}",
+                        $"Update archive path escapes staging directory: {entry.FullName}"));
+                }
+
+                string? destParent = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(destParent))
+                {
+                    Directory.CreateDirectory(destParent);
+                }
+
+                using Stream src = entry.Open();
+                using var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920);
+                while (true)
+                {
+                    int n = src.Read(buf, 0, buf.Length);
+                    if (n <= 0) break;
+                    totalExtracted += n;
+                    if (totalExtracted > MaxExtractedTotalBytes)
+                    {
+                        throw new InvalidDataException(AppLocalization.T(
+                            "更新包解压总体积超出安全上限，已中止。",
+                            "Extracted update size exceeded safety limit."));
+                    }
+                    dst.Write(buf, 0, n);
+                }
+
+                relativeFiles.Add(winRel);
+            }
+
+            if (!File.Exists(Path.Combine(stagingDir, "AppProxy.UI.exe")) ||
+                !File.Exists(Path.Combine(stagingDir, AppPaths.BridgeExecutableName)))
+            {
+                throw new InvalidDataException(AppLocalization.T(
+                    "便携版更新包缺少 AppProxy.UI.exe 或 AppProxy.Bridge.exe。",
+                    "Portable update archive is missing AppProxy.UI.exe or AppProxy.Bridge.exe."));
+            }
+
+            return new PortableUpdateStagingResult(stagingDir, relativeFiles);
+        }
+        catch
+        {
+            try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
+            throw;
+        }
+    }
+
+    public static PortableUpdaterLaunchInfo PreparePortableUpdaterScript(
+        PortableUpdateStagingResult staging,
+        int parentPid,
+        string? baseDir = null,
+        bool launchNewExe = true,
+        bool startMinimized = false)
+    {
+        ArgumentNullException.ThrowIfNull(staging);
+
+        string targetDir = AppPaths.ResolveBaseDirectory(baseDir);
+        string updatesDir = Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName);
+        Directory.CreateDirectory(updatesDir);
+
+        string runId = $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..23];
+        string rollbackDir = Path.GetFullPath(Path.Combine(updatesDir, $"rollback-{runId}"));
+        string configPath = Path.GetFullPath(Path.Combine(updatesDir, $"apply-update-{runId}.json"));
+        string scriptPath = Path.GetFullPath(Path.Combine(updatesDir, $"apply-update-{runId}.ps1"));
+        string errorLogPath = Path.GetFullPath(Path.Combine(updatesDir, LastUpdateErrorFileName));
+        string launchExePath = Path.GetFullPath(Path.Combine(targetDir, "AppProxy.UI.exe"));
+
+        var configPayload = new
+        {
+            parentPid,
+            targetDir,
+            stagingDir = Path.GetFullPath(staging.StagingDir),
+            rollbackDir,
+            errorLogPath,
+            launchExePath,
+            launchNewExe,
+            startMinimized,
+            oldSuffix = OldFileSuffix,
+            files = staging.RelativeFiles
+        };
+
+        string configJson = JsonSerializer.Serialize(configPayload, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(configPath, configJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        ConfigService.TryRestrictFileToCurrentUser(configPath);
+
+        const string scriptText = """
+param([Parameter(Mandatory=$true)][string]$ConfigPath)
+$ErrorActionPreference = 'Stop'
+$cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+
+if ($cfg.parentPid -gt 0) {
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline) {
+        $proc = Get-Process -Id $cfg.parentPid -ErrorAction SilentlyContinue
+        if ($null -eq $proc) { break }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+$targetRoot = [System.IO.Path]::GetFullPath($cfg.targetDir).TrimEnd('\') + '\'
+$stagingRoot = [System.IO.Path]::GetFullPath($cfg.stagingDir).TrimEnd('\') + '\'
+$rollbackRoot = [System.IO.Path]::GetFullPath($cfg.rollbackDir)
+New-Item -ItemType Directory -Path $rollbackRoot -Force | Out-Null
+
+$stamp = Get-Date -Format 'yyyyMMddHHmmssfff'
+$applied = New-Object System.Collections.Generic.List[object]
+$exitCode = 0
+
+try {
+    foreach ($rel in $cfg.files) {
+        if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+        $relWin = $rel.Replace('/', '\').TrimStart('\')
+        if ($relWin.StartsWith('data\', [System.StringComparison]::OrdinalIgnoreCase) -or $relWin -ieq 'data' -or $relWin -ieq 'config.json') {
+            continue
+        }
+        $src = [System.IO.Path]::GetFullPath((Join-Path $stagingRoot $relWin))
+        $dest = [System.IO.Path]::GetFullPath((Join-Path $targetRoot $relWin))
+        if (-not $src.StartsWith($stagingRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not $dest.StartsWith($targetRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Unsafe update path: $relWin"
+        }
+
+        $destParent = Split-Path -Path $dest -Parent
+        if (-not (Test-Path -LiteralPath $destParent)) {
+            New-Item -ItemType Directory -Path $destParent -Force | Out-Null
+        }
+
+        $backupFile = $null
+        $renamedOld = $null
+        if (Test-Path -LiteralPath $dest) {
+            $backupFile = Join-Path $rollbackRoot $relWin
+            $backupParent = Split-Path -Path $backupFile -Parent
+            if (-not (Test-Path -LiteralPath $backupParent)) {
+                New-Item -ItemType Directory -Path $backupParent -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $dest -Destination $backupFile -Force
+            try {
+                Remove-Item -LiteralPath $dest -Force
+            } catch {
+                $renamedOld = "$dest.$stamp$($cfg.oldSuffix)"
+                Move-Item -LiteralPath $dest -Destination $renamedOld -Force
+            }
+        }
+
+        Move-Item -LiteralPath $src -Destination $dest -Force
+        $applied.Add([pscustomobject]@{
+            Dest = $dest
+            Backup = $backupFile
+            RenamedOld = $renamedOld
+        })
+    }
+
+    if (Test-Path -LiteralPath $cfg.stagingDir) {
+        Remove-Item -LiteralPath $cfg.stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $rollbackRoot) {
+        Remove-Item -LiteralPath $rollbackRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue
+}
+catch {
+    $errMsg = $_.Exception.Message
+    for ($i = $applied.Count - 1; $i -ge 0; $i--) {
+        $entry = $applied[$i]
+        try {
+            if (Test-Path -LiteralPath $entry.Dest) {
+                Remove-Item -LiteralPath $entry.Dest -Force -ErrorAction SilentlyContinue
+            }
+            if ($entry.RenamedOld -and (Test-Path -LiteralPath $entry.RenamedOld)) {
+                Move-Item -LiteralPath $entry.RenamedOld -Destination $entry.Dest -Force -ErrorAction SilentlyContinue
+            } elseif ($entry.Backup -and (Test-Path -LiteralPath $entry.Backup)) {
+                Copy-Item -LiteralPath $entry.Backup -Destination $entry.Dest -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
+    try {
+        Set-Content -LiteralPath $cfg.errorLogPath -Value $errMsg -Encoding UTF8
+    } catch { }
+    $exitCode = 1
+}
+finally {
+    if ($cfg.launchNewExe -and (Test-Path -LiteralPath $cfg.launchExePath)) {
+        try {
+            $argsList = @()
+            if ($cfg.startMinimized) { $argsList += '--minimized' }
+            if ($argsList.Count -gt 0) {
+                Start-Process -FilePath $cfg.launchExePath -ArgumentList $argsList -WorkingDirectory $cfg.targetDir | Out-Null
+            } else {
+                Start-Process -FilePath $cfg.launchExePath -WorkingDirectory $cfg.targetDir | Out-Null
+            }
+        } catch { }
+    }
+    try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch { }
+}
+exit $exitCode
+""";
+
+        File.WriteAllText(scriptPath, scriptText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        ConfigService.TryRestrictFileToCurrentUser(scriptPath);
+
+        return new PortableUpdaterLaunchInfo(scriptPath, configPath, staging.StagingDir, rollbackDir, errorLogPath);
+    }
+
+    public static void LaunchPreparedPortableUpdater(PortableUpdaterLaunchInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        var psi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(info.ScriptPath) ?? AppContext.BaseDirectory
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-WindowStyle");
+        psi.ArgumentList.Add("Hidden");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(info.ScriptPath);
+        psi.ArgumentList.Add("-ConfigPath");
+        psi.ArgumentList.Add(info.ConfigPath);
+
+        if (Process.Start(psi) is null)
+        {
+            throw new InvalidOperationException(AppLocalization.T(
+                "无法启动便携版更新器进程。",
+                "Failed to start portable updater process."));
+        }
+    }
+
+    public static void LaunchInstallerUpdate(string setupExePath, string? baseDir = null, bool silent = false)
+    {
+        if (string.IsNullOrWhiteSpace(setupExePath) || !File.Exists(setupExePath))
+        {
+            throw new FileNotFoundException(AppLocalization.T("找不到安装包文件。", "Installer executable not found."), setupExePath);
+        }
+
+        string fullSetup = Path.GetFullPath(setupExePath);
+        string updatesDir = Path.GetFullPath(Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName))
+            .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!fullSetup.StartsWith(updatesDir, StringComparison.OrdinalIgnoreCase) ||
+            !fullSetup.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(AppLocalization.T(
+                "拒绝运行位于 data\\updates 目录之外的安装程序。",
+                "Refusing to launch installer outside data\\updates directory."));
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = fullSetup,
+            Arguments = silent ? "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS" : "/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(fullSetup) ?? updatesDir
+        };
+        Process.Start(psi);
     }
 }

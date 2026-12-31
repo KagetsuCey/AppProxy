@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -168,5 +170,142 @@ public class AutoStartAndUpdateTests
         Assert.Equal(
             "https://github.com/KagetsuCey/AppProxy/releases/tag/v1.5.0",
             AppUpdateService.SanitizeReleaseUrl("https://github.com/KagetsuCey/AppProxy/releases/tag/v1.5.0"));
+    }
+
+    [Fact]
+    public void AppUpdateService_StagePortableUpdate_StripsTopFolderSkipsDataAndBlocksZipSlip()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_Stage_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string goodZip = Path.Combine(tempDir, "good.zip");
+            using (ZipArchive arc = ZipFile.Open(goodZip, ZipArchiveMode.Create))
+            {
+                AddTextEntry(arc, "AppProxy/AppProxy.UI.exe", "new-ui");
+                AddTextEntry(arc, "AppProxy/AppProxy.Bridge.exe", "new-bridge");
+                AddTextEntry(arc, "AppProxy/native/AppProxy.Hook.x64.dll", "new-hook");
+                AddTextEntry(arc, "AppProxy/data/config.json", "SHOULD-NOT-BE-STAGED");
+            }
+
+            PortableUpdateStagingResult staged = AppUpdateService.StagePortableUpdateFromZip(goodZip, tempDir);
+            Assert.True(File.Exists(Path.Combine(staged.StagingDir, "AppProxy.UI.exe")));
+            Assert.True(File.Exists(Path.Combine(staged.StagingDir, "AppProxy.Bridge.exe")));
+            Assert.True(File.Exists(Path.Combine(staged.StagingDir, "native", "AppProxy.Hook.x64.dll")));
+            Assert.False(File.Exists(Path.Combine(staged.StagingDir, "data", "config.json")));
+            Assert.DoesNotContain(staged.RelativeFiles, f => f.StartsWith("data", StringComparison.OrdinalIgnoreCase));
+
+            string evilZip = Path.Combine(tempDir, "evil.zip");
+            using (ZipArchive arc = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+            {
+                AddTextEntry(arc, "../escape.txt", "pwn");
+                AddTextEntry(arc, "AppProxy.UI.exe", "ui");
+                AddTextEntry(arc, "AppProxy.Bridge.exe", "bridge");
+            }
+            Assert.Throws<InvalidDataException>(() => AppUpdateService.StagePortableUpdateFromZip(evilZip, tempDir));
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task AppUpdateService_PortableUpdaterScript_ReplacesFilesPreservesDataAndHandlesLockedFiles()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_Apply_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(tempDir, "native"));
+        Directory.CreateDirectory(Path.Combine(tempDir, "data"));
+        try
+        {
+            string uiPath = Path.Combine(tempDir, "AppProxy.UI.exe");
+            string bridgePath = Path.Combine(tempDir, "AppProxy.Bridge.exe");
+            string hookPath = Path.Combine(tempDir, "native", "AppProxy.Hook.x64.dll");
+            string cfgPath = Path.Combine(tempDir, "data", "config.json");
+
+            File.WriteAllText(uiPath, "old-ui");
+            File.WriteAllText(bridgePath, "old-bridge");
+            File.WriteAllText(hookPath, "old-hook");
+            File.WriteAllText(cfgPath, "USER_CONFIG_KEEP");
+
+            string zipPath = Path.Combine(tempDir, "update.zip");
+            using (ZipArchive arc = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                AddTextEntry(arc, "AppProxy/AppProxy.UI.exe", "new-ui");
+                AddTextEntry(arc, "AppProxy/AppProxy.Bridge.exe", "new-bridge");
+                AddTextEntry(arc, "AppProxy/native/AppProxy.Hook.x64.dll", "new-hook");
+                AddTextEntry(arc, "AppProxy/data/config.json", "OVERWRITE_ATTEMPT");
+            }
+
+            PortableUpdateStagingResult staged = AppUpdateService.StagePortableUpdateFromZip(zipPath, tempDir);
+            PortableUpdaterLaunchInfo info = AppUpdateService.PreparePortableUpdaterScript(
+                staged, parentPid: 0, baseDir: tempDir, launchNewExe: false);
+
+            // Simulate a loaded DLL locked against direct delete, yet renameable on same volume.
+            using (var locked = new FileStream(hookPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardError = true
+                };
+                psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-NonInteractive");
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+                psi.ArgumentList.Add("-File");
+                psi.ArgumentList.Add(info.ScriptPath);
+                psi.ArgumentList.Add("-ConfigPath");
+                psi.ArgumentList.Add(info.ConfigPath);
+
+                using Process proc = Process.Start(psi)!;
+                string stderr = await proc.StandardError.ReadToEndAsync();
+                await proc.WaitForExitAsync();
+                Assert.True(proc.ExitCode == 0, $"Updater failed with exit code {proc.ExitCode}: {stderr}");
+            }
+
+            Assert.Equal("new-ui", File.ReadAllText(uiPath));
+            Assert.Equal("new-bridge", File.ReadAllText(bridgePath));
+            Assert.Equal("new-hook", File.ReadAllText(hookPath));
+            Assert.Equal("USER_CONFIG_KEEP", File.ReadAllText(cfgPath));
+
+            // Verify CleanupStaleUpdateArtifacts removes any renamed .appproxy-old leftovers.
+            string staleOld = Path.Combine(tempDir, "native", $"AppProxy.Hook.x64.dll.20261231{AppUpdateService.OldFileSuffix}");
+            if (Directory.GetFiles(Path.Combine(tempDir, "native"), "*" + AppUpdateService.OldFileSuffix).Length == 0)
+            {
+                File.WriteAllText(staleOld, "stale-old");
+            }
+            AppUpdateService.CleanupStaleUpdateArtifacts(tempDir);
+            Assert.Empty(Directory.GetFiles(Path.Combine(tempDir, "native"), "*" + AppUpdateService.OldFileSuffix));
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public void AppUpdateService_LaunchInstallerUpdate_RejectsPathOutsideUpdatesDir()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_Inst_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            Assert.Throws<InvalidDataException>(() =>
+                AppUpdateService.LaunchInstallerUpdate(@"C:\Windows\System32\cmd.exe", tempDir));
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    private static void AddTextEntry(ZipArchive arc, string entryName, string content)
+    {
+        ZipArchiveEntry entry = arc.CreateEntry(entryName);
+        using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+        writer.Write(content);
     }
 }
