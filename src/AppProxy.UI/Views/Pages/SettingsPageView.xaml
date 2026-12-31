@@ -1278,6 +1278,11 @@
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button Content="{DynamicResource Str_Settings_BackupRestore}"
+                                           Icon="{ui:SymbolIcon ShieldKeyhole24}"
+                                           Appearance="Secondary"
+                                           Margin="0,0,8,0"
+                                           Click="OnOpenConfigBackupClick" />
                                 <ui:Button Content="{DynamicResource Str_Settings_OpenDataDir}"
                                            Icon="{ui:SymbolIcon FolderOpen24}"
                                            Appearance="Secondary"

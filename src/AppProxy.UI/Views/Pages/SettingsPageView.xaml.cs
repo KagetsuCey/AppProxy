@@ -142,4 +142,14 @@ public partial class SettingsPageView : UserControl
         };
         dlg.ShowDialog();
     }
+
+    private void OnOpenConfigBackupClick(object sender, RoutedEventArgs e)
+    {
+        var vm = DataContext as AppProxy.UI.ViewModels.MainViewModel ?? App.ViewModel;
+        var dlg = new ConfigBackupDialog(vm)
+        {
+            Owner = Window.GetWindow(this)
+        };
+        dlg.ShowDialog();
+    }
 }

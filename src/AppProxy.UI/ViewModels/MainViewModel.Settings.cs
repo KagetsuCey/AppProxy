@@ -1524,4 +1524,114 @@ public partial class MainViewModel
             StatusMessage = ex.Message;
         }
     }
+
+    public AppConfig BuildCurrentConfigSnapshot()
+    {
+        _config.Proxies = Proxies.ToList();
+        _config.Subscriptions = Subscriptions.ToList();
+        _config.StrategyGroups = StrategyGroups.ToList();
+        _config.Apps = Apps.ToList();
+        _config.RoutingRules = RoutingRules.ToList();
+        _config.SharedProxyAutoStart = SharedProxyAutoStart;
+        _config.SharedProxyPort = SharedProxyPort;
+        _config.SharedProxyNodeId = SharedProxyNodeId == Guid.Empty ? null : SharedProxyNodeId;
+        _config.SharedProxyBypassCn = SharedProxyBypassCn;
+        _config.SharedProxyAllowLan = SharedProxyAllowLan;
+        _config.SharedProxyRequireAuth = SharedProxyRequireAuth;
+        _config.SharedProxyUsername = SharedProxyUsername;
+        _config.SharedProxyPassword = SharedProxyPassword;
+        _config.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
+        _config.EncryptCredentialsWithDpapi = EncryptCredentialsWithDpapi;
+        _config.XrayCorePath = string.IsNullOrWhiteSpace(XrayCorePath) ? null : XrayCorePath.Trim();
+        _config.XrayDownloadProxyId = XrayDownloadProxyId == Guid.Empty ? null : XrayDownloadProxyId;
+        _config.RulesDownloadProxyId = RulesDownloadProxyId == Guid.Empty ? null : RulesDownloadProxyId;
+        _config.UpdateCheckProxyId = UpdateCheckProxyId == Guid.Empty ? null : UpdateCheckProxyId;
+        return CredentialProtector.CloneConfig(_config);
+    }
+
+    public ConfigRestoreStats ApplyRestoredConfig(AppConfig imported, ConfigRestoreMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(imported);
+        string? backupPath = null;
+        if (File.Exists(_configService.ConfigPath))
+        {
+            try
+            {
+                backupPath = $"{_configService.ConfigPath}.pre-restore-{DateTime.Now:yyyyMMddHHmmss}.bak";
+                File.Copy(_configService.ConfigPath, backupPath, overwrite: true);
+                ConfigService.TryRestrictFileToCurrentUser(backupPath);
+            }
+            catch
+            {
+                backupPath = null;
+            }
+        }
+
+        AppConfig working = BuildCurrentConfigSnapshot();
+        ConfigRestoreStats stats = ConfigBackupService.ApplyRestore(working, imported, mode, backupPath);
+
+        bool prevInit = _isInitializing;
+        _isInitializing = true;
+        _suppressProxyCollectionRefresh = true;
+        try
+        {
+            Proxies.Clear();
+            foreach (ProxyProfile p in working.Proxies) Proxies.Add(p);
+
+            Subscriptions.Clear();
+            foreach (ProxySubscription s in working.Subscriptions) Subscriptions.Add(s);
+
+            StrategyGroups.Clear();
+            foreach (ProxyStrategyGroup g in working.StrategyGroups) StrategyGroups.Add(g);
+
+            RoutingRules.Clear();
+            foreach (RoutingRule r in working.RoutingRules) RoutingRules.Add(r);
+
+            Apps.Clear();
+            foreach (AppProfile a in working.Apps)
+            {
+                HydrateAppMetadata(a);
+                Apps.Add(a);
+            }
+
+            if (mode == ConfigRestoreMode.ReplaceAll)
+            {
+                TestProbeHost = working.TestProbeHost;
+                TestProbePort = working.TestProbePort;
+                BypassGlobalTun = working.BypassGlobalTun;
+                SharedProxyAutoStart = working.SharedProxyAutoStart;
+                SharedProxyPort = working.SharedProxyPort;
+                SharedProxyNodeId = working.SharedProxyNodeId ?? Guid.Empty;
+                SharedProxyBypassCn = working.SharedProxyBypassCn;
+                SharedProxyAllowLan = working.SharedProxyAllowLan;
+                SharedProxyRequireAuth = working.SharedProxyRequireAuth;
+                SharedProxyUsername = working.SharedProxyUsername;
+                SharedProxyPassword = working.SharedProxyPassword;
+                MinimizeToTrayOnClose = working.MinimizeToTrayOnClose;
+                XrayCorePath = working.XrayCorePath ?? string.Empty;
+                XrayDownloadProxyId = working.XrayDownloadProxyId ?? Guid.Empty;
+                RulesDownloadProxyId = working.RulesDownloadProxyId ?? Guid.Empty;
+                UpdateCheckProxyId = working.UpdateCheckProxyId ?? Guid.Empty;
+            }
+
+            ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
+        }
+        finally
+        {
+            _suppressProxyCollectionRefresh = false;
+            _isInitializing = prevInit;
+        }
+
+        RefreshProxyChoices();
+        RefreshProxyViewAfterCollectionChange();
+        foreach (AppProfile app in Apps) SyncAppBoundProxyName(app);
+        ApplyAppFilterAndSort();
+        SaveConfiguration();
+        SyncSharedProxyRoutingIfRunning();
+
+        StatusMessage = AppLocalization.T(
+            $"已恢复配置：节点 {stats.ProxiesAdded} / 应用 {stats.AppsAdded} / 订阅 {stats.SubscriptionsAdded} / 规则 {stats.RulesAdded} / 策略组 {stats.StrategyGroupsAdded}",
+            $"Restored config: {stats.ProxiesAdded} nodes / {stats.AppsAdded} apps / {stats.SubscriptionsAdded} subs / {stats.RulesAdded} rules / {stats.StrategyGroupsAdded} groups");
+        return stats;
+    }
 }

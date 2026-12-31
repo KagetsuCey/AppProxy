@@ -523,6 +523,20 @@
     <sys:String x:Key="Str_Settings_DpapiTitle">Encrypt Credentials with Windows DPAPI</sys:String>
     <sys:String x:Key="Str_Settings_DpapiDesc">Protect proxy passwords, UUIDs, public keys, subscription URLs, and shared proxy password in data\config.json using CurrentUser DPAPI. Encrypted files can only be decrypted by this Windows user on this PC.</sys:String>
     <sys:String x:Key="Str_DlgExport_EncryptDpapi">Encrypt credentials with DPAPI (this user only)</sys:String>
+    <sys:String x:Key="Str_Settings_BackupRestore">Backup &amp; Restore</sys:String>
+    <sys:String x:Key="Str_DlgBackup_Title">Cross-Machine Config Backup &amp; Restore</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ExportTitle">Export Full Config Snapshot</sys:String>
+    <sys:String x:Key="Str_DlgBackup_EncryptCheck">Encrypt with AES-256-GCM passphrase (recommended for cross-PC migration)</sys:String>
+    <sys:String x:Key="Str_DlgBackup_PassLabel">Passphrase</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ConfirmPassLabel">Confirm Passphrase</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ExportBtn">Export Backup</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestoreTitle">Restore from Backup</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestoreDesc">An automatic .pre-restore-*.bak copy is saved in data\ before applying any restore.</sys:String>
+    <sys:String x:Key="Str_DlgBackup_FilePlaceholder">Select appproxy-backup-*.json file</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestorePassLabel">Passphrase</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ModeMerge">Merge (keep existing)</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ModeReplace">Replace All</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestoreBtn">Restore Backup</sys:String>
 
     <!-- Proxy Chaining & Failover -->
     <sys:String x:Key="Str_DlgProxy_ChainSection">Proxy Chaining &amp; Failover (Optional)</sys:String>

@@ -523,6 +523,20 @@
     <sys:String x:Key="Str_Settings_DpapiTitle">使用 Windows DPAPI 加密敏感凭据</sys:String>
     <sys:String x:Key="Str_Settings_DpapiDesc">对 data\config.json 中的代理密码、UUID、公钥、订阅链接及共享代理密码启用当前用户 (CurrentUser) DPAPI 加密。开启后文件仅限本机当前 Windows 账户解密。</sys:String>
     <sys:String x:Key="Str_DlgExport_EncryptDpapi">DPAPI 加密敏感凭据（仅本机当前用户可解密）</sys:String>
+    <sys:String x:Key="Str_Settings_BackupRestore">备份与恢复</sys:String>
+    <sys:String x:Key="Str_DlgBackup_Title">跨机器配置备份与恢复</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ExportTitle">导出完整配置快照</sys:String>
+    <sys:String x:Key="Str_DlgBackup_EncryptCheck">使用 AES-256-GCM 口令加密（推荐，支持跨设备安全迁移）</sys:String>
+    <sys:String x:Key="Str_DlgBackup_PassLabel">迁移口令</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ConfirmPassLabel">确认口令</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ExportBtn">导出备份文件</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestoreTitle">从备份文件恢复</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestoreDesc">恢复前会自动在 data\ 目录创建 .pre-restore-*.bak 备份，避免误操作覆盖数据。</sys:String>
+    <sys:String x:Key="Str_DlgBackup_FilePlaceholder">选择 appproxy-backup-*.json 文件</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestorePassLabel">解密口令</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ModeMerge">合并导入（保留现有配置）</sys:String>
+    <sys:String x:Key="Str_DlgBackup_ModeReplace">完整覆盖（替换现有配置）</sys:String>
+    <sys:String x:Key="Str_DlgBackup_RestoreBtn">恢复配置</sys:String>
 
     <!-- Proxy Chaining & Failover -->
     <sys:String x:Key="Str_DlgProxy_ChainSection">链式代理与主备故障转移（可选）</sys:String>
