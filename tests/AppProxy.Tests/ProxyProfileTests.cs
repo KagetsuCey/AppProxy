@@ -90,8 +90,8 @@ public class ProxyProfileTests
     [Fact]
     public async Task MainViewModel_CloneProxyDraftAndInsert_InsertsAfterSourceWithoutAffectingBindings()
     {
-        string configPath = AppPaths.GetConfigFilePath();
-        string? originalConfig = File.Exists(configPath) ? File.ReadAllText(configPath) : null;
+        DirectoryInfo tempDir = Directory.CreateTempSubdirectory("AppProxyProfileTests_");
+        var configService = new ConfigService(Path.Combine(tempDir.FullName, "config.json"));
 
         Exception? threadEx = null;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -100,7 +100,7 @@ public class ProxyProfileTests
         {
             try
             {
-                using var vm = new MainViewModel();
+                using var vm = new MainViewModel(configService, startBridgeDiscovery: false);
                 vm.Proxies.Clear();
                 vm.Apps.Clear();
 
@@ -146,28 +146,15 @@ public class ProxyProfileTests
         }
         finally
         {
-            try
-            {
-                if (originalConfig is not null)
-                {
-                    File.WriteAllText(configPath, originalConfig);
-                }
-                else if (File.Exists(configPath))
-                {
-                    File.Delete(configPath);
-                }
-            }
-            catch
-            {
-            }
+            TestProcessHelper.DeleteDirSafe(tempDir.FullName);
         }
     }
 
     [Fact]
     public async Task MainViewModel_RefreshProxyChoices_PreservesComboBoxSelectionAcrossCrudOperations()
     {
-        string configPath = AppPaths.GetConfigFilePath();
-        string? originalConfig = File.Exists(configPath) ? File.ReadAllText(configPath) : null;
+        DirectoryInfo tempDir = Directory.CreateTempSubdirectory("AppProxyProfileTests_");
+        var configService = new ConfigService(Path.Combine(tempDir.FullName, "config.json"));
 
         Exception? threadEx = null;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -176,7 +163,7 @@ public class ProxyProfileTests
         {
             try
             {
-                using var vm = new MainViewModel();
+                using var vm = new MainViewModel(configService, startBridgeDiscovery: false);
                 vm.Proxies.Clear();
                 vm.Apps.Clear();
 
@@ -322,20 +309,7 @@ public class ProxyProfileTests
         }
         finally
         {
-            try
-            {
-                if (originalConfig is not null)
-                {
-                    File.WriteAllText(configPath, originalConfig);
-                }
-                else if (File.Exists(configPath))
-                {
-                    File.Delete(configPath);
-                }
-            }
-            catch
-            {
-            }
+            TestProcessHelper.DeleteDirSafe(tempDir.FullName);
         }
     }
 }

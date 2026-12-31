@@ -308,7 +308,8 @@ public sealed class SharedProxyHostService : IDisposable
             UpstreamHops: upstreamHops,
             FailoverCandidates: failoverCandidates,
             FailoverTimeoutSeconds: proxy?.FailoverTimeoutSeconds ?? 5,
-            UpstreamChainsByProxyId: upstreamChainsById);
+            UpstreamChainsByProxyId: upstreamChainsById,
+            RuleTargetsByProxyId: RoutingRulePresetService.BuildBrowserRuleTargets(config));
     }
 
     private async Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)> ResolveXrayTransportAsync(

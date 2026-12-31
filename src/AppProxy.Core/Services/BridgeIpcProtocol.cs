@@ -88,6 +88,10 @@ public sealed class BridgeLaunchRequest
     [JsonPropertyName("proxy")]
     public BridgeProxyConfig? Proxy { get; set; }
 
+    [JsonPropertyName("ruleTargetProxies")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<Guid, BridgeProxyConfig>? RuleTargetProxies { get; set; }
+
     public string? ResolveEffectiveProfileDirectory(string baseDir)
     {
         if (!string.IsNullOrWhiteSpace(ProfileDirOverride))
@@ -212,6 +216,21 @@ public sealed class BridgeLaunchRequest
             enabledRules = null;
         }
 
+        Dictionary<Guid, BridgeProxyConfig>? ruleTargetProxies = null;
+        if (enabledRules is not null && proxyLookup is not null)
+        {
+            foreach (RoutingRule rule in enabledRules)
+            {
+                if (rule.Action != RoutingAction.Proxy || rule.TargetProxyId is not Guid tid) continue;
+                if (ruleTargetProxies is not null && ruleTargetProxies.ContainsKey(tid)) continue;
+                if (proxyLookup.TryGetValue(tid, out ProxyProfile? targetProxy))
+                {
+                    ruleTargetProxies ??= new Dictionary<Guid, BridgeProxyConfig>();
+                    ruleTargetProxies[tid] = BridgeProxyConfig.FromProfile(targetProxy, proxyLookup);
+                }
+            }
+        }
+
         string appDisplayName = string.IsNullOrWhiteSpace(app.Name)
             ? Path.GetFileName(app.ExePath)
             : app.Name;
@@ -257,7 +276,8 @@ public sealed class BridgeLaunchRequest
                 PreferredOutboundInterface = preferredOutboundInterface,
                 XrayCorePath = xrayCorePath,
                 Language = AppLocalization.CurrentLanguage,
-                Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null
+                Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null,
+                RuleTargetProxies = ruleTargetProxies
             };
         }
 
@@ -300,7 +320,8 @@ public sealed class BridgeLaunchRequest
             PreferredOutboundInterface = preferredOutboundInterface,
             XrayCorePath = xrayCorePath,
             Language = AppLocalization.CurrentLanguage,
-            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null
+            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null,
+            RuleTargetProxies = ruleTargetProxies
         };
     }
 

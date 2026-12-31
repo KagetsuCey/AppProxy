@@ -669,4 +669,161 @@ public class TrafficRoutingTests
             Assert.Contains(created, r => r.ProxyName == "Direct (Rule)" && r.Protocol == "Direct (Rule)/UDP");
         }
     }
+
+    [Fact]
+    public void TrafficRouter_TargetProxyRule_EvaluatesInBothProxyAndDirectModesWithFallback()
+    {
+        Guid specialId = Guid.NewGuid();
+        var rules = new List<RoutingRule>
+        {
+            new() { Type = RoutingRuleType.DomainSuffix, Pattern = "openai.com", Action = RoutingAction.Proxy, TargetProxyId = specialId },
+            new() { Type = RoutingRuleType.DomainSuffix, Pattern = "direct.example", Action = RoutingAction.Direct, TargetProxyId = specialId }
+        };
+
+        TrafficRouter router = TrafficRouter.CreateFromData(bypassLan: true, bypassCn: true, rules, cnData: null);
+
+        // Matches rule with TargetProxyId even when hasProxy is false (Direct mode).
+        RouteDecision d1 = router.Evaluate("api.openai.com", null, isFakeIpDomain: false, hasProxy: false, hasRuleTargetProxy: id => id == specialId);
+        Assert.Equal(RoutingAction.Proxy, d1.Action);
+        Assert.Equal("Rule", d1.Reason);
+        Assert.Equal(specialId, d1.TargetProxyId);
+
+        // Missing target falls back to default proxy when hasProxy is true, else Direct.
+        RouteDecision d2 = router.Evaluate("api.openai.com", null, isFakeIpDomain: false, hasProxy: true, hasRuleTargetProxy: _ => false);
+        Assert.Equal(RoutingAction.Proxy, d2.Action);
+        Assert.Null(d2.TargetProxyId);
+
+        RouteDecision d3 = router.Evaluate("api.openai.com", null, isFakeIpDomain: false, hasProxy: false, hasRuleTargetProxy: _ => false);
+        Assert.Equal(RoutingAction.Direct, d3.Action);
+        Assert.Null(d3.TargetProxyId);
+
+        // Direct rule ignores TargetProxyId.
+        RouteDecision d4 = router.Evaluate("direct.example", null, isFakeIpDomain: false, hasProxy: true, hasRuleTargetProxy: _ => true);
+        Assert.Equal(RoutingAction.Direct, d4.Action);
+        Assert.Null(d4.TargetProxyId);
+    }
+
+    [Fact]
+    public void RoutingRulePresetService_PresetsJsonRoundTripAndTextImportWork()
+    {
+        var proxies = new List<ProxyProfile>
+        {
+            new() { Name = "US-Node", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.10", Port = 1080 },
+            new() { Name = "JP-Node", Protocol = ProxyProtocol.Http, Host = "203.0.113.20", Port = 8080 }
+        };
+
+        RoutingRulePreset aiPreset = RoutingRulePresetService.GetPresets().First(p => p.Id == "ai-services");
+        List<RoutingRule> materialized = RoutingRulePresetService.MaterializePreset(aiPreset, proxies[0].Id, proxies[0].Name);
+        Assert.NotEmpty(materialized);
+        Assert.All(materialized, r =>
+        {
+            Assert.Equal(RoutingAction.Proxy, r.Action);
+            Assert.Equal(proxies[0].Id, r.TargetProxyId);
+            Assert.Equal("US-Node", r.TargetProxyName);
+        });
+
+        RoutingRulePreset adPreset = RoutingRulePresetService.GetPresets().First(p => p.Id == "ad-block");
+        List<RoutingRule> adRules = RoutingRulePresetService.MaterializePreset(adPreset, proxies[0].Id, proxies[0].Name);
+        Assert.All(adRules, r =>
+        {
+            Assert.Equal(RoutingAction.Reject, r.Action);
+            Assert.Null(r.TargetProxyId);
+        });
+
+        // JSON export/import round-trip (ID match + name fallback when ID changed).
+        var namesById = proxies.ToDictionary(p => p.Id, p => p.Name);
+        string json = RoutingRulePresetService.ExportToJson(materialized.Take(2), namesById);
+        var (imported, skipped) = RoutingRulePresetService.ImportRules(json, proxies);
+        Assert.Equal(0, skipped);
+        Assert.Equal(2, imported.Count);
+        Assert.Equal(proxies[0].Id, imported[0].TargetProxyId);
+
+        var renamedIdProxies = new List<ProxyProfile>
+        {
+            new() { Id = Guid.NewGuid(), Name = "US-Node", Protocol = ProxyProtocol.Socks5, Host = "198.51.100.1", Port = 1080 }
+        };
+        var (rebound, _) = RoutingRulePresetService.ImportRules(json, renamedIdProxies);
+        Assert.Equal(renamedIdProxies[0].Id, rebound[0].TargetProxyId);
+        Assert.Equal("US-Node", rebound[0].TargetProxyName);
+
+        // Clash/Surge text format import.
+        const string clashText = """
+            # comment
+            DOMAIN-SUFFIX,openai.com,US-Node
+            DOMAIN,chatgpt.com,PROXY,JP-Node
+            DOMAIN-KEYWORD,telemetry,REJECT
+            IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+            INVALID-LINE
+            """;
+        var (parsedText, textSkipped) = RoutingRulePresetService.ImportRules(clashText, proxies);
+        Assert.Equal(1, textSkipped);
+        Assert.Equal(4, parsedText.Count);
+        Assert.Equal(proxies[0].Id, parsedText[0].TargetProxyId);
+        Assert.Equal(proxies[1].Id, parsedText[1].TargetProxyId);
+        Assert.Equal(RoutingAction.Reject, parsedText[2].Action);
+        Assert.Equal(RoutingAction.Direct, parsedText[3].Action);
+    }
+
+    [Fact]
+    public void BridgeLaunchRequest_FromAppProfile_PopulatesRuleTargetProxies()
+    {
+        var defaultProxy = new ProxyProfile { Name = "HK", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.1", Port = 1080 };
+        var usProxy = new ProxyProfile { Name = "US", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.2", Port = 1080 };
+        var app = new AppProfile
+        {
+            Name = "TestApp",
+            ExePath = @"C:\Tools\test.exe",
+            ProxyProfileId = defaultProxy.Id
+        };
+        var rules = new List<RoutingRule>
+        {
+            new() { Type = RoutingRuleType.DomainSuffix, Pattern = "openai.com", Action = RoutingAction.Proxy, TargetProxyId = usProxy.Id },
+            new() { Type = RoutingRuleType.DomainSuffix, Pattern = "disabled.example", Action = RoutingAction.Proxy, Enabled = false, TargetProxyId = defaultProxy.Id }
+        };
+
+        BridgeLaunchRequest req = BridgeLaunchRequest.FromAppProfile(
+            app,
+            account: null,
+            proxy: defaultProxy,
+            bypassGlobalTun: true,
+            preferredOutboundInterface: null,
+            xrayCorePath: null,
+            routingRules: rules,
+            allProxies: [defaultProxy, usProxy]);
+
+        Assert.NotNull(req.RuleTargetProxies);
+        Assert.True(req.RuleTargetProxies!.ContainsKey(usProxy.Id));
+        Assert.False(req.RuleTargetProxies.ContainsKey(defaultProxy.Id));
+        Assert.Equal("US", req.RuleTargetProxies[usProxy.Id].Name);
+    }
+
+    [Fact]
+    public Task MainViewModel_CleanupRemovedProxyReferences_ClearsDanglingRuleTargetProxy() =>
+        WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            var node = new ProxyProfile { Name = "TempNode", Protocol = ProxyProtocol.Socks5, Host = "198.51.100.5", Port = 1080 };
+            vm.AddOrUpdateProxy(node);
+            var rule = new RoutingRule
+            {
+                Type = RoutingRuleType.DomainSuffix,
+                Pattern = "openai.com",
+                Action = RoutingAction.Proxy,
+                TargetProxyId = node.Id,
+                TargetProxyName = node.Name
+            };
+            vm.AddOrUpdateRoutingRule(rule);
+            Assert.Equal("TempNode", vm.RoutingRules[0].TargetProxyName);
+
+            vm.DeleteProxyCommand.Execute(node);
+            Assert.Null(vm.RoutingRules[0].TargetProxyId);
+            Assert.Equal(string.Empty, vm.RoutingRules[0].TargetProxyName);
+
+            var dlg = new RoutingRulesDialog(vm);
+            try
+            {
+                Assert.NotNull(dlg.FindName("TargetProxyCombo"));
+                Assert.NotNull(dlg.FindName("PresetCombo"));
+            }
+            finally { dlg.Close(); }
+        }, seedEmptyConfig: true, prefix: "AppProxy_RuleTargetCleanup_");
 }

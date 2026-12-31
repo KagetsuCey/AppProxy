@@ -2021,4 +2021,163 @@ public class NativeMessagingTests
             Assert.Contains("400 Bad Request", resp, StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public void MainViewModel_ShouldAutoSyncNativeMessagingRegistration_OnlyAllowsUiHost()
+    {
+        Assert.False(AppProxy.UI.ViewModels.MainViewModel.ShouldAutoSyncNativeMessagingRegistration());
+        Assert.True(AppProxy.UI.ViewModels.MainViewModel.ShouldAutoSyncNativeMessagingRegistration("AppProxy.UI"));
+        Assert.False(AppProxy.UI.ViewModels.MainViewModel.ShouldAutoSyncNativeMessagingRegistration("testhost"));
+    }
+
+    [Fact]
+    public async Task BrowserProxyServer_RoutesMatchingRuleToDedicatedTargetProxy()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var defaultSocks = new TcpListener(IPAddress.Loopback, 0);
+        using var ruleSocks = new TcpListener(IPAddress.Loopback, 0);
+        defaultSocks.Start();
+        ruleSocks.Start();
+        int defaultPort = ((IPEndPoint)defaultSocks.LocalEndpoint).Port;
+        int rulePort = ((IPEndPoint)ruleSocks.LocalEndpoint).Port;
+
+        static async Task ServeOneSocksEchoAsync(TcpListener listener, string tag, CancellationToken token)
+        {
+            using TcpClient client = await listener.AcceptTcpClientAsync(token);
+            using NetworkStream ns = client.GetStream();
+            byte[] greet = new byte[3];
+            await TestProcessHelper.ReadExactAsync(ns, greet, token);
+            await ns.WriteAsync(new byte[] { 0x05, 0x00 }, token);
+            byte[] hdr = new byte[4];
+            await TestProcessHelper.ReadExactAsync(ns, hdr, token);
+            byte[] lenBuf = new byte[1];
+            await TestProcessHelper.ReadExactAsync(ns, lenBuf, token);
+            byte[] domain = new byte[lenBuf[0]];
+            await TestProcessHelper.ReadExactAsync(ns, domain, token);
+            byte[] portBuf = new byte[2];
+            await TestProcessHelper.ReadExactAsync(ns, portBuf, token);
+            await ns.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, token);
+            byte[] payload = Encoding.ASCII.GetBytes($"{tag}:{Encoding.ASCII.GetString(domain)}");
+            await ns.WriteAsync(payload, token);
+        }
+
+        Task defaultTask = ServeOneSocksEchoAsync(defaultSocks, "DEFAULT", cts.Token);
+        Task ruleTask = ServeOneSocksEchoAsync(ruleSocks, "RULE", cts.Token);
+
+        var defaultProxy = new ProxyProfile { Name = "Default", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = defaultPort };
+        var ruleProxy = new ProxyProfile { Name = "US-Rule", Protocol = ProxyProtocol.Socks5, Host = "127.0.0.1", Port = rulePort };
+        var rules = new List<RoutingRule>
+        {
+            new() { Type = RoutingRuleType.DomainSuffix, Pattern = "openai.com", Action = RoutingAction.Proxy, TargetProxyId = ruleProxy.Id }
+        };
+        var ruleTargets = new Dictionary<Guid, BrowserProxyRuleTarget>
+        {
+            [ruleProxy.Id] = new(ruleProxy)
+        };
+
+        using var server = new BrowserProxyServer(new BrowserProxyRoute(
+            Proxy: defaultProxy,
+            Router: TrafficRouter.CreateFromData(bypassLan: false, bypassCn: false, rules, cnData: null),
+            BypassGlobalTun: false,
+            DirectBypassGlobalTun: false,
+            PreferredOutboundInterface: null,
+            RuleTargetsByProxyId: ruleTargets));
+
+        string auth = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{server.FormatUsername()}:{server.Password}"));
+
+        async Task<string> RequestTagAsync(string host)
+        {
+            using var c = new TcpClient();
+            await c.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+            using NetworkStream ns = c.GetStream();
+            await ns.WriteAsync(Encoding.ASCII.GetBytes(
+                $"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\nProxy-Authorization: Basic {auth}\r\n\r\n"), cts.Token);
+            string hdr = await ReadUntilDoubleCrlfAsync(ns, cts.Token);
+            Assert.Contains("200 Connection Established", hdr, StringComparison.Ordinal);
+            byte[] buf = new byte[64];
+            int n = await ns.ReadAsync(buf, cts.Token);
+            return Encoding.ASCII.GetString(buf, 0, n);
+        }
+
+        Assert.Equal("RULE:api.openai.com", await RequestTagAsync("api.openai.com"));
+        Assert.Equal("DEFAULT:example.com", await RequestTagAsync("example.com"));
+        await Task.WhenAll(defaultTask, ruleTask);
+
+        BrowserProxyStats stats = server.GetStats();
+        Assert.Contains(stats.RecentRequests, r => r.Host == "api.openai.com" && r.Reason == "Rule (US-Rule)");
+    }
+
+    [Fact]
+    public async Task NativeMessagingHost_SetSiteRule_PersistsAndClearsTargetProxyId()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_NmRuleTarget_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfgSvc = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            var defaultNode = new ProxyProfile { Name = "HK", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.1", Port = 1080 };
+            var usNode = new ProxyProfile { Name = "US", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.2", Port = 1080 };
+            cfgSvc.Save(new AppConfig { Proxies = [defaultNode, usNode] });
+
+            using var host = new NativeMessagingHostRunner(tempDir);
+            string setJson = await host.HandleMessageJsonAsync(JsonSerializer.Serialize(new
+            {
+                id = "1",
+                type = "setSiteRule",
+                pattern = "openai.com",
+                ruleType = "DomainSuffix",
+                action = "Proxy",
+                targetProxyId = usNode.Id.ToString("D"),
+                host = "api.openai.com"
+            }));
+            using (JsonDocument doc = JsonDocument.Parse(setJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Equal(usNode.Id.ToString("D"), doc.RootElement.GetProperty("data").GetProperty("rule").GetProperty("targetProxyId").GetString());
+                Assert.Equal("US", doc.RootElement.GetProperty("data").GetProperty("evaluation").GetProperty("targetProxyName").GetString());
+            }
+
+            // Switching action to Direct clears targetProxyId.
+            string directJson = await host.HandleMessageJsonAsync(JsonSerializer.Serialize(new
+            {
+                id = "2",
+                type = "setSiteRule",
+                pattern = "openai.com",
+                ruleType = "DomainSuffix",
+                action = "Direct",
+                targetProxyId = usNode.Id.ToString("D"),
+                host = "api.openai.com"
+            }));
+            using (JsonDocument doc = JsonDocument.Parse(directJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.False(doc.RootElement.GetProperty("data").GetProperty("rule").TryGetProperty("targetProxyId", out _));
+            }
+
+            AppConfig reloaded = cfgSvc.Load();
+            Assert.Single(reloaded.RoutingRules);
+            Assert.Equal(RoutingAction.Direct, reloaded.RoutingRules[0].Action);
+            Assert.Null(reloaded.RoutingRules[0].TargetProxyId);
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public void Extensions_IncludeSiteTargetProxySelectorAndForwarding()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        foreach (string browser in new[] { "chromium", "firefox" })
+        {
+            string bg = File.ReadAllText(Path.Combine(repoRoot, "extension", browser, "background.js"));
+            string html = File.ReadAllText(Path.Combine(repoRoot, "extension", browser, "popup.html"));
+            string js = File.ReadAllText(Path.Combine(repoRoot, "extension", browser, "popup.js"));
+            Assert.Contains("targetProxyId", bg, StringComparison.Ordinal);
+            Assert.Contains("id=\"siteProxySelect\"", html, StringComparison.Ordinal);
+            Assert.Contains("siteProxySelect", js, StringComparison.Ordinal);
+            Assert.Contains("targetProxyId", js, StringComparison.Ordinal);
+        }
+    }
 }

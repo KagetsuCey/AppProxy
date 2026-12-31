@@ -107,7 +107,7 @@ internal static class WpfTestHost
 
     public static Task WithViewModelAsync(
         Action<MainViewModel, ConfigService> action,
-        bool startBridgeDiscovery = true,
+        bool startBridgeDiscovery = false,
         bool seedEmptyConfig = false,
         string prefix = "AppProxyTest_") =>
         RunAsync(() => WithTempConfig(service =>
@@ -137,7 +137,7 @@ internal static class WpfTestHost
             {
                 window.Close();
             }
-        }), startBridgeDiscovery: true, seedEmptyConfig: true, prefix: prefix);
+        }), startBridgeDiscovery: false, seedEmptyConfig: true, prefix: prefix);
 
     private static Task<Dispatcher> StartDispatcher()
     {

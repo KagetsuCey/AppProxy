@@ -9,6 +9,18 @@ using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
 
+public sealed class RuleTargetSession
+{
+    public required ProxyProfile PrimaryProxy { get; init; }
+    public bool BypassGlobalTun { get; init; } = true;
+    public string? ProtocolDisplayOverride { get; init; }
+    public IReadOnlyList<ProxyDialCandidate>? DialCandidates { get; init; }
+    public ProxyFailoverState FailoverState { get; } = new();
+    public TimeSpan FailoverTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    public ProxyProfile? FailoverUdpProxy { get; init; }
+    public bool FailoverUdpBypassGlobalTun { get; init; }
+}
+
 public sealed class SessionContext
 {
     public uint SessionId { get; init; }
@@ -27,6 +39,7 @@ public sealed class SessionContext
     public Action<string, string, string>? OnProxyFailover { get; set; }
     public ProxyProfile? FailoverUdpProxy { get; set; }
     public bool FailoverUdpBypassGlobalTun { get; set; }
+    public IReadOnlyDictionary<Guid, RuleTargetSession>? RuleTargets { get; set; }
 }
 
 public sealed class LocalProxyBridge : IDisposable
@@ -157,13 +170,26 @@ public sealed class LocalProxyBridge : IDisposable
             bool isFakeIpDomain = nat.TargetType == NativeTargetAddrType.FakeIp;
 
             RouteDecision decision = session?.Router is not null
-                ? session.Router.Evaluate(nat.TargetHost, nat.TargetIp, isFakeIpDomain, hasProxy: proxy is not null)
+                ? session.Router.Evaluate(
+                    nat.TargetHost,
+                    nat.TargetIp,
+                    isFakeIpDomain,
+                    hasProxy: proxy is not null,
+                    hasRuleTargetProxy: id => session.RuleTargets is not null && session.RuleTargets.ContainsKey(id))
                 : (proxy is null || (bypassLan && nat.TargetIp is not null && IsLanOrLoopback(nat.TargetIp))
                     ? new RouteDecision(RoutingAction.Direct, proxy is null ? "Direct" : "LAN")
                     : new RouteDecision(RoutingAction.Proxy, "Proxy"));
 
+            RuleTargetSession? ruleTarget = decision.Action == RoutingAction.Proxy &&
+                                            decision.TargetProxyId is Guid rpid &&
+                                            session?.RuleTargets is not null &&
+                                            session.RuleTargets.TryGetValue(rpid, out RuleTargetSession? rt)
+                ? rt
+                : null;
+            ProxyProfile? effectiveProxy = ruleTarget?.PrimaryProxy ?? proxy;
+
             bool shouldReject = decision.Action == RoutingAction.Reject;
-            bool shouldDirect = decision.Action == RoutingAction.Direct;
+            bool shouldDirect = decision.Action == RoutingAction.Direct || effectiveProxy is null;
             string processLabel = session is not null && !string.IsNullOrEmpty(session.AppName)
                 ? session.AppName
                 : ResolveProcessName(nat.Pid);
@@ -176,12 +202,16 @@ public sealed class LocalProxyBridge : IDisposable
                 ? "Reject"
                 : shouldDirect
                     ? decision.FormatTcpLabel()
-                    : proxy!.Name;
+                    : ruleTarget is not null
+                        ? $"{effectiveProxy!.Name} (Rule)"
+                        : effectiveProxy!.Name;
             string protocolLabel = shouldReject
                 ? "Reject"
                 : shouldDirect
                     ? decision.FormatTcpLabel()
-                    : (session?.ProtocolDisplayOverride ?? proxy!.ProtocolDisplay);
+                    : ruleTarget is not null
+                        ? (ruleTarget.ProtocolDisplayOverride ?? effectiveProxy!.ProtocolDisplay)
+                        : (session?.ProtocolDisplayOverride ?? effectiveProxy!.ProtocolDisplay);
 
             record = new ConnectionRecord
             {
@@ -208,13 +238,18 @@ public sealed class LocalProxyBridge : IDisposable
 
             var sw = Stopwatch.StartNew();
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            int candidateCount = session?.DialCandidates?.Count ?? 1;
-            int failoverSec = Math.Max(1, (int)Math.Ceiling((session?.FailoverTimeout ?? TimeSpan.FromSeconds(5)).TotalSeconds));
+            IReadOnlyList<ProxyDialCandidate>? activeCandidates = ruleTarget is not null
+                ? ruleTarget.DialCandidates
+                : session?.DialCandidates;
+            ProxyFailoverState activeFailoverState = ruleTarget?.FailoverState ?? session?.FailoverState ?? new ProxyFailoverState();
+            TimeSpan activeFailoverTimeout = ruleTarget?.FailoverTimeout ?? session?.FailoverTimeout ?? TimeSpan.FromSeconds(5);
+            int candidateCount = activeCandidates?.Count ?? 1;
+            int failoverSec = Math.Max(1, (int)Math.Ceiling(activeFailoverTimeout.TotalSeconds));
             int budgetSec = Math.Clamp(candidateCount * failoverSec + 10, 15, 90);
             connectCts.CancelAfter(TimeSpan.FromSeconds(budgetSec));
 
-            bool bypassGlobalTun = session?.BypassGlobalTun ?? true;
-            bool directBypassGlobalTun = session?.DirectBypassGlobalTun ?? bypassGlobalTun;
+            bool bypassGlobalTun = ruleTarget?.BypassGlobalTun ?? session?.BypassGlobalTun ?? true;
+            bool directBypassGlobalTun = session?.DirectBypassGlobalTun ?? session?.BypassGlobalTun ?? true;
             string? preferredOutbound = session?.PreferredOutboundInterface;
 
             if (shouldDirect)
@@ -228,23 +263,23 @@ public sealed class LocalProxyBridge : IDisposable
                     connectCts.Token);
                 upstreamStream = upstreamClient.GetStream();
             }
-            else if (session?.DialCandidates is { Count: > 0 } dialCandidates)
+            else if (activeCandidates is { Count: > 0 } dialCandidates)
             {
                 var (dialClient, dialStream, usedCandidate, failedOver) = await ProxyTunnelConnector.ConnectWithFailoverAsync(
                     dialCandidates,
-                    session.FailoverState,
-                    session.FailoverTimeout,
+                    activeFailoverState,
+                    activeFailoverTimeout,
                     nat.TargetHost,
                     nat.TargetPort,
                     nat.TargetIp,
                     preferredOutbound,
-                    session.OnProxyFailover,
+                    session?.OnProxyFailover,
                     connectCts.Token);
                 upstreamClient = dialClient;
                 upstreamStream = dialStream;
                 string nextProxyName = failedOver
                     ? $"{usedCandidate.DisplayName} (Failover)"
-                    : usedCandidate.DisplayName;
+                    : (ruleTarget is not null ? $"{usedCandidate.DisplayName} (Rule)" : usedCandidate.DisplayName);
                 string nextProtocol = !string.IsNullOrEmpty(usedCandidate.ProtocolDisplayOverride)
                     ? usedCandidate.ProtocolDisplayOverride
                     : usedCandidate.Hops[^1].ProtocolDisplay;
@@ -253,18 +288,18 @@ public sealed class LocalProxyBridge : IDisposable
             else
             {
                 upstreamClient = await OutboundSocketConnector.ConnectAsync(
-                    proxy!.Host,
-                    proxy.Port,
+                    effectiveProxy!.Host,
+                    effectiveProxy.Port,
                     null,
                     bypassGlobalTun,
                     preferredOutbound,
                     connectCts.Token);
                 NetworkStream baseStream = upstreamClient.GetStream();
-                if (proxy.Protocol == ProxyProtocol.Socks5)
+                if (effectiveProxy.Protocol == ProxyProtocol.Socks5)
                 {
                     await Socks5TunnelClient.ConnectAsync(
                         baseStream,
-                        proxy,
+                        effectiveProxy,
                         nat.TargetHost,
                         nat.TargetPort,
                         nat.TargetIp,
@@ -275,7 +310,7 @@ public sealed class LocalProxyBridge : IDisposable
                 {
                     upstreamStream = await HttpConnectTunnelClient.ConnectAsync(
                         baseStream,
-                        proxy,
+                        effectiveProxy,
                         nat.TargetHost,
                         nat.TargetPort,
                         connectCts.Token);

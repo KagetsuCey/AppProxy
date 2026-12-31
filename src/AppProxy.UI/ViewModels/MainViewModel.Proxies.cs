@@ -243,6 +243,7 @@ public partial class MainViewModel
     {
         UpdateProxyPageSubtitle();
         RefreshXrayDownloadProxyChoices();
+        SyncRoutingRuleProxyNames();
     }
 
     partial void OnAreAllVisibleProxiesSelectedChanged(bool value)
@@ -458,6 +459,7 @@ public partial class MainViewModel
         }
 
         RefreshXrayDownloadProxyChoices();
+        SyncRoutingRuleProxyNames();
     }
 
     public void RefreshXrayDownloadProxyChoices()
@@ -1679,6 +1681,14 @@ public partial class MainViewModel
             {
                 SharedProxyNodeId = Guid.Empty;
             }
+            foreach (RoutingRule rule in RoutingRules)
+            {
+                if (rule.TargetProxyId == proxy.Id)
+                {
+                    rule.TargetProxyId = null;
+                    rule.TargetProxyName = string.Empty;
+                }
+            }
         }
         finally
         {
@@ -1916,6 +1926,15 @@ public partial class MainViewModel
         if (SharedProxyNodeId != Guid.Empty && !validIds.Contains(SharedProxyNodeId))
         {
             SharedProxyNodeId = Guid.Empty;
+        }
+
+        foreach (RoutingRule rule in RoutingRules)
+        {
+            if (rule.TargetProxyId is Guid tid && !validIds.Contains(tid))
+            {
+                rule.TargetProxyId = null;
+                rule.TargetProxyName = string.Empty;
+            }
         }
 
         return clearedAppBindings;

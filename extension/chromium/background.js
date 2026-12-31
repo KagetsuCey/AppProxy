@@ -640,6 +640,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           pattern: msg.pattern,
           ruleType: msg.ruleType || null,
           action: msg.action,
+          targetProxyId: msg.targetProxyId || null,
           host: msg.host || msg.pattern,
           routeKey: "default"
         });

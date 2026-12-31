@@ -45,7 +45,9 @@ const I18N = {
     siteProxy: "代理",
     siteReject: "阻断",
     siteReset: "清除规则",
-    siteDecision: (a, r) => a === "Reject" ? "阻断" : (a === "Direct" ? (r === "CN" ? "直连(CN)" : r === "Rule" ? "直连(规则)" : r === "LAN" ? "直连(LAN)" : "直连") : (r === "Rule" ? "代理(规则)" : "代理")),
+    siteProxyLabel: "指定节点",
+    siteProxyDefault: "默认节点（跟随全局）",
+    siteDecision: (a, r, tp) => a === "Reject" ? "阻断" : (a === "Direct" ? (r === "CN" ? "直连(CN)" : r === "Rule" ? "直连(规则)" : r === "LAN" ? "直连(LAN)" : "直连") : (tp ? `代理 → ${tp}` : (r === "Rule" ? "代理(规则)" : "代理"))),
     statsLine: (st) => `活跃 ${st.activeConnections} · 代理 ${st.proxyCount} · 直连 ${st.directCount} · 阻断 ${st.rejectedCount}`,
     needXray: "需 Xray",
     exitFailed: "出口检测失败",
@@ -98,7 +100,9 @@ const I18N = {
     siteProxy: "Proxy",
     siteReject: "Reject",
     siteReset: "Clear",
-    siteDecision: (a, r) => a === "Reject" ? "Reject" : (a === "Direct" ? (r === "CN" ? "Direct (CN)" : r === "Rule" ? "Direct (Rule)" : r === "LAN" ? "Direct (LAN)" : "Direct") : (r === "Rule" ? "Proxy (Rule)" : "Proxy")),
+    siteProxyLabel: "Node",
+    siteProxyDefault: "Default (Follow Global)",
+    siteDecision: (a, r, tp) => a === "Reject" ? "Reject" : (a === "Direct" ? (r === "CN" ? "Direct (CN)" : r === "Rule" ? "Direct (Rule)" : r === "LAN" ? "Direct (LAN)" : "Direct") : (tp ? `Proxy → ${tp}` : (r === "Rule" ? "Proxy (Rule)" : "Proxy"))),
     statsLine: (st) => `Active ${st.activeConnections} · Proxy ${st.proxyCount} · Direct ${st.directCount} · Reject ${st.rejectedCount}`,
     needXray: "Needs Xray",
     exitFailed: "Exit check failed",
@@ -178,6 +182,7 @@ function applyStaticLabels() {
   $("siteProxyBtn").textContent = s.siteProxy;
   $("siteRejectBtn").textContent = s.siteReject;
   $("siteClearBtn").textContent = s.siteReset;
+  $("lblSiteProxy").textContent = s.siteProxyLabel;
 }
 
 async function getActiveTabHost() {
@@ -211,7 +216,7 @@ function renderSiteRuleCard() {
     : formatPattern(ev.suggestedType, ev.suggestedPattern);
 
   const badge = $("siteDecisionBadge");
-  badge.textContent = s.siteDecision(ev.action, ev.reason);
+  badge.textContent = s.siteDecision(ev.action, ev.reason, ev.targetProxyName || ev.matchedRule?.targetProxyName || "");
   badge.className = `badge${ev.action === "Reject" ? " err" : (ev.action === "Direct" ? " ok" : "")}`;
 
   const matchedAction = ev.matchedRule?.action || "";
@@ -219,6 +224,23 @@ function renderSiteRuleCard() {
   $("siteProxyBtn").classList.toggle("active", matchedAction === "Proxy");
   $("siteRejectBtn").classList.toggle("active", matchedAction === "Reject");
   $("siteClearBtn").classList.toggle("hidden", !ev.matchedRule);
+
+  const sel = $("siteProxySelect");
+  const proxies = state.hostState?.proxies || [];
+  const selectedId = ev.matchedRule?.action === "Proxy" ? (ev.matchedRule?.targetProxyId || "") : "";
+  sel.textContent = "";
+  const defOpt = document.createElement("option");
+  defOpt.value = "";
+  defOpt.textContent = s.siteProxyDefault;
+  sel.appendChild(defOpt);
+  for (const p of proxies) {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = `${p.name || p.endpoint} (${p.protocol})`;
+    sel.appendChild(opt);
+  }
+  sel.value = selectedId;
+  if (sel.value !== selectedId) sel.value = "";
 }
 
 async function refreshActiveSiteEvaluation() {
@@ -237,16 +259,25 @@ async function refreshActiveSiteEvaluation() {
   }
 }
 
-async function applySiteRule(action) {
+async function applySiteRule(action, targetProxyId = null) {
   if (!state.siteEval) return;
   const pattern = state.siteEval.matchedRule?.pattern || state.siteEval.suggestedPattern;
   const ruleType = state.siteEval.matchedRule?.type || state.siteEval.suggestedType;
-  const res = await sendMsg({ cmd: "setSiteRule", pattern, ruleType, action, host: state.activeHost, routeKey: state.activeScope });
+  const res = await sendMsg({
+    cmd: "setSiteRule",
+    pattern,
+    ruleType,
+    action,
+    targetProxyId: action === "Proxy" ? (targetProxyId || null) : null,
+    host: state.activeHost,
+    routeKey: state.activeScope
+  });
   if (res.ok && res.data?.evaluation) {
     state.siteEval = res.data.evaluation;
     renderSiteRuleCard();
   } else if (!res.ok) {
     $("footerMeta").textContent = res.error || "Rule update failed";
+    renderSiteRuleCard();
   }
 }
 
@@ -835,9 +866,10 @@ document.addEventListener("DOMContentLoaded", () => {
       $("footerMeta").textContent = res.error || "Update failed";
     }
   });
-  $("siteDirectBtn").addEventListener("click", () => applySiteRule("Direct"));
-  $("siteProxyBtn").addEventListener("click", () => applySiteRule("Proxy"));
-  $("siteRejectBtn").addEventListener("click", () => applySiteRule("Reject"));
+  $("siteDirectBtn").addEventListener("click", () => applySiteRule("Direct", null));
+  $("siteProxyBtn").addEventListener("click", () => applySiteRule("Proxy", $("siteProxySelect").value || null));
+  $("siteRejectBtn").addEventListener("click", () => applySiteRule("Reject", null));
+  $("siteProxySelect").addEventListener("change", (e) => applySiteRule("Proxy", e.target.value || null));
   $("siteClearBtn").addEventListener("click", async () => {
     if (!state.siteEval?.matchedRule) return;
     const res = await sendMsg({

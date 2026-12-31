@@ -299,6 +299,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
     }
 
+    internal static bool ShouldAutoSyncNativeMessagingRegistration(string? entryAssemblyName = null) =>
+        string.Equals(
+            entryAssemblyName ?? Assembly.GetEntryAssembly()?.GetName().Name,
+            "AppProxy.UI",
+            StringComparison.OrdinalIgnoreCase);
+
     internal MainViewModel(ConfigService configService, bool startBridgeDiscovery = false)
     {
         _configService = configService;
@@ -399,7 +405,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _uiFlushTimer.Start();
         RefreshLocalizedStrings(refreshXrayAsync: false);
         RefreshCnRulesStatus();
-        if (startBridgeDiscovery)
+        if (startBridgeDiscovery && ShouldAutoSyncNativeMessagingRegistration())
         {
             try
             {

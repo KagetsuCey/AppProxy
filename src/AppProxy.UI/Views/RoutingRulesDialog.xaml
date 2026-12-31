@@ -43,11 +43,13 @@
 
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150" />
-                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="136" />
+                            <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="120" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="180" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="{DynamicResource Str_DlgRules_Type}" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,3" />
@@ -59,7 +61,11 @@
                         </StackPanel>
                         <StackPanel Grid.Column="4">
                             <TextBlock Text="{DynamicResource Str_DlgRules_Action}" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,3" />
-                            <ComboBox x:Name="RuleActionCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Value" />
+                            <ComboBox x:Name="RuleActionCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Value" SelectionChanged="OnRuleActionSelectionChanged" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="6">
+                            <TextBlock Text="{DynamicResource Str_DlgRules_TargetProxy}" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,3" />
+                            <ComboBox x:Name="TargetProxyCombo" DisplayMemberPath="DisplayName" SelectedValuePath="Id" IsEnabled="False" />
                         </StackPanel>
                     </Grid>
 
@@ -269,11 +275,41 @@
                 Background="{DynamicResource StatusBarBackgroundBrush}"
                 BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
-            <ui:Button Content="{DynamicResource Str_DlgRules_CloseBtn}"
-                       Appearance="Primary"
-                       HorizontalAlignment="Right"
-                       Width="96"
-                       Click="OnCloseClick" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="6" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="PresetCombo"
+                          Grid.Column="0"
+                          Width="195"
+                          DisplayMemberPath="DisplayName"
+                          ToolTip="{DynamicResource Str_DlgRules_PresetTip}" />
+                <ui:Button Grid.Column="2"
+                           Content="{DynamicResource Str_DlgRules_ApplyPresetBtn}"
+                           Appearance="Secondary"
+                           Click="OnApplyPresetClick" />
+                <ui:Button Grid.Column="4"
+                           Content="{DynamicResource Str_DlgRules_ImportBtn}"
+                           Appearance="Secondary"
+                           Click="OnImportRulesClick" />
+                <ui:Button Grid.Column="6"
+                           Content="{DynamicResource Str_DlgRules_ExportBtn}"
+                           Appearance="Secondary"
+                           Click="OnExportRulesClick" />
+                <ui:Button Grid.Column="8"
+                           Content="{DynamicResource Str_DlgRules_CloseBtn}"
+                           Appearance="Primary"
+                           Width="96"
+                           Click="OnCloseClick" />
+            </Grid>
         </Border>
     </Grid>
 </ui:FluentWindow>

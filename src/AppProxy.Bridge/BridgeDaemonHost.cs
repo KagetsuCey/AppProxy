@@ -117,7 +117,8 @@ internal sealed class BridgeDaemonHost : IDisposable
             prepared.DialCandidates,
             prepared.FailoverUdpProxy,
             prepared.FailoverUdpBypassTun,
-            TimeSpan.FromSeconds(Math.Clamp(proxyProfile?.FailoverTimeoutSeconds ?? 5, 1, 60)));
+            TimeSpan.FromSeconds(Math.Clamp(proxyProfile?.FailoverTimeoutSeconds ?? 5, 1, 60)),
+            prepared.RuleTargets);
         EnsureProfileDirectory(profileDirScope ?? effectiveProfileDir);
 
         var (launchOk, result, existingInstances) = await LaunchAndInjectTargetAsync(
@@ -299,12 +300,46 @@ internal sealed class BridgeDaemonHost : IDisposable
     private bool ShouldEnableUdpProxy(ProxyProfile? proxyProfile, IReadOnlyList<ProxyProfile>? upstreamHops = null) =>
         ShouldEnableUdpForChain(proxyProfile, upstreamHops, _request.EnableUdpProxy, _request.BlockPublicUdp);
 
+    private bool HasEnabledRuleTargetProxy()
+    {
+        if (_request.RoutingRules is null || _request.RuleTargetProxies is null || _request.RuleTargetProxies.Count == 0)
+        {
+            return false;
+        }
+        return _request.RoutingRules.Any(r =>
+            r is not null &&
+            r.Enabled &&
+            r.Action == RoutingAction.Proxy &&
+            r.TargetProxyId is Guid tid &&
+            _request.RuleTargetProxies.ContainsKey(tid));
+    }
+
+    private bool HasAnyRuleTargetUdpSupport()
+    {
+        if (!_request.EnableUdpProxy || _request.BlockPublicUdp || _request.RuleTargetProxies is null)
+        {
+            return false;
+        }
+        foreach (BridgeProxyConfig cfg in _request.RuleTargetProxies.Values)
+        {
+            foreach (var (leaf, upstream) in FlattenBridgeCandidates(cfg))
+            {
+                if (ShouldEnableUdpProxy(leaf, upstream))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private NativeSessionFlags BuildSessionFlags(
         ProxyProfile? proxyProfile,
         bool activeTunDetected,
         IReadOnlyList<ProxyProfile>? upstreamHops = null)
     {
-        bool bypassDirectThroughBridge = proxyProfile is null && _effectiveBypassTun && activeTunDetected;
+        bool hasRuleTargets = HasEnabledRuleTargetProxy();
+        bool bypassDirectThroughBridge = proxyProfile is null && ((_effectiveBypassTun && activeTunDetected) || hasRuleTargets);
         NativeSessionFlags flags = NativeSessionFlags.None;
         if (proxyProfile is null && !bypassDirectThroughBridge) flags |= NativeSessionFlags.DirectMode;
         if (_request.RemoteDns) flags |= NativeSessionFlags.RemoteDns;
@@ -312,7 +347,7 @@ internal sealed class BridgeDaemonHost : IDisposable
         if (_request.InjectChildren) flags |= NativeSessionFlags.InjectChildren;
         if (_request.IgnoreSystemProxy) flags |= NativeSessionFlags.IgnoreSystemProxy;
         if (_request.BlockPublicUdp) flags |= NativeSessionFlags.BlockPublicUdp;
-        if (ShouldEnableUdpProxy(proxyProfile, upstreamHops)) flags |= NativeSessionFlags.UdpProxy;
+        if (ShouldEnableUdpProxy(proxyProfile, upstreamHops) || HasAnyRuleTargetUdpSupport()) flags |= NativeSessionFlags.UdpProxy;
         return flags;
     }
 
@@ -325,7 +360,8 @@ internal sealed class BridgeDaemonHost : IDisposable
         bool PrimaryBypassTun,
         ProxyProfile? FailoverUdpProxy,
         bool FailoverUdpBypassTun,
-        string? ProtocolDisplayOverride);
+        string? ProtocolDisplayOverride,
+        Dictionary<Guid, RuleTargetSession> RuleTargets);
 
     private static List<(ProxyProfile Leaf, List<ProxyProfile> UpstreamHops)> FlattenBridgeCandidates(BridgeProxyConfig? root)
     {
@@ -354,21 +390,42 @@ internal sealed class BridgeDaemonHost : IDisposable
         BridgeProxyConfig? proxyConfig,
         CancellationToken ct)
     {
-        if (proxyConfig is null)
+        var ruleTargets = new Dictionary<Guid, RuleTargetSession>();
+        var flattenedRuleTargets = new Dictionary<Guid, List<(ProxyProfile Leaf, List<ProxyProfile> UpstreamHops)>>();
+        if (_request.RuleTargetProxies is { Count: > 0 } && _request.RoutingRules is { Count: > 0 })
         {
-            return new PreparedTransport(true, null, null, [], null, _effectiveBypassTun, null, false, null);
+            foreach (RoutingRule rule in _request.RoutingRules)
+            {
+                if (rule is null || !rule.Enabled || rule.Action != RoutingAction.Proxy || rule.TargetProxyId is not Guid tid)
+                {
+                    continue;
+                }
+                if (flattenedRuleTargets.ContainsKey(tid)) continue;
+                if (_request.RuleTargetProxies.TryGetValue(tid, out BridgeProxyConfig? rtCfg) && rtCfg is not null)
+                {
+                    List<(ProxyProfile Leaf, List<ProxyProfile> UpstreamHops)> rtFlat = FlattenBridgeCandidates(rtCfg);
+                    if (rtFlat.Count > 0)
+                    {
+                        flattenedRuleTargets[tid] = rtFlat;
+                    }
+                }
+            }
         }
 
-        List<(ProxyProfile Leaf, List<ProxyProfile> UpstreamHops)> flattened = FlattenBridgeCandidates(proxyConfig);
-        if (flattened.Count == 0)
+        List<(ProxyProfile Leaf, List<ProxyProfile> UpstreamHops)> flattened = proxyConfig is not null
+            ? FlattenBridgeCandidates(proxyConfig)
+            : [];
+        if (flattened.Count == 0 && flattenedRuleTargets.Count == 0)
         {
-            return new PreparedTransport(true, null, null, [], null, _effectiveBypassTun, null, false, null);
+            return new PreparedTransport(true, null, null, [], null, _effectiveBypassTun, null, false, null, ruleTargets);
         }
 
         var xrayLeaves = new List<ProxyProfile>();
+        var xrayLeafIds = new HashSet<Guid>();
         var xrayChains = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
         var skippedBackupIds = new HashSet<Guid>();
-        bool primaryNeedsXray = ProxyChainResolver.RequiresXrayCore(flattened[0].Leaf, flattened[0].UpstreamHops);
+        var skippedRuleTargetIds = new HashSet<Guid>();
+        bool primaryNeedsXray = flattened.Count > 0 && ProxyChainResolver.RequiresXrayCore(flattened[0].Leaf, flattened[0].UpstreamHops);
         string? trustedXrayPath = _request.XrayCorePath;
         if (string.IsNullOrWhiteSpace(trustedXrayPath))
         {
@@ -403,10 +460,56 @@ internal sealed class BridgeDaemonHost : IDisposable
                 }
             }
 
-            xrayLeaves.Add(leaf);
+            if (xrayLeafIds.Add(leaf.Id))
+            {
+                xrayLeaves.Add(leaf);
+            }
             if (upstream.Count > 0)
             {
                 xrayChains[leaf.Id] = upstream;
+            }
+        }
+
+        foreach (var (tid, rtFlat) in flattenedRuleTargets)
+        {
+            for (int i = 0; i < rtFlat.Count; i++)
+            {
+                var (leaf, upstream) = rtFlat[i];
+                if (!ProxyChainResolver.RequiresXrayCore(leaf, upstream)) continue;
+
+                bool invalid = resolvedXrayExe is null ||
+                               !leaf.ValidateXraySettings(out _) ||
+                               upstream.Any(h => h.RequiresXrayCore && !h.ValidateXraySettings(out _));
+                if (invalid)
+                {
+                    if (i == 0)
+                    {
+                        skippedRuleTargetIds.Add(tid);
+                        RecordAndBroadcastEvent(new ProcessEventRecord
+                        {
+                            Timestamp = DateTime.Now,
+                            BridgePid = _bridgePid,
+                            SessionId = SessionId,
+                            Pid = _targetPid,
+                            ParentPid = _bridgePid,
+                            ProcessName = Path.GetFileName(_request.ExePath),
+                            EventType = "Warning",
+                            Message = $"Skipped rule target node \"{leaf.Name}\" (missing Xray-core or invalid settings)."
+                        });
+                        break;
+                    }
+                    skippedBackupIds.Add(leaf.Id);
+                    continue;
+                }
+
+                if (xrayLeafIds.Add(leaf.Id))
+                {
+                    xrayLeaves.Add(leaf);
+                }
+                if (upstream.Count > 0)
+                {
+                    xrayChains[leaf.Id] = upstream;
+                }
             }
         }
 
@@ -424,10 +527,14 @@ internal sealed class BridgeDaemonHost : IDisposable
                     AppLocalization.T(
                         $"该应用绑定了 {protoName} 节点，但尚未配置 Xray-core 内核。请先在「系统设置 → Xray-core 托管内核」中指定 xray.exe 路径或一键下载。",
                         $"This app uses a {protoName} node, but Xray-core is not configured. Configure or download xray.exe in Settings → Xray-core."),
-                    null, [], null, false, null, false, null);
+                    null, [], null, false, null, false, null, ruleTargets);
             }
 
-            bool enableUdp = flattened.Any(f => !skippedBackupIds.Contains(f.Leaf.Id) && ShouldEnableUdpProxy(f.Leaf, f.UpstreamHops));
+            bool enableUdp = flattened.Any(f => !skippedBackupIds.Contains(f.Leaf.Id) && ShouldEnableUdpProxy(f.Leaf, f.UpstreamHops)) ||
+                             flattenedRuleTargets
+                                 .Where(kv => !skippedRuleTargetIds.Contains(kv.Key))
+                                 .SelectMany(kv => kv.Value)
+                                 .Any(f => !skippedBackupIds.Contains(f.Leaf.Id) && ShouldEnableUdpProxy(f.Leaf, f.UpstreamHops));
             try
             {
                 newSidecar = await XraySidecarSession.StartBatchAsync(
@@ -441,10 +548,17 @@ internal sealed class BridgeDaemonHost : IDisposable
             }
             catch (Exception ex) when (!primaryNeedsXray && xrayLeaves.Count > 0)
             {
-                // Keep healthy native primary running when only an Xray backup fails to start.
+                // Keep healthy native primary running when only Xray backups or rule targets fail to start.
                 foreach (ProxyProfile skipped in xrayLeaves)
                 {
                     skippedBackupIds.Add(skipped.Id);
+                }
+                foreach (var (tid, rtFlat) in flattenedRuleTargets)
+                {
+                    if (ProxyChainResolver.RequiresXrayCore(rtFlat[0].Leaf, rtFlat[0].UpstreamHops))
+                    {
+                        skippedRuleTargetIds.Add(tid);
+                    }
                 }
                 RecordAndBroadcastEvent(new ProcessEventRecord
                 {
@@ -455,7 +569,7 @@ internal sealed class BridgeDaemonHost : IDisposable
                     ParentPid = _bridgePid,
                     ProcessName = Path.GetFileName(_request.ExePath),
                     EventType = "Warning",
-                    Message = $"Skipped Xray failover backup(s): {ex.Message}"
+                    Message = $"Skipped Xray failover/rule target node(s): {ex.Message}"
                 });
             }
             catch (Exception ex)
@@ -463,7 +577,7 @@ internal sealed class BridgeDaemonHost : IDisposable
                 return new PreparedTransport(
                     false,
                     AppLocalization.T($"启动 Xray-core 托管内核失败: {ex.Message}", $"Failed to start Xray-core: {ex.Message}"),
-                    null, [], null, false, null, false, null);
+                    null, [], null, false, null, false, null, ruleTargets);
             }
 
             if (newSidecar is not null)
@@ -532,6 +646,76 @@ internal sealed class BridgeDaemonHost : IDisposable
             }
         }
 
+        foreach (var (tid, rtFlat) in flattenedRuleTargets)
+        {
+            if (skippedRuleTargetIds.Contains(tid)) continue;
+            var rtCandidates = new List<ProxyDialCandidate>(rtFlat.Count);
+            ProxyProfile? rtPrimary = null;
+            bool rtBypassTun = _effectiveBypassTun;
+            string? rtProtoOverride = null;
+            ProxyProfile? rtFailoverUdp = null;
+            bool rtFailoverUdpBypass = false;
+
+            for (int i = 0; i < rtFlat.Count; i++)
+            {
+                var (leaf, upstream) = rtFlat[i];
+                if (i > 0 && skippedBackupIds.Contains(leaf.Id)) continue;
+                bool needsXray = ProxyChainResolver.RequiresXrayCore(leaf, upstream);
+                if (needsXray && newSidecar is null)
+                {
+                    if (i == 0) break;
+                    continue;
+                }
+
+                ProxyProfile hopTransport;
+                IReadOnlyList<ProxyProfile> hops;
+                bool hopBypassTun;
+                string? hopProtoOverride = null;
+                if (needsXray)
+                {
+                    hopTransport = newSidecar!.GetLocalSocksProfile(leaf.Id) ?? newSidecar.PrimaryLocalSocksProfile;
+                    hops = [hopTransport];
+                    hopBypassTun = false;
+                    hopProtoOverride = leaf.HasSecurityBadge
+                        ? $"{leaf.ProtocolDisplay} ({leaf.SecurityBadgeText})"
+                        : leaf.ProtocolDisplay;
+                }
+                else
+                {
+                    hopTransport = leaf;
+                    hops = upstream.Count > 0 ? [.. upstream, leaf] : [leaf];
+                    hopBypassTun = _effectiveBypassTun;
+                }
+
+                rtCandidates.Add(new ProxyDialCandidate(leaf.Name, hops, hopBypassTun, hopProtoOverride));
+                if (i == 0)
+                {
+                    rtPrimary = hopTransport;
+                    rtBypassTun = hopBypassTun;
+                    rtProtoOverride = hopProtoOverride;
+                }
+                else if (rtFailoverUdp is null && ShouldEnableUdpProxy(leaf, upstream) && hopTransport.Protocol == ProxyProtocol.Socks5)
+                {
+                    rtFailoverUdp = hopTransport;
+                    rtFailoverUdpBypass = hopBypassTun;
+                }
+            }
+
+            if (rtPrimary is not null)
+            {
+                ruleTargets[tid] = new RuleTargetSession
+                {
+                    PrimaryProxy = rtPrimary,
+                    BypassGlobalTun = rtBypassTun,
+                    ProtocolDisplayOverride = rtProtoOverride,
+                    DialCandidates = rtCandidates,
+                    FailoverTimeout = TimeSpan.FromSeconds(Math.Clamp(rtFlat[0].Leaf.FailoverTimeoutSeconds, 1, 60)),
+                    FailoverUdpProxy = rtFailoverUdp,
+                    FailoverUdpBypassGlobalTun = rtFailoverUdpBypass
+                };
+            }
+        }
+
         return new PreparedTransport(
             true,
             null,
@@ -541,7 +725,8 @@ internal sealed class BridgeDaemonHost : IDisposable
             primaryBypassTun,
             failoverUdpProxy,
             failoverUdpBypassTun,
-            protocolDisplayOverride);
+            protocolDisplayOverride,
+            ruleTargets);
     }
 
     private void RegisterBridgeSession(
@@ -551,7 +736,8 @@ internal sealed class BridgeDaemonHost : IDisposable
         IReadOnlyList<ProxyDialCandidate>? dialCandidates = null,
         ProxyProfile? failoverUdpProxy = null,
         bool failoverUdpBypassTun = false,
-        TimeSpan? failoverTimeout = null)
+        TimeSpan? failoverTimeout = null,
+        IReadOnlyDictionary<Guid, RuleTargetSession>? ruleTargets = null)
     {
         string sessionProcessLabel = !string.IsNullOrWhiteSpace(_request.AccountName)
             ? $"{Path.GetFileName(_request.ExePath)} [{_request.AccountName}]"
@@ -579,6 +765,7 @@ internal sealed class BridgeDaemonHost : IDisposable
             FailoverTimeout = failoverTimeout ?? TimeSpan.FromSeconds(5),
             FailoverUdpProxy = failoverUdpProxy,
             FailoverUdpBypassGlobalTun = failoverUdpBypassTun,
+            RuleTargets = ruleTargets,
             OnProxyFailover = (from, to, err) => RecordAndBroadcastEvent(new ProcessEventRecord
             {
                 Timestamp = DateTime.Now,
@@ -697,7 +884,8 @@ internal sealed class BridgeDaemonHost : IDisposable
                 prepared.DialCandidates,
                 prepared.FailoverUdpProxy,
                 prepared.FailoverUdpBypassTun,
-                TimeSpan.FromSeconds(Math.Clamp(newProfile?.FailoverTimeoutSeconds ?? 5, 1, 60)));
+                TimeSpan.FromSeconds(Math.Clamp(newProfile?.FailoverTimeoutSeconds ?? 5, 1, 60)),
+                prepared.RuleTargets);
 
             _shm.RegisterSession(SessionId, newFlags);
 

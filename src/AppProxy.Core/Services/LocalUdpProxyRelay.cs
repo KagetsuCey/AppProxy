@@ -25,8 +25,8 @@ public sealed class LocalUdpProxyRelay : IDisposable
     private readonly Socket? _socketV6;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _backgroundLoops;
-    private readonly ConcurrentDictionary<(byte IpFamily, ushort LocalPort, bool IsDirect), UdpFlowEntry> _flows = new();
-    private readonly Dictionary<(byte IpFamily, ushort LocalPort, bool IsDirect), FlowGate> _flowGates = new();
+    private readonly ConcurrentDictionary<(byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId), UdpFlowEntry> _flows = new();
+    private readonly Dictionary<(byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId), FlowGate> _flowGates = new();
     private readonly HashSet<Task> _activeReceiveLoops = new();
     private readonly SemaphoreSlim _pendingOpenSlots = new(32, 32);
     private readonly object _flowLock = new();
@@ -144,7 +144,8 @@ public sealed class LocalUdpProxyRelay : IDisposable
         NatLookupResult Nat,
         SessionContext Session,
         RouteDecision Decision,
-        bool IsDirect);
+        bool IsDirect,
+        Guid RuleProxyId);
 
     private bool TryResolveRoute(
         byte ipFamily,
@@ -160,7 +161,12 @@ public sealed class LocalUdpProxyRelay : IDisposable
 
         bool isFakeIp = nat.TargetType == NativeTargetAddrType.FakeIp;
         RouteDecision decision = session.Router is not null
-            ? session.Router.Evaluate(nat.TargetHost, nat.TargetIp, isFakeIp, hasProxy: session.Proxy is not null)
+            ? session.Router.Evaluate(
+                nat.TargetHost,
+                nat.TargetIp,
+                isFakeIp,
+                hasProxy: session.Proxy is not null,
+                hasRuleTargetProxy: id => session.RuleTargets is not null && session.RuleTargets.ContainsKey(id))
             : (session.BypassLan && !isFakeIp && nat.TargetIp is not null && LocalProxyBridge.IsLanOrLoopback(nat.TargetIp)
                 ? new RouteDecision(RoutingAction.Direct, "LAN")
                 : new RouteDecision(RoutingAction.Proxy, "Proxy"));
@@ -168,11 +174,20 @@ public sealed class LocalUdpProxyRelay : IDisposable
         if (decision.Action == RoutingAction.Reject) return false;
 
         bool isDirect;
+        Guid ruleProxyId = Guid.Empty;
         if (decision.Action == RoutingAction.Direct)
         {
             // Preserve legacy behavior: LAN bypass skips the relay unless matched by a custom rule.
             if (decision.Reason == "LAN") return false;
             isDirect = true;
+        }
+        else if (decision.TargetProxyId is Guid rpid &&
+                 session.RuleTargets is not null &&
+                 session.RuleTargets.TryGetValue(rpid, out RuleTargetSession? rt))
+        {
+            if (rt.PrimaryProxy.Protocol != ProxyProtocol.Socks5) return false;
+            ruleProxyId = rpid;
+            isDirect = false;
         }
         else
         {
@@ -180,7 +195,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
             isDirect = false;
         }
 
-        route = new ResolvedUdpRoute(nat, session, decision, isDirect);
+        route = new ResolvedUdpRoute(nat, session, decision, isDirect, ruleProxyId);
         return true;
     }
 
@@ -193,7 +208,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
             return;
         }
 
-        var key = (ipFamily, localPort, route.IsDirect);
+        var key = (ipFamily, localPort, route.IsDirect, route.RuleProxyId);
         if (_flows.TryGetValue(key, out UdpFlowEntry? fastEntry) && fastEntry.IsAlive)
         {
             FlowGate gate = RentGate(key);
@@ -231,7 +246,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         try
         {
             if (ct.IsCancellationRequested) return;
-            var key = (ipFamily, (ushort)client.Port, route.IsDirect);
+            var key = (ipFamily, (ushort)client.Port, route.IsDirect, route.RuleProxyId);
             await ForwardWithGateAsync(socket, key, client, route, payload, allowOpen: true, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -248,7 +263,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task ForwardWithGateAsync(
-        Socket socket, (byte IpFamily, ushort LocalPort, bool IsDirect) key, IPEndPoint client,
+        Socket socket, (byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key, IPEndPoint client,
         ResolvedUdpRoute route, ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
     {
         FlowGate gate = RentGate(key);
@@ -271,7 +286,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task<bool> ForwardUnderHeldGateAsync(
-        Socket socket, (byte IpFamily, ushort LocalPort, bool IsDirect) key, IPEndPoint client,
+        Socket socket, (byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key, IPEndPoint client,
         ResolvedUdpRoute route, ReadOnlyMemory<byte> payload, bool allowOpen, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -318,19 +333,26 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task<UdpFlowEntry?> OpenFlowAsync(
-        (byte IpFamily, ushort LocalPort, bool IsDirect) key, Socket socket, IPEndPoint client, NatLookupResult nat,
+        (byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key, Socket socket, IPEndPoint client, NatLookupResult nat,
         SessionContext session, RouteDecision decision, CancellationToken ct)
     {
+        RuleTargetSession? ruleTarget = key.RuleProxyId != Guid.Empty &&
+                                        session.RuleTargets is not null &&
+                                        session.RuleTargets.TryGetValue(key.RuleProxyId, out RuleTargetSession? rt)
+            ? rt
+            : null;
         string targetDisplay = IPAddress.TryParse(nat.TargetHost, out IPAddress? ip) &&
             ip.AddressFamily == AddressFamily.InterNetworkV6
             ? $"[{nat.TargetHost}]:{nat.TargetPort}"
             : $"{nat.TargetHost}:{nat.TargetPort}";
         string proxyName = key.IsDirect
             ? decision.FormatTcpLabel()
-            : session.Proxy!.Name;
+            : ruleTarget is not null
+                ? $"{ruleTarget.PrimaryProxy.Name} (Rule)"
+                : session.Proxy!.Name;
         string protocolLabel = key.IsDirect
             ? decision.FormatUdpLabel()
-            : decision.FormatUdpLabel(session.ProtocolDisplayOverride);
+            : decision.FormatUdpLabel(ruleTarget?.ProtocolDisplayOverride ?? session.ProtocolDisplayOverride);
 
         var record = new ConnectionRecord
         {
@@ -355,7 +377,13 @@ public sealed class LocalUdpProxyRelay : IDisposable
         {
             _onCreated(record);
             var sw = Stopwatch.StartNew();
-            int udpFailoverSec = Math.Max(1, (int)Math.Ceiling(session.FailoverTimeout.TotalSeconds));
+            TimeSpan activeFailoverTimeout = ruleTarget?.FailoverTimeout ?? session.FailoverTimeout;
+            ProxyFailoverState activeFailoverState = ruleTarget?.FailoverState ?? session.FailoverState;
+            ProxyProfile? activePrimary = ruleTarget?.PrimaryProxy ?? session.Proxy;
+            bool activeBypass = ruleTarget?.BypassGlobalTun ?? session.BypassGlobalTun;
+            ProxyProfile? activeBackup = ruleTarget is not null ? ruleTarget.FailoverUdpProxy : session.FailoverUdpProxy;
+            bool activeBackupBypass = ruleTarget is not null ? ruleTarget.FailoverUdpBypassGlobalTun : session.FailoverUdpBypassGlobalTun;
+            int udpFailoverSec = Math.Max(1, (int)Math.Ceiling(activeFailoverTimeout.TotalSeconds));
             if (key.IsDirect)
             {
                 using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -370,15 +398,15 @@ public sealed class LocalUdpProxyRelay : IDisposable
             }
             else
             {
-                bool hasBackup = session.FailoverUdpProxy is { Protocol: ProxyProtocol.Socks5 };
-                bool primaryInCooldown = hasBackup && session.FailoverState.IsPrimaryInCooldown;
+                bool hasBackup = activeBackup is { Protocol: ProxyProtocol.Socks5 };
+                bool primaryInCooldown = hasBackup && activeFailoverState.IsPrimaryInCooldown;
 
-                ProxyProfile firstProxy = primaryInCooldown ? session.FailoverUdpProxy! : session.Proxy!;
-                bool firstBypass = primaryInCooldown ? session.FailoverUdpBypassGlobalTun : session.BypassGlobalTun;
+                ProxyProfile firstProxy = primaryInCooldown ? activeBackup! : activePrimary!;
+                bool firstBypass = primaryInCooldown ? activeBackupBypass : activeBypass;
                 ProxyProfile? secondProxy = hasBackup
-                    ? (primaryInCooldown ? session.Proxy! : session.FailoverUdpProxy!)
+                    ? (primaryInCooldown ? activePrimary! : activeBackup!)
                     : null;
-                bool secondBypass = primaryInCooldown ? session.BypassGlobalTun : session.FailoverUdpBypassGlobalTun;
+                bool secondBypass = primaryInCooldown ? activeBypass : activeBackupBypass;
                 int firstTimeoutSec = hasBackup ? Math.Clamp(udpFailoverSec, 1, 60) : 15;
 
                 try
@@ -390,7 +418,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
                     transport = new Socks5UdpTransport(association);
                     if (!primaryInCooldown)
                     {
-                        session.FailoverState.RecordPrimarySuccess();
+                        activeFailoverState.RecordPrimarySuccess();
                     }
                     else
                     {
@@ -401,7 +429,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
                 {
                     if (!primaryInCooldown)
                     {
-                        session.FailoverState.RecordPrimaryFailure();
+                        activeFailoverState.RecordPrimaryFailure();
                     }
                     session.OnProxyFailover?.Invoke(firstProxy.Name, secondProxy.Name, primaryEx.Message);
                     using var secondCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -411,7 +439,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
                     transport = new Socks5UdpTransport(backupAssoc);
                     if (primaryInCooldown)
                     {
-                        session.FailoverState.RecordPrimarySuccess();
+                        activeFailoverState.RecordPrimarySuccess();
                         record.UpdateRouteDisplay(secondProxy.Name, record.RawProtocol);
                     }
                     else
@@ -424,7 +452,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
             _onUpdated(record);
 
             entry = new UdpFlowEntry(transport, client, nat.SessionId, session, record);
-            ((byte IpFamily, ushort LocalPort, bool IsDirect) Key, UdpFlowEntry Entry)? evicted = null;
+            ((byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) Key, UdpFlowEntry Entry)? evicted = null;
             bool sessionBecameStale = false;
             lock (_flowLock)
             {
@@ -438,7 +466,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
                     if (_flows.Count >= MaxActiveFlows && !_flows.ContainsKey(key))
                     {
                         long oldestTicks = long.MaxValue;
-                        (byte IpFamily, ushort LocalPort, bool IsDirect) oldestKey = default;
+                        (byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) oldestKey = default;
                         UdpFlowEntry? oldestEntry = null;
                         foreach (var kv in _flows)
                         {
@@ -500,7 +528,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
     }
 
     private async Task ReceiveLoopAsync(
-        (byte IpFamily, ushort LocalPort, bool IsDirect) key, UdpFlowEntry entry, Socket socket, CancellationToken ct)
+        (byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key, UdpFlowEntry entry, Socket socket, CancellationToken ct)
     {
         byte[] buffer = ArrayPool<byte>.Shared.Rent(DatagramBufferSize);
         string? error = null;
@@ -564,7 +592,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private FlowGate RentGate((byte IpFamily, ushort LocalPort, bool IsDirect) key)
+    private FlowGate RentGate((byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key)
     {
         lock (_flowLock)
         {
@@ -578,7 +606,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
     }
 
-    private void ReturnGate((byte IpFamily, ushort LocalPort, bool IsDirect) key, FlowGate gate)
+    private void ReturnGate((byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key, FlowGate gate)
     {
         lock (_flowLock)
         {
@@ -590,7 +618,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
         }
     }
 
-    private void CloseFlow((byte IpFamily, ushort LocalPort, bool IsDirect) key, UdpFlowEntry entry, string? error = null)
+    private void CloseFlow((byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) key, UdpFlowEntry entry, string? error = null)
     {
         lock (_flowLock)
         {
@@ -619,7 +647,7 @@ public sealed class LocalUdpProxyRelay : IDisposable
 
     public void CloseFlowsForSession(uint sessionId)
     {
-        var toClose = new List<((byte IpFamily, ushort LocalPort, bool IsDirect) Key, UdpFlowEntry Entry)>();
+        var toClose = new List<((byte IpFamily, ushort LocalPort, bool IsDirect, Guid RuleProxyId) Key, UdpFlowEntry Entry)>();
         foreach (var kv in _flows)
         {
             if (kv.Value.SessionId == sessionId)

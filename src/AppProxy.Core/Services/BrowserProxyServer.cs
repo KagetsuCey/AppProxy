@@ -11,6 +11,13 @@ using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
 
+public sealed record BrowserProxyRuleTarget(
+    ProxyProfile Proxy,
+    IReadOnlyList<ProxyProfile>? UpstreamHops = null,
+    IReadOnlyList<ProxyProfile>? FailoverCandidates = null,
+    int FailoverTimeoutSeconds = 5,
+    IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? UpstreamChainsByProxyId = null);
+
 public sealed record BrowserProxyRoute(
     ProxyProfile? Proxy,
     TrafficRouter Router,
@@ -21,7 +28,8 @@ public sealed record BrowserProxyRoute(
     IReadOnlyList<ProxyProfile>? UpstreamHops = null,
     IReadOnlyList<ProxyProfile>? FailoverCandidates = null,
     int FailoverTimeoutSeconds = 5,
-    IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? UpstreamChainsByProxyId = null);
+    IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? UpstreamChainsByProxyId = null,
+    IReadOnlyDictionary<Guid, BrowserProxyRuleTarget>? RuleTargetsByProxyId = null);
 
 public sealed record BrowserProxyRequestLog(
     DateTime TimestampUtc,
@@ -642,8 +650,10 @@ public sealed class BrowserProxyServer : IDisposable
             targetHost,
             preResolvedIp,
             isFakeIpDomain: false,
-            hasProxy: route.Proxy is not null);
-        RecordRequest(targetHost, targetPort, decision, routeKey);
+            hasProxy: route.Proxy is not null,
+            hasRuleTargetProxy: id => route.RuleTargetsByProxyId is not null && route.RuleTargetsByProxyId.ContainsKey(id));
+        BrowserProxyRuleTarget? ruleTarget = ResolveRuleTarget(route, decision);
+        RecordRequest(targetHost, targetPort, FormatDecisionForLog(decision, ruleTarget), routeKey);
 
         if (decision.Action == RoutingAction.Reject)
         {
@@ -652,7 +662,11 @@ public sealed class BrowserProxyServer : IDisposable
         }
 
         using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+        int socksCandidates = ruleTarget?.FailoverCandidates is { Count: > 0 } rfc
+            ? rfc.Count
+            : (route.FailoverCandidates is { Count: > 0 } fc ? fc.Count : 1);
+        int socksFailoverSec = Math.Clamp(ruleTarget?.FailoverTimeoutSeconds ?? route.FailoverTimeoutSeconds, 1, 60);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(socksCandidates * socksFailoverSec + 10, 15, 90)));
 
         (TcpClient? upstreamClient, Stream? upstreamStream) = (null, null);
         try
@@ -869,8 +883,10 @@ public sealed class BrowserProxyServer : IDisposable
                 targetHost,
                 preResolvedIp,
                 isFakeIpDomain: false,
-                hasProxy: route.Proxy is not null);
-            RecordRequest(targetHost, targetPort, decision, routeKey);
+                hasProxy: route.Proxy is not null,
+                hasRuleTargetProxy: id => route.RuleTargetsByProxyId is not null && route.RuleTargetsByProxyId.ContainsKey(id));
+            BrowserProxyRuleTarget? ruleTarget = ResolveRuleTarget(route, decision);
+            RecordRequest(targetHost, targetPort, FormatDecisionForLog(decision, ruleTarget), routeKey);
 
             if (decision.Action == RoutingAction.Reject)
             {
@@ -879,8 +895,10 @@ public sealed class BrowserProxyServer : IDisposable
             }
 
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            int candidateCount = route.FailoverCandidates is { Count: > 0 } fc ? fc.Count : 1;
-            int failoverSec = Math.Clamp(route.FailoverTimeoutSeconds, 1, 60);
+            int candidateCount = ruleTarget?.FailoverCandidates is { Count: > 0 } rfc
+                ? rfc.Count
+                : (route.FailoverCandidates is { Count: > 0 } fc ? fc.Count : 1);
+            int failoverSec = Math.Clamp(ruleTarget?.FailoverTimeoutSeconds ?? route.FailoverTimeoutSeconds, 1, 60);
             connectCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(candidateCount * failoverSec + 10, 15, 90)));
 
             (TcpClient? upstreamClient, Stream? upstreamStream) = (null, null);
@@ -968,6 +986,19 @@ public sealed class BrowserProxyServer : IDisposable
         }
     }
 
+    private static BrowserProxyRuleTarget? ResolveRuleTarget(BrowserProxyRoute route, RouteDecision decision) =>
+        decision.Action == RoutingAction.Proxy &&
+        decision.TargetProxyId is Guid ruleProxyId &&
+        route.RuleTargetsByProxyId is not null &&
+        route.RuleTargetsByProxyId.TryGetValue(ruleProxyId, out BrowserProxyRuleTarget? rt)
+            ? rt
+            : null;
+
+    private static RouteDecision FormatDecisionForLog(RouteDecision decision, BrowserProxyRuleTarget? ruleTarget) =>
+        ruleTarget is not null
+            ? decision with { Reason = $"Rule ({ruleTarget.Proxy.Name})" }
+            : decision;
+
     private async Task<(TcpClient Client, Stream Stream)> ConnectUpstreamAsync(
         IPAddress? clientIp,
         string routeKey,
@@ -978,7 +1009,9 @@ public sealed class BrowserProxyServer : IDisposable
         IPAddress? preResolvedIp,
         CancellationToken ct)
     {
-        if (decision.Action == RoutingAction.Direct || route.Proxy is null)
+        BrowserProxyRuleTarget? ruleTarget = ResolveRuleTarget(route, decision);
+        ProxyProfile? activeProxy = ruleTarget?.Proxy ?? route.Proxy;
+        if (decision.Action == RoutingAction.Direct || activeProxy is null)
         {
             bool bypassTun = route.DirectBypassGlobalTun &&
                              !OutboundSocketConnector.IsLoopbackHostOrIp(targetHost, preResolvedIp);
@@ -1041,12 +1074,23 @@ public sealed class BrowserProxyServer : IDisposable
             return (direct, direct.GetStream());
         }
 
-        var candidateProfiles = route.FailoverCandidates is { Count: > 0 }
-            ? route.FailoverCandidates
-            : [route.Proxy];
+        IReadOnlyList<ProxyProfile> candidateProfiles = ruleTarget is not null
+            ? (ruleTarget.FailoverCandidates is { Count: > 0 } rfc ? rfc : [ruleTarget.Proxy])
+            : (route.FailoverCandidates is { Count: > 0 } fc ? fc : [activeProxy]);
 
-        ProxyFailoverState failoverState = _routeFailoverStates.GetOrAdd(routeKey, _ => new ProxyFailoverState());
-        TimeSpan attemptTimeout = TimeSpan.FromSeconds(Math.Clamp(route.FailoverTimeoutSeconds, 1, 60));
+        string failoverStateKey = ruleTarget is not null
+            ? $"{routeKey}#rule:{ruleTarget.Proxy.Id:N}"
+            : routeKey;
+        ProxyFailoverState failoverState = _routeFailoverStates.GetOrAdd(failoverStateKey, _ => new ProxyFailoverState());
+        TimeSpan attemptTimeout = TimeSpan.FromSeconds(Math.Clamp(
+            ruleTarget?.FailoverTimeoutSeconds ?? route.FailoverTimeoutSeconds, 1, 60));
+
+        IReadOnlyList<ProxyProfile>? primaryExplicitHops = ruleTarget is not null
+            ? ruleTarget.UpstreamHops
+            : route.UpstreamHops;
+        IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsMap = ruleTarget is not null
+            ? ruleTarget.UpstreamChainsByProxyId
+            : route.UpstreamChainsByProxyId;
 
         var ordered = new List<(ProxyProfile Profile, int OriginalIndex)>(candidateProfiles.Count);
         var cooled = new List<(ProxyProfile Profile, int OriginalIndex)>();
@@ -1069,12 +1113,12 @@ public sealed class BrowserProxyServer : IDisposable
             (ProxyProfile candidateProfile, int originalIndex) = ordered[i];
             bool hasMore = i < ordered.Count - 1;
             IReadOnlyList<ProxyProfile>? candidateUpstream = null;
-            if (originalIndex == 0 && route.UpstreamHops is { Count: > 0 } explicitHops)
+            if (originalIndex == 0 && primaryExplicitHops is { Count: > 0 } explicitHops)
             {
                 candidateUpstream = explicitHops;
             }
-            else if (route.UpstreamChainsByProxyId is not null &&
-                     route.UpstreamChainsByProxyId.TryGetValue(candidateProfile.Id, out IReadOnlyList<ProxyProfile>? resolvedHops) &&
+            else if (upstreamChainsMap is not null &&
+                     upstreamChainsMap.TryGetValue(candidateProfile.Id, out IReadOnlyList<ProxyProfile>? resolvedHops) &&
                      resolvedHops.Count > 0)
             {
                 candidateUpstream = resolvedHops;

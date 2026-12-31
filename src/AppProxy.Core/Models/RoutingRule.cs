@@ -37,7 +37,19 @@ public partial class RoutingRule : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ActionDisplay))]
+    [NotifyPropertyChangedFor(nameof(HasTargetProxy))]
     private RoutingAction _action = RoutingAction.Direct;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTargetProxy))]
+    [NotifyPropertyChangedFor(nameof(ActionDisplay))]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    private Guid? _targetProxyId;
+
+    [JsonIgnore]
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActionDisplay))]
+    private string _targetProxyName = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasComment))]
@@ -45,6 +57,9 @@ public partial class RoutingRule : ObservableObject
 
     [JsonIgnore]
     public bool HasComment => !string.IsNullOrWhiteSpace(Comment);
+
+    [JsonIgnore]
+    public bool HasTargetProxy => Action == RoutingAction.Proxy && TargetProxyId.HasValue;
 
     [JsonIgnore]
     public string TypeDisplay => Type switch
@@ -60,7 +75,9 @@ public partial class RoutingRule : ObservableObject
     public string ActionDisplay => Action switch
     {
         RoutingAction.Direct => AppLocalization.T("直连", "Direct"),
-        RoutingAction.Proxy => AppLocalization.T("代理", "Proxy"),
+        RoutingAction.Proxy => TargetProxyId.HasValue && !string.IsNullOrWhiteSpace(TargetProxyName)
+            ? AppLocalization.T($"代理 → {TargetProxyName}", $"Proxy → {TargetProxyName}")
+            : AppLocalization.T("代理", "Proxy"),
         RoutingAction.Reject => AppLocalization.T("阻断", "Reject"),
         _ => Action.ToString()
     };
@@ -78,6 +95,8 @@ public partial class RoutingRule : ObservableObject
         Type = Type,
         Pattern = Pattern,
         Action = Action,
+        TargetProxyId = TargetProxyId,
+        TargetProxyName = TargetProxyName,
         Comment = Comment
     };
 

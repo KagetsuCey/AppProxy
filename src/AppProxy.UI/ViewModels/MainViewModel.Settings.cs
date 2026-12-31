@@ -796,9 +796,79 @@ public partial class MainViewModel
         }
     }
 
+    public void SyncRoutingRuleProxyNames()
+    {
+        Dictionary<Guid, string> lookup = Proxies
+            .GroupBy(p => p.Id)
+            .ToDictionary(g => g.Key, g => g.First().Name ?? string.Empty);
+
+        foreach (RoutingRule rule in RoutingRules)
+        {
+            if (rule.Action == RoutingAction.Proxy &&
+                rule.TargetProxyId is Guid tid &&
+                lookup.TryGetValue(tid, out string? name))
+            {
+                rule.TargetProxyName = name;
+            }
+            else if (rule.TargetProxyId is not null || !string.IsNullOrEmpty(rule.TargetProxyName))
+            {
+                rule.TargetProxyName = string.Empty;
+            }
+        }
+    }
+
+    public (int Added, int Skipped) ImportRoutingRules(IEnumerable<RoutingRule> incoming)
+    {
+        ArgumentNullException.ThrowIfNull(incoming);
+        var existingKeys = RoutingRules
+            .Select(r => (r.Type, Pattern: r.Pattern.Trim().ToLowerInvariant()))
+            .ToHashSet();
+
+        int added = 0;
+        int skipped = 0;
+        foreach (RoutingRule rule in incoming)
+        {
+            if (rule is null || !RoutingRule.ValidatePattern(rule.Type, rule.Pattern, out string normalized, out _))
+            {
+                skipped++;
+                continue;
+            }
+
+            var key = (rule.Type, normalized.ToLowerInvariant());
+            if (!existingKeys.Add(key))
+            {
+                skipped++;
+                continue;
+            }
+
+            RoutingRule clone = rule.Clone();
+            clone.Pattern = normalized;
+            if (clone.Action != RoutingAction.Proxy)
+            {
+                clone.TargetProxyId = null;
+                clone.TargetProxyName = string.Empty;
+            }
+            RoutingRules.Add(clone);
+            added++;
+        }
+
+        if (added > 0)
+        {
+            SyncRoutingRuleProxyNames();
+            SaveRoutingRules();
+        }
+
+        return (added, skipped);
+    }
+
     public void AddOrUpdateRoutingRule(RoutingRule edited)
     {
         ArgumentNullException.ThrowIfNull(edited);
+        if (edited.Action != RoutingAction.Proxy)
+        {
+            edited.TargetProxyId = null;
+            edited.TargetProxyName = string.Empty;
+        }
         RoutingRule? existing = RoutingRules.FirstOrDefault(r => r.Id == edited.Id);
         if (existing is not null)
         {
@@ -810,6 +880,7 @@ public partial class MainViewModel
             RoutingRules.Add(edited);
         }
 
+        SyncRoutingRuleProxyNames();
         SaveRoutingRules();
         StatusMessage = AppLocalization.T($"已保存分流规则: {edited.Pattern}", $"Saved routing rule: {edited.Pattern}");
     }

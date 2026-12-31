@@ -445,6 +445,12 @@
     <sys:String x:Key="Str_DlgRules_Pattern">Pattern</sys:String>
     <sys:String x:Key="Str_DlgRules_PatternPlaceholder">e.g. example.com or 203.0.113.0/24</sys:String>
     <sys:String x:Key="Str_DlgRules_Action">Action</sys:String>
+    <sys:String x:Key="Str_DlgRules_TargetProxy">Target Node</sys:String>
+    <sys:String x:Key="Str_DlgRules_DefaultProxy">Default (App / Extension)</sys:String>
+    <sys:String x:Key="Str_DlgRules_PresetTip">Choose a built-in preset (AI / Dev / Streaming / AdBlock)</sys:String>
+    <sys:String x:Key="Str_DlgRules_ApplyPresetBtn">Apply Preset</sys:String>
+    <sys:String x:Key="Str_DlgRules_ImportBtn">Import</sys:String>
+    <sys:String x:Key="Str_DlgRules_ExportBtn">Export</sys:String>
     <sys:String x:Key="Str_DlgRules_Comment">Comment (optional)</sys:String>
     <sys:String x:Key="Str_DlgRules_CommentPlaceholder">Note</sys:String>
     <sys:String x:Key="Str_DlgRules_AddBtn">Add</sys:String>

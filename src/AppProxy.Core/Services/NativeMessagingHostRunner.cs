@@ -682,6 +682,10 @@ public sealed class NativeMessagingHostRunner : IDisposable
             ? null
             : _config.PreferredOutboundInterface;
 
+        Dictionary<Guid, BrowserProxyRuleTarget>? ruleTargets = state.Enabled
+            ? RoutingRulePresetService.BuildBrowserRuleTargets(_config)
+            : null;
+
         return new BrowserProxyRoute(
             proxy,
             router,
@@ -692,7 +696,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
             UpstreamHops: upstreamHops,
             FailoverCandidates: failoverCandidates,
             FailoverTimeoutSeconds: proxy?.FailoverTimeoutSeconds ?? 5,
-            UpstreamChainsByProxyId: upstreamChainsById);
+            UpstreamChainsByProxyId: upstreamChainsById,
+            RuleTargetsByProxyId: ruleTargets);
     }
 
     private async Task<(ProxyProfile TransportProxy, bool EffectiveBypassTun)> ResolveXrayTransportAsync(
@@ -758,9 +763,12 @@ public sealed class NativeMessagingHostRunner : IDisposable
     {
         IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
         var activeIds = new HashSet<Guid>();
+        bool anyRouteEnabled = false;
         foreach (NativeRouteState route in _routeStates.Values)
         {
-            if (!route.Enabled || !route.ProxyId.HasValue) continue;
+            if (!route.Enabled) continue;
+            anyRouteEnabled = true;
+            if (!route.ProxyId.HasValue) continue;
             if (lookup.TryGetValue(route.ProxyId.Value, out ProxyProfile? found))
             {
                 foreach (ProxyProfile candidate in ProxyChainResolver.ResolveFailoverCandidates(found, lookup))
@@ -771,6 +779,24 @@ public sealed class NativeMessagingHostRunner : IDisposable
             else
             {
                 activeIds.Add(route.ProxyId.Value);
+            }
+        }
+
+        if (anyRouteEnabled && _config.RoutingRules is not null)
+        {
+            foreach (RoutingRule rule in _config.RoutingRules)
+            {
+                if (rule is null || !rule.Enabled || rule.Action != RoutingAction.Proxy || !rule.TargetProxyId.HasValue)
+                {
+                    continue;
+                }
+                if (lookup.TryGetValue(rule.TargetProxyId.Value, out ProxyProfile? ruleProxy))
+                {
+                    foreach (ProxyProfile candidate in ProxyChainResolver.ResolveFailoverCandidates(ruleProxy, lookup))
+                    {
+                        activeIds.Add(candidate.Id);
+                    }
+                }
             }
         }
 
@@ -951,6 +977,24 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 }
 
                 _configService.Save(latest);
+                var validIds = latest.Proxies.Select(p => p.Id).ToHashSet();
+                bool cleanedRules = false;
+                if (latest.RoutingRules is not null)
+                {
+                    foreach (RoutingRule rule in latest.RoutingRules)
+                    {
+                        if (rule.TargetProxyId is Guid tid && !validIds.Contains(tid))
+                        {
+                            rule.TargetProxyId = null;
+                            rule.TargetProxyName = string.Empty;
+                            cleanedRules = true;
+                        }
+                    }
+                }
+                if (cleanedRules)
+                {
+                    _configService.Save(latest);
+                }
                 _config = latest;
                 _lastConfigHash = _configService.TryComputeFileHash();
                 await DisposeAllXraySidecarsAsync(ct);
@@ -1090,8 +1134,19 @@ public sealed class NativeMessagingHostRunner : IDisposable
             routeState.BypassCn,
             cfg.RoutingRules,
             _baseDir);
-        RouteDecision decision = router.Evaluate(normalizedHost, ip, isFakeIpDomain: false, hasProxy: hasProxy);
+        RouteDecision decision = router.Evaluate(
+            normalizedHost,
+            ip,
+            isFakeIpDomain: false,
+            hasProxy: hasProxy,
+            hasRuleTargetProxy: id => cfg.Proxies.Any(p => p.Id == id));
         RoutingRule? matched = FindFirstMatchingRule(cfg.RoutingRules, normalizedHost, ip);
+        ProxyProfile? decisionTarget = decision.TargetProxyId is Guid dTid
+            ? cfg.Proxies.FirstOrDefault(p => p.Id == dTid)
+            : null;
+        ProxyProfile? matchedTarget = matched?.TargetProxyId is Guid mTid
+            ? cfg.Proxies.FirstOrDefault(p => p.Id == mTid)
+            : null;
 
         return new
         {
@@ -1101,6 +1156,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
             suggestedPattern,
             action = decision.Action.ToString(),
             reason = decision.Reason,
+            targetProxyId = decisionTarget?.Id.ToString("D"),
+            targetProxyName = decisionTarget?.Name,
             matchedRule = matched is null
                 ? null
                 : new
@@ -1109,6 +1166,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
                     type = matched.Type.ToString(),
                     pattern = matched.Pattern,
                     action = matched.Action.ToString(),
+                    targetProxyId = matchedTarget?.Id.ToString("D"),
+                    targetProxyName = matchedTarget?.Name,
                     comment = matched.Comment ?? string.Empty
                 }
         };
@@ -1148,6 +1207,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         string rawPattern = TryGetString(root, "pattern") ?? string.Empty;
         string rawAction = TryGetString(root, "action") ?? string.Empty;
         string? rawType = TryGetString(root, "ruleType");
+        Guid? targetProxyId = TryParseGuid(TryGetString(root, "targetProxyId"));
         string comment = SanitizeRuleComment(TryGetString(root, "comment"));
         string evalHost = TryGetString(root, "host") ?? rawPattern;
         string? routeKey = TryGetString(root, "routeKey");
@@ -1155,6 +1215,11 @@ public sealed class NativeMessagingHostRunner : IDisposable
         if (!Enum.TryParse(rawAction, ignoreCase: true, out RoutingAction action))
         {
             throw new InvalidOperationException($"Invalid routing action: {rawAction}");
+        }
+
+        if (action != RoutingAction.Proxy)
+        {
+            targetProxyId = null;
         }
 
         RoutingRuleType ruleType = !string.IsNullOrWhiteSpace(rawType) &&
@@ -1175,6 +1240,27 @@ public sealed class NativeMessagingHostRunner : IDisposable
             AppConfig latest = _configService.Load();
             latest.RoutingRules ??= [];
 
+            string? targetProxyName = null;
+            if (action == RoutingAction.Proxy && targetProxyId.HasValue)
+            {
+                IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(latest.Proxies);
+                ProxyProfile targetProxy = lookup.GetValueOrDefault(targetProxyId.Value)
+                    ?? throw new InvalidOperationException("Selected proxy node no longer exists in AppProxy config.");
+                _ = ProxyChainResolver.ResolveUpstreamChain(targetProxy, lookup, out string? chainError);
+                if (!string.IsNullOrEmpty(chainError))
+                {
+                    throw new InvalidOperationException(chainError);
+                }
+                if (ProxyChainResolver.ChainRequiresXray(targetProxy, lookup) &&
+                    XrayCoreManager.ResolveXrayPath(latest.XrayCorePath, _baseDir) is null)
+                {
+                    throw new InvalidOperationException(AppLocalization.T(
+                        "所选节点或其前置链路依赖 Xray-core，请先在 AppProxy 设置页配置或下载 xray.exe。",
+                        "Selected node or its upstream chain requires Xray-core. Configure or download xray.exe in AppProxy Settings first."));
+                }
+                targetProxyName = targetProxy.Name;
+            }
+
             RoutingRule? existing = latest.RoutingRules.FirstOrDefault(r =>
                 r.Type == ruleType &&
                 string.Equals(r.Pattern, normalized, StringComparison.OrdinalIgnoreCase));
@@ -1183,6 +1269,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
             if (existing is not null)
             {
                 existing.Action = action;
+                existing.TargetProxyId = targetProxyId;
+                existing.TargetProxyName = targetProxyName ?? string.Empty;
                 existing.Enabled = true;
                 if (string.IsNullOrWhiteSpace(existing.Comment))
                 {
@@ -1200,6 +1288,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
                     Type = ruleType,
                     Pattern = normalized,
                     Action = action,
+                    TargetProxyId = targetProxyId,
+                    TargetProxyName = targetProxyName ?? string.Empty,
                     Comment = comment
                 };
                 latest.RoutingRules.Insert(0, targetRule);
@@ -1222,6 +1312,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 }
                 _proxyServer.SetRoute(key, BuildServerRoute(st));
             }
+            await CleanupUnusedXraySidecarsAsync(ct);
 
             return new
             {
@@ -1231,10 +1322,12 @@ public sealed class NativeMessagingHostRunner : IDisposable
                     type = targetRule.Type.ToString(),
                     pattern = targetRule.Pattern,
                     action = targetRule.Action.ToString(),
+                    targetProxyId = targetProxyId?.ToString("D"),
+                    targetProxyName,
                     comment = targetRule.Comment
                 },
                 evaluation = EvaluateHostForRoute(latest, GetRouteStateSnapshot(routeKey), evalHost),
-                routingRuleCount = latest.RoutingRules.Count(r => r.Enabled)
+                routingRuleCount = latest.RoutingRules?.Count(r => r.Enabled) ?? 0
             };
         }
         finally
@@ -1281,6 +1374,24 @@ public sealed class NativeMessagingHostRunner : IDisposable
             if (removedCount > 0)
             {
                 _configService.Save(latest);
+                var validIds = latest.Proxies.Select(p => p.Id).ToHashSet();
+                bool cleanedRules = false;
+                if (latest.RoutingRules is not null)
+                {
+                    foreach (RoutingRule rule in latest.RoutingRules)
+                    {
+                        if (rule.TargetProxyId is Guid tid && !validIds.Contains(tid))
+                        {
+                            rule.TargetProxyId = null;
+                            rule.TargetProxyName = string.Empty;
+                            cleanedRules = true;
+                        }
+                    }
+                }
+                if (cleanedRules)
+                {
+                    _configService.Save(latest);
+                }
                 _config = latest;
                 _lastConfigHash = _configService.TryComputeFileHash();
                 if (externalConfigChanged)
@@ -1305,7 +1416,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 evaluation = !string.IsNullOrWhiteSpace(evalHost)
                     ? EvaluateHostForRoute(latest, GetRouteStateSnapshot(routeKey), evalHost)
                     : null,
-                routingRuleCount = latest.RoutingRules.Count(r => r.Enabled)
+                routingRuleCount = latest.RoutingRules?.Count(r => r.Enabled) ?? 0
             };
         }
         finally

@@ -445,6 +445,12 @@
     <sys:String x:Key="Str_DlgRules_Pattern">匹配内容</sys:String>
     <sys:String x:Key="Str_DlgRules_PatternPlaceholder">例如 example.com 或 203.0.113.0/24</sys:String>
     <sys:String x:Key="Str_DlgRules_Action">动作</sys:String>
+    <sys:String x:Key="Str_DlgRules_TargetProxy">目标节点</sys:String>
+    <sys:String x:Key="Str_DlgRules_DefaultProxy">默认节点（跟随应用/扩展）</sys:String>
+    <sys:String x:Key="Str_DlgRules_PresetTip">选择内置规则预设（AI / 开发 / 流媒体 / 广告阻断）</sys:String>
+    <sys:String x:Key="Str_DlgRules_ApplyPresetBtn">应用预设</sys:String>
+    <sys:String x:Key="Str_DlgRules_ImportBtn">导入</sys:String>
+    <sys:String x:Key="Str_DlgRules_ExportBtn">导出</sys:String>
     <sys:String x:Key="Str_DlgRules_Comment">备注（可选）</sys:String>
     <sys:String x:Key="Str_DlgRules_CommentPlaceholder">规则说明</sys:String>
     <sys:String x:Key="Str_DlgRules_AddBtn">添加</sys:String>

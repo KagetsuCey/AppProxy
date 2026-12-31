@@ -6,7 +6,7 @@ using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
 
-public sealed record RouteDecision(RoutingAction Action, string Reason)
+public sealed record RouteDecision(RoutingAction Action, string Reason, Guid? TargetProxyId = null)
 {
     public string FormatTcpLabel(string? fallbackProxyName = null) => Action switch
     {
@@ -49,6 +49,7 @@ public sealed class TrafficRouter
         RoutingRuleType Type,
         string Pattern,
         RoutingAction Action,
+        Guid? TargetProxyId,
         Ipv4Range? V4Range,
         Ipv6Range? V6Range);
 
@@ -140,7 +141,8 @@ public sealed class TrafficRouter
                     }
                 }
 
-                compiled.Add(new CompiledRule(rule.Type, normalized, rule.Action, v4, v6));
+                Guid? targetProxyId = rule.Action == RoutingAction.Proxy ? rule.TargetProxyId : null;
+                compiled.Add(new CompiledRule(rule.Type, normalized, rule.Action, targetProxyId, v4, v6));
             }
         }
 
@@ -193,7 +195,8 @@ public sealed class TrafficRouter
         string? targetHost,
         IPAddress? targetIp,
         bool isFakeIpDomain,
-        bool hasProxy)
+        bool hasProxy,
+        Func<Guid, bool>? hasRuleTargetProxy = null)
     {
         string normalizedHost = (targetHost ?? string.Empty).Trim().Trim('[', ']').TrimEnd('.').ToLowerInvariant();
         IPAddress? effectiveIp = null;
@@ -239,9 +242,23 @@ public sealed class TrafficRouter
 
             if (matched)
             {
-                if (rule.Action == RoutingAction.Proxy && !hasProxy)
+                if (rule.Action == RoutingAction.Proxy)
                 {
-                    return new RouteDecision(RoutingAction.Direct, "Direct");
+                    if (rule.TargetProxyId is Guid targetId)
+                    {
+                        if (hasRuleTargetProxy is null || hasRuleTargetProxy(targetId))
+                        {
+                            return new RouteDecision(RoutingAction.Proxy, "Rule", targetId);
+                        }
+                        return hasProxy
+                            ? new RouteDecision(RoutingAction.Proxy, "Rule")
+                            : new RouteDecision(RoutingAction.Direct, "Direct");
+                    }
+                    if (!hasProxy)
+                    {
+                        return new RouteDecision(RoutingAction.Direct, "Direct");
+                    }
+                    return new RouteDecision(RoutingAction.Proxy, "Rule");
                 }
                 return new RouteDecision(rule.Action, "Rule");
             }
