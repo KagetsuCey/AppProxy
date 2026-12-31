@@ -123,4 +123,22 @@ public class ConfigBackupTests
             }
             finally { dlg.Close(); }
         }), seedEmptyConfig: true, prefix: "AppProxy_BackupUi_");
+
+    [Fact]
+    public void ConfigBackupService_ApplyRestore_IgnoresUntrustedXrayCorePathAndSanitizesUsername()
+    {
+        var target = new AppConfig
+        {
+            XrayCorePath = @"C:\Safe\xray.exe"
+        };
+        var imported = new AppConfig
+        {
+            XrayCorePath = @"C:\Windows\System32\cmd.exe",
+            SharedProxyUsername = "bad:user name\r\n"
+        };
+
+        ConfigBackupService.ApplyRestore(target, imported, ConfigRestoreMode.ReplaceAll);
+        Assert.Equal(@"C:\Safe\xray.exe", target.XrayCorePath);
+        Assert.Equal("badusername", target.SharedProxyUsername);
+    }
 }

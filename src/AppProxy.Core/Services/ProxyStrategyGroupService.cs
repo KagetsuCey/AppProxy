@@ -289,25 +289,26 @@ public static class ProxyStrategyGroupService
         IEnumerable<ProxyProfile>? proxies)
     {
         if (groups is null) return;
-        IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(proxies);
+        IReadOnlyList<ProxyProfile> allProxies = proxies as IReadOnlyList<ProxyProfile> ?? proxies?.ToList() ?? [];
         foreach (ProxyStrategyGroup group in groups)
         {
-            if (group.SelectedProxyId is Guid selId && lookup.TryGetValue(selId, out ProxyProfile? active))
+            IReadOnlyList<ProxyProfile> candidates = GetCandidates(group, allProxies);
+            ProxyProfile? active = group.SelectedProxyId is Guid selId
+                ? candidates.FirstOrDefault(p => p.Id == selId)
+                : null;
+            if (active is not null)
             {
                 group.ActiveProxyName = active.Name;
             }
+            else if (candidates.Count > 0)
+            {
+                group.SelectedProxyId = candidates[0].Id;
+                group.ActiveProxyName = candidates[0].Name;
+            }
             else
             {
-                IReadOnlyList<ProxyProfile> candidates = GetCandidates(group, proxies);
-                if (candidates.Count > 0)
-                {
-                    group.SelectedProxyId = candidates[0].Id;
-                    group.ActiveProxyName = candidates[0].Name;
-                }
-                else
-                {
-                    group.ActiveProxyName = string.Empty;
-                }
+                group.SelectedProxyId = null;
+                group.ActiveProxyName = string.Empty;
             }
         }
     }

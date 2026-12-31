@@ -44,6 +44,10 @@ public partial class RoutingRulesDialog : FluentWindow
         {
             new(Guid.Empty, TryFindResource("Str_DlgRules_DefaultProxy") as string ?? AppLocalization.T("默认节点（跟随应用/扩展）", "Default (App / Extension)"))
         };
+        foreach (ProxyStrategyGroup sg in _vm.StrategyGroups)
+        {
+            proxyChoices.Add(new RuleProxyChoice(sg.Id, $"⚡ {sg.Name} [{sg.ProtocolDisplay}]"));
+        }
         foreach (ProxyProfile p in _vm.Proxies)
         {
             string label = string.IsNullOrWhiteSpace(p.Name) ? p.EndpointDisplay : p.Name;
@@ -106,7 +110,7 @@ public partial class RoutingRulesDialog : FluentWindow
             ? selectedProxyId
             : null;
         string targetProxyName = targetProxyId is Guid tid
-            ? (_vm.Proxies.FirstOrDefault(p => p.Id == tid)?.Name ?? string.Empty)
+            ? ResolveTargetProxyDisplayName(tid)
             : string.Empty;
 
         if (!RoutingRule.ValidatePattern(type, PatternBox.Text, out string normalized, out string error))
@@ -226,8 +230,8 @@ public partial class RoutingRulesDialog : FluentWindow
             },
             _ => decision.TargetProxyId is Guid tid
                 ? AppLocalization.T(
-                    $"走代理 → {_vm.Proxies.FirstOrDefault(p => p.Id == tid)?.Name ?? tid.ToString("D")} (命中自定义规则)",
-                    $"Proxy → {_vm.Proxies.FirstOrDefault(p => p.Id == tid)?.Name ?? tid.ToString("D")} (Custom Rule)")
+                    $"走代理 → {ResolveTargetProxyDisplayName(tid, tid.ToString("D"))} (命中自定义规则)",
+                    $"Proxy → {ResolveTargetProxyDisplayName(tid, tid.ToString("D"))} (Custom Rule)")
                 : decision.Reason == "Rule"
                     ? AppLocalization.T("走代理 (命中自定义规则)", "Proxy (Custom Rule)")
                     : AppLocalization.T("走代理 (默认)", "Proxy (Default)")
@@ -247,6 +251,15 @@ public partial class RoutingRulesDialog : FluentWindow
         TestResultText.Visibility = Visibility.Visible;
     }
 
+    private string ResolveTargetProxyDisplayName(Guid id, string fallback = "")
+    {
+        ProxyProfile? proxy = _vm.Proxies.FirstOrDefault(p => p.Id == id);
+        if (proxy is not null) return proxy.Name ?? fallback;
+        ProxyStrategyGroup? group = _vm.StrategyGroups.FirstOrDefault(g => g.Id == id);
+        if (group is not null) return $"⚡ {group.Name}";
+        return fallback;
+    }
+
     private void OnApplyPresetClick(object sender, RoutedEventArgs e)
     {
         if (PresetCombo.SelectedItem is not RoutingRulePreset preset) return;
@@ -255,7 +268,7 @@ public partial class RoutingRulesDialog : FluentWindow
             ? selectedProxyId
             : null;
         string? targetName = targetId is Guid tid
-            ? _vm.Proxies.FirstOrDefault(p => p.Id == tid)?.Name
+            ? ResolveTargetProxyDisplayName(tid)
             : null;
 
         List<RoutingRule> rules = RoutingRulePresetService.MaterializePreset(preset, targetId, targetName);
@@ -284,6 +297,13 @@ public partial class RoutingRulesDialog : FluentWindow
 
         try
         {
+            var fi = new FileInfo(dialog.FileName);
+            if (fi.Length > 4L * 1024 * 1024)
+            {
+                throw new InvalidDataException(AppLocalization.T(
+                    "规则文件体积超出安全上限（最大 4 MB）。",
+                    "Rules file exceeds safety size limit (max 4 MB)."));
+            }
             string content = File.ReadAllText(dialog.FileName);
             var (parsed, parseSkipped) = RoutingRulePresetService.ImportRules(content, _vm.Proxies.ToList());
             var (added, dupSkipped) = _vm.ImportRoutingRules(parsed);

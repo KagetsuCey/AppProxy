@@ -272,12 +272,13 @@ public static class AppUpdateService
             bool isUpdateAvailable = !string.IsNullOrWhiteSpace(tag) && CompareSemanticVersions(tag, currentVersion) > 0;
             bool isPortable = DetectIsPortableInstall(baseDir);
             int runningBridges = CountRunningBridgeProcesses(baseDir);
+            string safeReleaseUrl = SanitizeReleaseUrl(htmlUrl);
 
             return new AppUpdateCheckResult(
                 CurrentVersion: currentVersion,
                 LatestVersion: string.IsNullOrWhiteSpace(tag) ? currentVersion : tag,
                 IsUpdateAvailable: isUpdateAvailable,
-                ReleaseUrl: htmlUrl,
+                ReleaseUrl: safeReleaseUrl,
                 ReleaseNotes: body,
                 PublishedAt: publishedAt,
                 PortableZipUrl: zipUrl,
@@ -328,8 +329,8 @@ public static class AppUpdateService
         string tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
 
         bool isLoopback = IsLoopbackUrl(assetUrl) && IsLoopbackUrl(checksumsUrl);
-        ValidateUrl(assetUrl, isLoopback);
-        ValidateUrl(checksumsUrl, isLoopback);
+        ValidateUrl(assetUrl, isLoopback, allowApiHost: false);
+        ValidateUrl(checksumsUrl, isLoopback, allowApiHost: false);
 
         XraySidecarSession? sidecar = null;
         HttpClient? http = null;
@@ -447,19 +448,57 @@ public static class AppUpdateService
          string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
 
-    private static void ValidateUrl(string url, bool allowLoopback)
+    public const string OfficialReleasesPageUrl = "https://github.com/KagetsuCey/AppProxy/releases/latest";
+
+    public static string SanitizeReleaseUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return OfficialReleasesPageUrl;
+        }
+        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out Uri? uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            !uri.AbsolutePath.StartsWith("/KagetsuCey/AppProxy/", StringComparison.OrdinalIgnoreCase))
+        {
+            return OfficialReleasesPageUrl;
+        }
+        return uri.AbsoluteUri;
+    }
+
+    internal static void ValidateUrl(string url, bool allowLoopback, bool allowApiHost = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
         {
-            throw new InvalidDataException($"Invalid update URL: {url}");
+            throw new InvalidDataException(AppLocalization.T($"无效的更新地址: {url}", $"Invalid update URL: {url}"));
         }
-        if (allowLoopback && IsLoopbackUrl(url) && uri.Scheme is "http" or "https")
+        if (!string.IsNullOrEmpty(uri.UserInfo))
         {
+            throw new InvalidDataException(AppLocalization.T($"拒绝包含凭据的更新地址: {url}", $"Refusing update URL with user info: {url}"));
+        }
+        if (allowLoopback && IsLoopbackUrl(url))
+        {
+            if (uri.Scheme is not ("http" or "https"))
+            {
+                throw new InvalidDataException(AppLocalization.T($"不支持的更新协议: {uri.Scheme}", $"Unsupported update scheme: {uri.Scheme}"));
+            }
             return;
         }
-        if (!string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("Update downloads must use HTTPS.");
+            throw new InvalidDataException(AppLocalization.T($"拒绝非 HTTPS 更新地址: {url}", $"Refusing non-HTTPS update URL: {url}"));
+        }
+        string host = uri.Host;
+        bool trustedHost =
+            string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+            (allowApiHost && string.Equals(host, "api.github.com", StringComparison.OrdinalIgnoreCase));
+        if (!trustedHost)
+        {
+            throw new InvalidDataException(AppLocalization.T(
+                $"拒绝来自非信任域名的更新资源: {host}",
+                $"Refusing update resource from untrusted host: {host}"));
         }
     }
 
@@ -473,15 +512,22 @@ public static class AppUpdateService
         string current = url;
         for (int hops = 0; hops < 6; hops++)
         {
-            ValidateUrl(current, allowLoopback);
-            HttpResponseMessage resp = await http.GetAsync(current, HttpCompletionOption.ResponseHeadersRead, ct);
+            ValidateUrl(current, allowLoopback, allowApiHost);
+            var currentUri = new Uri(current, UriKind.Absolute);
+            HttpResponseMessage resp = await http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct);
             int code = (int)resp.StatusCode;
             if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location is { } loc)
             {
-                Uri next = loc.IsAbsoluteUri ? loc : new Uri(new Uri(current), loc);
+                Uri next = loc.IsAbsoluteUri ? loc : new Uri(currentUri, loc);
                 resp.Dispose();
-                current = next.ToString();
-                _ = allowApiHost;
+                if (string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(next.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        "拒绝从 HTTPS 降级重定向至 HTTP。",
+                        "Refusing HTTPS to HTTP downgrade redirect."));
+                }
+                current = next.AbsoluteUri;
                 continue;
             }
             return resp;

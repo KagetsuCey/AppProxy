@@ -444,28 +444,109 @@ public sealed class NativeMessagingHostRunner : IDisposable
         ProxyProfile proxyClone;
         IReadOnlyList<ProxyProfile>? upstreamHops = null;
         AppConfig cfg;
+        ProxyStrategyGroup? matchedGroupClone = null;
+        List<ProxyProfile>? allProxiesClone = null;
         await _stateLock.WaitAsync(ct);
         try
         {
             await ReloadConfigIfChangedUnderLockAsync(ct);
-            IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
-            ProxyProfile original = lookup.GetValueOrDefault(proxyId)
-                ?? throw new InvalidOperationException("Proxy node not found.");
-            IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(original, lookup, out string? chainError);
-            if (!string.IsNullOrEmpty(chainError))
+            ProxyStrategyGroup? group = _config.StrategyGroups?.FirstOrDefault(g => g.Id == proxyId);
+            if (group is not null)
             {
-                throw new InvalidOperationException(chainError);
+                matchedGroupClone = group.Clone();
+                allProxiesClone = _config.Proxies.Select(p => p.Clone()).ToList();
+                cfg = _config;
+                proxyClone = null!;
             }
-            if (chain.Count > 1)
+            else
             {
-                upstreamHops = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
+                ProxyProfile original = lookup.GetValueOrDefault(proxyId)
+                    ?? throw new InvalidOperationException("Proxy node not found.");
+                IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(original, lookup, out string? chainError);
+                if (!string.IsNullOrEmpty(chainError))
+                {
+                    throw new InvalidOperationException(chainError);
+                }
+                if (chain.Count > 1)
+                {
+                    upstreamHops = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                }
+                proxyClone = original.Clone();
+                cfg = _config;
             }
-            proxyClone = original.Clone();
-            cfg = _config;
         }
         finally
         {
             _stateLock.Release();
+        }
+
+        if (matchedGroupClone is not null && allProxiesClone is not null)
+        {
+            StrategyProbeResult probeResult;
+            await _probeSlots.WaitAsync(ct);
+            try
+            {
+                probeResult = await ProxyStrategyGroupService.ProbeAndSelectAsync(
+                    matchedGroupClone,
+                    allProxiesClone,
+                    string.IsNullOrWhiteSpace(cfg.TestProbeHost) ? "www.gstatic.com" : cfg.TestProbeHost,
+                    cfg.TestProbePort is > 0 and <= 65535 ? cfg.TestProbePort : 80,
+                    cfg.BypassGlobalTun,
+                    string.IsNullOrWhiteSpace(cfg.PreferredOutboundInterface) ? null : cfg.PreferredOutboundInterface,
+                    cfg.XrayCorePath,
+                    ct);
+            }
+            finally
+            {
+                _probeSlots.Release();
+            }
+
+            await _stateLock.WaitAsync(ct);
+            try
+            {
+                ProxyStrategyGroup? liveGroup = _config.StrategyGroups?.FirstOrDefault(g => g.Id == proxyId);
+                if (liveGroup is not null)
+                {
+                    bool changed = liveGroup.SelectedProxyId != matchedGroupClone.SelectedProxyId;
+                    liveGroup.SelectedProxyId = matchedGroupClone.SelectedProxyId;
+                    liveGroup.ActiveProxyName = matchedGroupClone.ActiveProxyName;
+                    liveGroup.LastLatencyMs = matchedGroupClone.LastLatencyMs;
+                    liveGroup.LastProbedUtc = matchedGroupClone.LastProbedUtc;
+                    liveGroup.LastSummary = matchedGroupClone.LastSummary;
+
+                    foreach (ProxyProfile probed in allProxiesClone)
+                    {
+                        ProxyProfile? liveProxy = _config.Proxies.FirstOrDefault(p => p.Id == probed.Id);
+                        if (liveProxy is not null && probed.LastLatencyMs.HasValue)
+                        {
+                            liveProxy.LastLatencyMs = probed.LastLatencyMs;
+                            liveProxy.LastTestStatus = probed.LastTestStatus;
+                        }
+                    }
+
+                    if (changed)
+                    {
+                        _configService.Save(_config);
+                        _lastConfigHash = _configService.TryComputeFileHash();
+                        foreach (var key in _routeStates.Keys.ToList())
+                        {
+                            _proxyServer.SetRoute(key, BuildServerRoute(_routeStates[key]));
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _stateLock.Release();
+            }
+
+            return new
+            {
+                proxyId = proxyId.ToString("D"),
+                latencyMs = probeResult.BestLatencyMs,
+                status = probeResult.Summary
+            };
         }
 
         await _probeSlots.WaitAsync(ct);
@@ -517,13 +598,21 @@ public sealed class NativeMessagingHostRunner : IDisposable
         ProxyProfile proxyClone;
         IReadOnlyList<ProxyProfile>? upstreamHops = null;
         AppConfig cfg;
+        Guid effectiveProxyId;
         await _stateLock.WaitAsync(ct);
         try
         {
             await ReloadConfigIfChangedUnderLockAsync(ct);
             IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
-            ProxyProfile original = lookup.GetValueOrDefault(proxyId)
-                ?? throw new InvalidOperationException("Proxy node not found.");
+            ProxyProfile? original = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                proxyId, _config.Proxies, _config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+            if (original is null)
+            {
+                throw new InvalidOperationException(matchedGroup is not null
+                    ? AppLocalization.T($"策略组「{matchedGroup.Name}」内暂无可用节点。", $"Strategy group \"{matchedGroup.Name}\" has no available nodes.")
+                    : "Proxy node not found.");
+            }
+            effectiveProxyId = original.Id;
             IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(original, lookup, out string? chainError);
             if (!string.IsNullOrEmpty(chainError))
             {
@@ -561,7 +650,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         await _stateLock.WaitAsync(ct);
         try
         {
-            ProxyProfile? live = _config.Proxies.FirstOrDefault(p => p.Id == proxyId);
+            ProxyProfile? live = _config.Proxies.FirstOrDefault(p => p.Id == effectiveProxyId);
             if (live is not null)
             {
                 if (info is not null)
@@ -1019,25 +1108,31 @@ public sealed class NativeMessagingHostRunner : IDisposable
                     }
                 }
 
-                _configService.Save(latest);
                 var validIds = latest.Proxies.Select(p => p.Id).ToHashSet();
-                bool cleanedRules = false;
                 if (latest.RoutingRules is not null)
                 {
                     foreach (RoutingRule rule in latest.RoutingRules)
                     {
-                        if (rule.TargetProxyId is Guid tid && !validIds.Contains(tid))
+                        if (rule.TargetProxyId is Guid tid && !IsValidProxyOrGroupId(latest, tid))
                         {
                             rule.TargetProxyId = null;
                             rule.TargetProxyName = string.Empty;
-                            cleanedRules = true;
                         }
                     }
                 }
-                if (cleanedRules)
+                if (latest.StrategyGroups is not null)
                 {
-                    _configService.Save(latest);
+                    foreach (ProxyStrategyGroup sg in latest.StrategyGroups)
+                    {
+                        if (sg.SelectedProxyId is Guid selId && !validIds.Contains(selId))
+                        {
+                            sg.SelectedProxyId = null;
+                        }
+                    }
+                    ProxyStrategyGroupService.SyncGroupActiveNames(latest.StrategyGroups, latest.Proxies);
                 }
+
+                _configService.Save(latest);
                 _config = latest;
                 _lastConfigHash = _configService.TryComputeFileHash();
                 await DisposeAllXraySidecarsAsync(ct);
@@ -1045,7 +1140,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 foreach (var key in _routeStates.Keys.ToList())
                 {
                     NativeRouteState st = _routeStates[key];
-                    if (st.ProxyId.HasValue && _config.Proxies.All(p => p.Id != st.ProxyId.Value))
+                    if (st.ProxyId.HasValue && !IsValidProxyOrGroupId(st.ProxyId.Value))
                     {
                         st = st with { ProxyId = null, Enabled = false };
                         _routeStates[key] = st;

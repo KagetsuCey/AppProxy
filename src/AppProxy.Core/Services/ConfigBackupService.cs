@@ -300,7 +300,7 @@ public static class ConfigBackupService
             target.SharedProxyBypassCn = imported.SharedProxyBypassCn;
             target.SharedProxyAllowLan = imported.SharedProxyAllowLan;
             target.SharedProxyRequireAuth = imported.SharedProxyRequireAuth;
-            target.SharedProxyUsername = imported.SharedProxyUsername ?? string.Empty;
+            target.SharedProxyUsername = SanitizeUsername(imported.SharedProxyUsername);
             target.SharedProxyPassword = imported.SharedProxyPassword ?? string.Empty;
             target.SharedProxyAutoStart = imported.SharedProxyAutoStart;
             target.MinimizeToTrayOnClose = imported.MinimizeToTrayOnClose;
@@ -308,9 +308,21 @@ public static class ConfigBackupService
             target.RulesDownloadProxyId = imported.RulesDownloadProxyId;
             target.UpdateCheckProxyId = imported.UpdateCheckProxyId;
             target.EncryptCredentialsWithDpapi = localDpapi;
-            target.XrayCorePath = !string.IsNullOrWhiteSpace(imported.XrayCorePath) && File.Exists(imported.XrayCorePath)
-                ? imported.XrayCorePath
-                : localXray;
+            // Never accept an executable path from a cross-machine backup file.
+            target.XrayCorePath = localXray;
+
+            var validProxyIds = target.Proxies.Select(p => p.Id).ToHashSet();
+            foreach (ProxyProfile p in target.Proxies)
+            {
+                if (p.UpstreamProxyId is Guid uid && !validProxyIds.Contains(uid))
+                {
+                    p.UpstreamProxyId = null;
+                }
+                if (p.FailoverProxyId is Guid fid && !validProxyIds.Contains(fid))
+                {
+                    p.FailoverProxyId = null;
+                }
+            }
 
             proxiesAdded = target.Proxies.Count;
             subsAdded = target.Subscriptions.Count;
@@ -383,6 +395,20 @@ public static class ConfigBackupService
             rulesAdded,
             groupsAdded,
             preRestoreBackupPath);
+    }
+
+    private static string SanitizeUsername(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var sb = new StringBuilder(raw.Length);
+        foreach (char ch in raw.Trim())
+        {
+            if (ch >= 0x21 && ch <= 0x7E && ch != ':')
+            {
+                sb.Append(ch);
+            }
+        }
+        return sb.ToString();
     }
 
     private static BackupEnvelope ParseAndValidateEnvelope(string json)

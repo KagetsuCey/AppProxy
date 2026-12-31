@@ -156,4 +156,56 @@ public class StrategyGroupAndAutoSubTests
             }
             finally { subDlg.Close(); }
         }), seedEmptyConfig: true, prefix: "AppProxy_SgUi_");
+
+    [Fact]
+    public async Task StrategyGroup_SyncScopeAndNativeHostTestProxyAndRulesComboWork()
+    {
+        var hk = new ProxyProfile { Name = "HK-1", GroupName = "HK", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.1", Port = 1080 };
+        var us = new ProxyProfile { Name = "US-1", GroupName = "US", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.2", Port = 1080 };
+        var sg = new ProxyStrategyGroup { Name = "Auto-SG", Mode = ProxyStrategyMode.UrlTest, GroupFilter = "HK", SelectedProxyId = hk.Id };
+
+        // Changing GroupFilter must re-seat SelectedProxyId to a node inside the new scope.
+        sg.GroupFilter = "US";
+        ProxyStrategyGroupService.SyncGroupActiveNames([sg], [hk, us]);
+        Assert.Equal(us.Id, sg.SelectedProxyId);
+        Assert.Equal("US-1", sg.ActiveProxyName);
+
+        // NativeMessagingHostRunner testProxy on a Strategy Group probes the group without throwing "Proxy node not found."
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_SgProbe_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var cfgSvc = new ConfigService(AppPaths.GetConfigFilePath(tempDir));
+            cfgSvc.Save(new AppConfig { Proxies = [hk, us], StrategyGroups = [sg] });
+            using var host = new NativeMessagingHostRunner(tempDir);
+            string resp = await host.HandleMessageJsonAsync(JsonSerializer.Serialize(new
+            {
+                id = "1",
+                type = "testProxy",
+                proxyId = sg.Id.ToString("D")
+            }));
+            using JsonDocument doc = JsonDocument.Parse(resp);
+            Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal(sg.Id.ToString("D"), doc.RootElement.GetProperty("data").GetProperty("proxyId").GetString());
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+
+        // RoutingRulesDialog TargetProxyCombo includes strategy groups.
+        await WpfTestHost.WithViewModelAsync((vm, _) =>
+        {
+            vm.AddOrUpdateProxy(hk);
+            vm.AddOrUpdateStrategyGroup(sg);
+            var dlg = new RoutingRulesDialog(vm);
+            try
+            {
+                var combo = Assert.IsType<System.Windows.Controls.ComboBox>(dlg.FindName("TargetProxyCombo"));
+                var items = combo.ItemsSource.Cast<RuleProxyChoice>().ToList();
+                Assert.Contains(items, i => i.Id == sg.Id);
+            }
+            finally { dlg.Close(); }
+        }, seedEmptyConfig: true, prefix: "AppProxy_SgRuleCombo_");
+    }
 }

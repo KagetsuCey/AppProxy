@@ -89,8 +89,17 @@ public partial class ConfigBackupDialog : FluentWindow
         {
             AppConfig snapshot = _vm.BuildCurrentConfigSnapshot();
             ConfigBackupExportResult result = ConfigBackupService.ExportToJson(snapshot, passphrase, _vm.AppVersionDisplay);
-            File.WriteAllText(dlg.FileName, result.Json);
-            ConfigService.TryRestrictFileToCurrentUser(dlg.FileName);
+            string tempPath = $"{dlg.FileName}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempPath, result.Json);
+                ConfigService.TryRestrictFileToCurrentUser(tempPath);
+                File.Move(tempPath, dlg.FileName, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
 
             string msg = result.UnprotectedFailureCount > 0
                 ? AppLocalization.T(
@@ -116,6 +125,13 @@ public partial class ConfigBackupDialog : FluentWindow
 
         try
         {
+            var fi = new FileInfo(dlg.FileName);
+            if (fi.Length > ConfigBackupService.MaxBackupBytes)
+            {
+                throw new InvalidDataException(AppLocalization.T(
+                    "备份文件体积超出安全上限（最大 16 MB）。",
+                    "Backup file exceeds safety size limit (max 16 MB)."));
+            }
             string json = File.ReadAllText(dlg.FileName);
             ConfigBackupPreview preview = ConfigBackupService.InspectBackupJson(json);
             _selectedJson = json;

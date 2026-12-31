@@ -694,6 +694,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
                             }
                         }
 
+                        var existingGroupIds = StrategyGroups.Select(g => g.Id).ToHashSet();
+                        foreach (ProxyStrategyGroup sg in fresh.StrategyGroups ?? [])
+                        {
+                            if (existingGroupIds.Add(sg.Id))
+                            {
+                                StrategyGroups.Add(sg);
+                            }
+                        }
+
                         _config.CnRulesLastUpdatedUtc = fresh.CnRulesLastUpdatedUtc;
                     }
                     finally

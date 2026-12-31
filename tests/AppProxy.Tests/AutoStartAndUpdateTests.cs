@@ -152,4 +152,21 @@ public class AutoStartAndUpdateTests
             () => new SettingsPageView(),
             (_, view, _) => Assert.NotNull(view),
             prefix: "AppProxy_UpdUi_");
+
+    [Fact]
+    public void AppUpdateService_RejectsUntrustedHostsAndSanitizesReleaseUrls()
+    {
+        Assert.Throws<InvalidDataException>(() => AppUpdateService.ValidateUrl("https://evil.example/app.zip", allowLoopback: false));
+        Assert.Throws<InvalidDataException>(() => AppUpdateService.ValidateUrl("https://user:pass@github.com/KagetsuCey/AppProxy/releases/latest", allowLoopback: false));
+        Assert.Throws<InvalidDataException>(() => AppUpdateService.ValidateUrl("http://github.com/KagetsuCey/AppProxy/releases/latest", allowLoopback: false));
+        AppUpdateService.ValidateUrl("https://github.com/KagetsuCey/AppProxy/releases/download/v1.5.0/app.zip", allowLoopback: false);
+        AppUpdateService.ValidateUrl("https://objects.githubusercontent.com/some/asset", allowLoopback: false);
+
+        Assert.Equal(AppUpdateService.OfficialReleasesPageUrl, AppUpdateService.SanitizeReleaseUrl("file:///C:/Windows/System32/cmd.exe"));
+        Assert.Equal(AppUpdateService.OfficialReleasesPageUrl, AppUpdateService.SanitizeReleaseUrl("https://evil.example/KagetsuCey/AppProxy/releases"));
+        Assert.Equal(AppUpdateService.OfficialReleasesPageUrl, AppUpdateService.SanitizeReleaseUrl("https://github.com/other/repo/releases/latest"));
+        Assert.Equal(
+            "https://github.com/KagetsuCey/AppProxy/releases/tag/v1.5.0",
+            AppUpdateService.SanitizeReleaseUrl("https://github.com/KagetsuCey/AppProxy/releases/tag/v1.5.0"));
+    }
 }

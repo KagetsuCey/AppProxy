@@ -15,6 +15,7 @@ public partial class App : Application
 
     private SingleInstanceGuard? _singleInstanceGuard;
     private int _fatalReported;
+    private bool _isExiting;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -49,7 +50,7 @@ public partial class App : Application
                     {
                         try
                         {
-                            if (mainWindow.IsLoaded)
+                            if (!_isExiting)
                             {
                                 mainWindow.BringToForeground();
                             }
@@ -84,6 +85,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _isExiting = true;
         DispatcherUnhandledException -= OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
         _singleInstanceGuard?.Dispose();

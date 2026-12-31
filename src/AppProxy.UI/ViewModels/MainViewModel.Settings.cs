@@ -212,7 +212,7 @@ public partial class MainViewModel
 
     partial void OnAutoStartWithWindowsChanged(bool value)
     {
-        if (_isInitializing) return;
+        if (_isInitializing || !ShouldAutoSyncNativeMessagingRegistration()) return;
         try
         {
             AutoStartService.SetEnabled(value);
@@ -1499,7 +1499,7 @@ public partial class MainViewModel
     [RelayCommand]
     private void OpenUpdateReleasePage()
     {
-        string url = _lastUpdateResult?.ReleaseUrl ?? "https://github.com/KagetsuCey/AppProxy/releases/latest";
+        string url = AppUpdateService.SanitizeReleaseUrl(_lastUpdateResult?.ReleaseUrl);
         try
         {
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
