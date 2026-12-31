@@ -68,6 +68,8 @@ public sealed partial class ProxySubscription : ObservableObject
 
     [ObservableProperty]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [NotifyPropertyChangedFor(nameof(HasAutoUpdate))]
+    [NotifyPropertyChangedFor(nameof(AutoUpdateDisplay))]
     private int? _updateIntervalHours;
 
     [ObservableProperty]
@@ -80,6 +82,44 @@ public sealed partial class ProxySubscription : ObservableObject
 
     [JsonIgnore]
     public bool HasGroupName => !string.IsNullOrWhiteSpace(GroupName);
+
+    [JsonIgnore]
+    public bool HasAutoUpdate => UpdateIntervalHours.HasValue;
+
+    [JsonIgnore]
+    public string AutoUpdateDisplay => UpdateIntervalHours switch
+    {
+        null => string.Empty,
+        0 => AppLocalization.T("启动时更新", "On startup"),
+        int h when h > 0 && h % 24 == 0 => AppLocalization.T($"每 {h / 24} 天", $"Every {h / 24}d"),
+        int h when h > 0 => AppLocalization.T($"每 {h} 小时", $"Every {h}h"),
+        _ => string.Empty
+    };
+
+    public bool IsDueForAutoUpdate(DateTime utcNow, bool isStartup)
+    {
+        if (!UpdateIntervalHours.HasValue || string.IsNullOrWhiteSpace(Url))
+        {
+            return false;
+        }
+
+        int interval = UpdateIntervalHours.Value;
+        if (interval == 0)
+        {
+            return isStartup;
+        }
+        if (interval < 0)
+        {
+            return false;
+        }
+        if (!LastUpdatedUtc.HasValue)
+        {
+            return true;
+        }
+
+        DateTime lastUtc = DateTime.SpecifyKind(LastUpdatedUtc.Value, DateTimeKind.Utc);
+        return (utcNow - lastUtc) >= TimeSpan.FromHours(interval);
+    }
 
     [JsonIgnore]
     public bool HasError => !string.IsNullOrWhiteSpace(LastError);

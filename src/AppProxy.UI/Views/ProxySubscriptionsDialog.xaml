@@ -88,11 +88,22 @@
                     </Grid>
 
                     <DockPanel LastChildFill="False">
-                        <CheckBox x:Name="AutoGroupCheckBox"
-                                  DockPanel.Dock="Left"
-                                  VerticalAlignment="Center"
-                                  IsChecked="True"
-                                  Content="{DynamicResource Str_Sub_AutoGroup}" />
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                            <CheckBox x:Name="AutoGroupCheckBox"
+                                      VerticalAlignment="Center"
+                                      IsChecked="True"
+                                      Margin="0,0,14,0"
+                                      Content="{DynamicResource Str_Sub_AutoGroup}" />
+                            <TextBlock Text="{DynamicResource Str_Sub_AutoUpdateLabel}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,6,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ComboBox x:Name="AutoUpdateCombo"
+                                      Width="128"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Value" />
+                        </StackPanel>
 
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <ui:Button x:Name="CancelEditButton"
@@ -205,6 +216,21 @@
                                                            FontSize="11"
                                                            Margin="0,0,10,0"
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Text="{Binding AutoUpdateDisplay}"
+                                                           FontSize="11"
+                                                           Margin="0,0,10,0"
+                                                           Foreground="{DynamicResource SemanticSuccessBrush}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasAutoUpdate}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                                 <TextBlock Text="{Binding TrafficSummaryText}"
                                                            FontSize="11"
                                                            Foreground="{DynamicResource SemanticInfoBrush}">

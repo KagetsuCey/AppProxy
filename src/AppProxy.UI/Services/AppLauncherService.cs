@@ -141,7 +141,8 @@ public sealed class AppLauncherService : IDisposable
         string? xrayCorePath = null,
         BrowserAccountProfile? account = null,
         IEnumerable<RoutingRule>? routingRules = null,
-        IEnumerable<ProxyProfile>? allProxies = null)
+        IEnumerable<ProxyProfile>? allProxies = null,
+        IEnumerable<ProxyStrategyGroup>? strategyGroups = null)
     {
         if (string.IsNullOrWhiteSpace(app.ExePath) || !File.Exists(app.ExePath))
         {
@@ -166,7 +167,8 @@ public sealed class AppLauncherService : IDisposable
             xrayCorePath,
             baseDir,
             routingRules,
-            allProxies);
+            allProxies,
+            strategyGroups);
 
         string? profileDirScope = request.ResolveInstanceProfileScope(baseDir);
         string? excludeProfileSubtree = request.ResolveExcludedProfileSubtree(baseDir);
@@ -347,7 +349,9 @@ public sealed class AppLauncherService : IDisposable
         ProxyProfile? newProxy,
         IEnumerable<ProxyProfile>? allProxies,
         string? xrayCorePath,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<ProxyProfile>? overrideCandidates = null,
+        Guid? overrideProxyId = null)
     {
         if (!_connectedPipes.TryGetValue(bridgePid, out BridgePipeClient? pipeClient))
         {
@@ -357,12 +361,15 @@ public sealed class AppLauncherService : IDisposable
         IReadOnlyDictionary<Guid, ProxyProfile>? lookup = allProxies is not null
             ? ProxyChainResolver.BuildLookup(allProxies)
             : null;
+        BridgeProxyConfig? proxyDto = overrideCandidates is { Count: > 0 }
+            ? BridgeProxyConfig.FromCandidates(overrideCandidates, lookup)
+            : (newProxy is not null ? BridgeProxyConfig.FromProfile(newProxy, lookup) : null);
         var cmd = new UiBridgeCommand
         {
             CommandId = Guid.NewGuid().ToString("N"),
             Type = "switch_proxy",
-            ProxyId = newProxy?.Id,
-            Proxy = newProxy is not null ? BridgeProxyConfig.FromProfile(newProxy, lookup) : null,
+            ProxyId = overrideProxyId ?? newProxy?.Id,
+            Proxy = proxyDto,
             XrayCorePath = string.IsNullOrWhiteSpace(xrayCorePath) ? null : xrayCorePath.Trim()
         };
 

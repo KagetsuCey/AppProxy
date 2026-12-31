@@ -341,7 +341,15 @@ public partial class MainViewModel
         else
         {
             var found = Proxies.FirstOrDefault(p => p.Id == app.ProxyProfileId);
-            app.BoundProxyName = found?.Name ?? "Direct";
+            if (found is not null)
+            {
+                app.BoundProxyName = found.Name;
+            }
+            else
+            {
+                var foundGroup = StrategyGroups.FirstOrDefault(g => g.Id == app.ProxyProfileId);
+                app.BoundProxyName = foundGroup is not null ? $"⚡ {foundGroup.Name}" : "Direct";
+            }
         }
 
         foreach (BrowserAccountProfile account in app.BrowserAccounts)
@@ -353,7 +361,15 @@ public partial class MainViewModel
             else
             {
                 var foundAcc = Proxies.FirstOrDefault(p => p.Id == account.ProxyProfileId);
-                account.BoundProxyName = foundAcc?.Name ?? "Direct";
+                if (foundAcc is not null)
+                {
+                    account.BoundProxyName = foundAcc.Name;
+                }
+                else
+                {
+                    var foundGroup = StrategyGroups.FirstOrDefault(g => g.Id == account.ProxyProfileId);
+                    account.BoundProxyName = foundGroup is not null ? $"⚡ {foundGroup.Name}" : "Direct";
+                }
             }
         }
 
@@ -368,7 +384,7 @@ public partial class MainViewModel
     {
         ArgumentNullException.ThrowIfNull(app);
         ProxyProfile? selectedProxy = app.ProxyProfileId is not null
-            ? Proxies.FirstOrDefault(p => p.Id == app.ProxyProfileId)
+            ? ProxyStrategyGroupService.ResolveEffectiveProxy(app.ProxyProfileId.Value, Proxies.ToList(), StrategyGroups.ToList(), out _)
             : null;
         ProxySecurityPolicyPreset preset = ProxySecurityPolicyAdvisor.ApplyTo(app, selectedProxy);
         SyncAppBoundProxyName(app);
@@ -469,7 +485,7 @@ public partial class MainViewModel
 
         SaveConfiguration();
         ProxyProfile? proxy = app.ProxyProfileId is not null
-            ? Proxies.FirstOrDefault(p => p.Id == app.ProxyProfileId)
+            ? ProxyStrategyGroupService.ResolveEffectiveProxy(app.ProxyProfileId.Value, Proxies.ToList(), StrategyGroups.ToList(), out _)
             : null;
 
         StatusMessage = $"Launching standalone bridge and injecting {app.Name}...";
@@ -483,7 +499,8 @@ public partial class MainViewModel
             preferredNic,
             XrayCorePath,
             routingRules: RoutingRules,
-            allProxies: Proxies);
+            allProxies: Proxies,
+            strategyGroups: StrategyGroups);
         RefreshBridgeSummary();
         StatusMessage = msg;
         if (!ok)
@@ -589,7 +606,7 @@ public partial class MainViewModel
         SaveConfiguration();
 
         ProxyProfile? proxy = account.ProxyProfileId is not null
-            ? Proxies.FirstOrDefault(p => p.Id == account.ProxyProfileId)
+            ? ProxyStrategyGroupService.ResolveEffectiveProxy(account.ProxyProfileId.Value, Proxies.ToList(), StrategyGroups.ToList(), out _)
             : null;
 
         StatusMessage = AppLocalization.T($"正在通过独立桥接启动 {app.Name} ({account.Name})...", $"Launching {app.Name} ({account.Name}) via bridge...");
@@ -604,7 +621,8 @@ public partial class MainViewModel
             XrayCorePath,
             account,
             RoutingRules,
-            Proxies);
+            Proxies,
+            StrategyGroups);
         RefreshBridgeSummary();
         StatusMessage = msg;
         if (!ok)

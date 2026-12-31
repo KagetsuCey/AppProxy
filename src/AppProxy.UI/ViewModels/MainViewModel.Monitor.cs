@@ -484,9 +484,11 @@ public partial class MainViewModel
         Guid previousId = item.CurrentProxyId ?? Guid.Empty;
         if (targetProxyId == previousId) return;
 
+        ProxyStrategyGroup? matchedGroup = null;
         ProxyProfile? newProxy = targetProxyId == Guid.Empty
             ? null
-            : Proxies.FirstOrDefault(p => p.Id == targetProxyId);
+            : ProxyStrategyGroupService.ResolveEffectiveProxy(
+                targetProxyId, Proxies.ToList(), StrategyGroups.ToList(), out matchedGroup);
 
         if (targetProxyId != Guid.Empty && newProxy is null)
         {
@@ -508,15 +510,20 @@ public partial class MainViewModel
         item.IsSwitching = true;
         try
         {
+            IReadOnlyList<ProxyProfile>? overrideCandidates = matchedGroup is not null
+                ? ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(matchedGroup, Proxies.ToList())
+                : null;
             var (ok, msg) = await _launcher.SwitchBridgeProxyAsync(
                 item.BridgePid,
                 newProxy,
                 Proxies,
-                XrayCorePath);
+                XrayCorePath,
+                overrideCandidates: overrideCandidates,
+                overrideProxyId: matchedGroup?.Id ?? newProxy?.Id);
             if (ok)
             {
-                item.CurrentProxyId = newProxy?.Id;
-                item.CurrentProxyName = newProxy?.Name ?? "Direct";
+                item.CurrentProxyId = matchedGroup?.Id ?? newProxy?.Id;
+                item.CurrentProxyName = matchedGroup is not null ? $"⚡ {matchedGroup.Name}" : (newProxy?.Name ?? "Direct");
                 StatusMessage = msg;
             }
             else

@@ -286,6 +286,18 @@ public sealed class NativeMessagingHostRunner : IDisposable
         }
     }
 
+    private bool IsValidProxyOrGroupId(Guid id) =>
+        _config.Proxies.Any(p => p.Id == id) ||
+        (_config.StrategyGroups?.Any(g => g.Id == id) == true);
+
+    private static bool IsValidProxyOrGroupId(AppConfig cfg, Guid id) =>
+        cfg.Proxies.Any(p => p.Id == id) ||
+        (cfg.StrategyGroups?.Any(g => g.Id == id) == true);
+
+    private static string? ResolveProxyOrGroupName(AppConfig cfg, Guid id) =>
+        cfg.Proxies.FirstOrDefault(p => p.Id == id)?.Name ??
+        cfg.StrategyGroups?.FirstOrDefault(g => g.Id == id)?.Name;
+
     private async Task ReloadConfigIfChangedUnderLockAsync(CancellationToken ct = default)
     {
         string? diskHash = _configService.TryComputeFileHash();
@@ -303,7 +315,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
         foreach (var key in _routeStates.Keys.ToList())
         {
             NativeRouteState st = _routeStates[key];
-            if (st.ProxyId.HasValue && _config.Proxies.All(p => p.Id != st.ProxyId.Value))
+            if (st.ProxyId.HasValue && !IsValidProxyOrGroupId(st.ProxyId.Value))
             {
                 st = st with { ProxyId = null, Enabled = false };
                 _routeStates[key] = st;
@@ -327,7 +339,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             foreach (var key in _routeStates.Keys.ToList())
             {
                 NativeRouteState st = _routeStates[key];
-                if (st.ProxyId.HasValue && _config.Proxies.All(p => p.Id != st.ProxyId.Value))
+                if (st.ProxyId.HasValue && !IsValidProxyOrGroupId(st.ProxyId.Value))
                 {
                     st = st with { ProxyId = null, Enabled = false };
                     _routeStates[key] = st;
@@ -360,8 +372,14 @@ public sealed class NativeMessagingHostRunner : IDisposable
             if (enabled && proxyId.HasValue)
             {
                 IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
-                ProxyProfile? proxy = lookup.GetValueOrDefault(proxyId.Value)
-                    ?? throw new InvalidOperationException("Selected proxy node no longer exists in AppProxy config.");
+                ProxyProfile? proxy = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                    proxyId.Value, _config.Proxies, _config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+                if (proxy is null)
+                {
+                    throw new InvalidOperationException(matchedGroup is not null
+                        ? AppLocalization.T($"策略组「{matchedGroup.Name}」内暂无可用节点。", $"Strategy group \"{matchedGroup.Name}\" has no available nodes.")
+                        : "Selected proxy node no longer exists in AppProxy config.");
+                }
                 _ = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out string? chainError);
                 if (!string.IsNullOrEmpty(chainError))
                 {
@@ -648,25 +666,32 @@ public sealed class NativeMessagingHostRunner : IDisposable
         IReadOnlyList<ProxyProfile>? upstreamHops = null;
         Dictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsById = null;
 
-        if (state.Enabled && state.ProxyId.HasValue && lookup.TryGetValue(state.ProxyId.Value, out ProxyProfile? found))
+        if (state.Enabled && state.ProxyId.HasValue)
         {
-            proxy = found.Clone();
-            IReadOnlyList<ProxyProfile> candidates = ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
-            failoverCandidates = candidates.Select(p => p.Clone()).ToList();
-
-            upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
-            foreach (ProxyProfile candidate in candidates)
+            ProxyProfile? found = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                state.ProxyId.Value, _config.Proxies, _config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+            if (found is not null)
             {
-                IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(candidate, lookup, out _);
-                if (chain.Count > 1)
+                IReadOnlyList<ProxyProfile> candidates = matchedGroup is not null
+                    ? ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(matchedGroup, _config.Proxies)
+                    : ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
+                failoverCandidates = candidates.Select(p => p.Clone()).ToList();
+                proxy = failoverCandidates[0];
+
+                upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
+                foreach (ProxyProfile candidate in candidates)
                 {
-                    upstreamChainsById[candidate.Id] = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                    IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(candidate, lookup, out _);
+                    if (chain.Count > 1)
+                    {
+                        upstreamChainsById[candidate.Id] = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                    }
                 }
-            }
 
-            if (upstreamChainsById.TryGetValue(proxy.Id, out IReadOnlyList<ProxyProfile>? primaryHops))
-            {
-                upstreamHops = primaryHops;
+                if (upstreamChainsById.TryGetValue(proxy.Id, out IReadOnlyList<ProxyProfile>? primaryHops))
+                {
+                    upstreamHops = primaryHops;
+                }
             }
         }
 
@@ -769,7 +794,16 @@ public sealed class NativeMessagingHostRunner : IDisposable
             if (!route.Enabled) continue;
             anyRouteEnabled = true;
             if (!route.ProxyId.HasValue) continue;
-            if (lookup.TryGetValue(route.ProxyId.Value, out ProxyProfile? found))
+            ProxyProfile? found = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                route.ProxyId.Value, _config.Proxies, _config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+            if (matchedGroup is not null)
+            {
+                foreach (ProxyProfile candidate in ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(matchedGroup, _config.Proxies))
+                {
+                    activeIds.Add(candidate.Id);
+                }
+            }
+            else if (found is not null)
             {
                 foreach (ProxyProfile candidate in ProxyChainResolver.ResolveFailoverCandidates(found, lookup))
                 {
@@ -790,7 +824,16 @@ public sealed class NativeMessagingHostRunner : IDisposable
                 {
                     continue;
                 }
-                if (lookup.TryGetValue(rule.TargetProxyId.Value, out ProxyProfile? ruleProxy))
+                ProxyProfile? ruleProxy = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                    rule.TargetProxyId.Value, _config.Proxies, _config.StrategyGroups, out ProxyStrategyGroup? ruleGroup);
+                if (ruleGroup is not null)
+                {
+                    foreach (ProxyProfile candidate in ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(ruleGroup, _config.Proxies))
+                    {
+                        activeIds.Add(candidate.Id);
+                    }
+                }
+                else if (ruleProxy is not null)
                 {
                     foreach (ProxyProfile candidate in ProxyChainResolver.ResolveFailoverCandidates(ruleProxy, lookup))
                     {
@@ -1139,13 +1182,19 @@ public sealed class NativeMessagingHostRunner : IDisposable
             ip,
             isFakeIpDomain: false,
             hasProxy: hasProxy,
-            hasRuleTargetProxy: id => cfg.Proxies.Any(p => p.Id == id));
+            hasRuleTargetProxy: id => IsValidProxyOrGroupId(cfg, id));
         RoutingRule? matched = FindFirstMatchingRule(cfg.RoutingRules, normalizedHost, ip);
-        ProxyProfile? decisionTarget = decision.TargetProxyId is Guid dTid
-            ? cfg.Proxies.FirstOrDefault(p => p.Id == dTid)
+        string? decisionTargetId = decision.TargetProxyId is Guid dTid && IsValidProxyOrGroupId(cfg, dTid)
+            ? dTid.ToString("D")
             : null;
-        ProxyProfile? matchedTarget = matched?.TargetProxyId is Guid mTid
-            ? cfg.Proxies.FirstOrDefault(p => p.Id == mTid)
+        string? decisionTargetName = decision.TargetProxyId is Guid dTidName
+            ? ResolveProxyOrGroupName(cfg, dTidName)
+            : null;
+        string? matchedTargetId = matched?.TargetProxyId is Guid mTid && IsValidProxyOrGroupId(cfg, mTid)
+            ? mTid.ToString("D")
+            : null;
+        string? matchedTargetName = matched?.TargetProxyId is Guid mTidName
+            ? ResolveProxyOrGroupName(cfg, mTidName)
             : null;
 
         return new
@@ -1156,8 +1205,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
             suggestedPattern,
             action = decision.Action.ToString(),
             reason = decision.Reason,
-            targetProxyId = decisionTarget?.Id.ToString("D"),
-            targetProxyName = decisionTarget?.Name,
+            targetProxyId = decisionTargetId,
+            targetProxyName = decisionTargetName,
             matchedRule = matched is null
                 ? null
                 : new
@@ -1166,8 +1215,8 @@ public sealed class NativeMessagingHostRunner : IDisposable
                     type = matched.Type.ToString(),
                     pattern = matched.Pattern,
                     action = matched.Action.ToString(),
-                    targetProxyId = matchedTarget?.Id.ToString("D"),
-                    targetProxyName = matchedTarget?.Name,
+                    targetProxyId = matchedTargetId,
+                    targetProxyName = matchedTargetName,
                     comment = matched.Comment ?? string.Empty
                 }
         };
@@ -1244,8 +1293,14 @@ public sealed class NativeMessagingHostRunner : IDisposable
             if (action == RoutingAction.Proxy && targetProxyId.HasValue)
             {
                 IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(latest.Proxies);
-                ProxyProfile targetProxy = lookup.GetValueOrDefault(targetProxyId.Value)
-                    ?? throw new InvalidOperationException("Selected proxy node no longer exists in AppProxy config.");
+                ProxyProfile? targetProxy = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                    targetProxyId.Value, latest.Proxies, latest.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+                if (targetProxy is null)
+                {
+                    throw new InvalidOperationException(matchedGroup is not null
+                        ? AppLocalization.T($"策略组「{matchedGroup.Name}」内暂无可用节点。", $"Strategy group \"{matchedGroup.Name}\" has no available nodes.")
+                        : "Selected proxy node no longer exists in AppProxy config.");
+                }
                 _ = ProxyChainResolver.ResolveUpstreamChain(targetProxy, lookup, out string? chainError);
                 if (!string.IsNullOrEmpty(chainError))
                 {
@@ -1258,7 +1313,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
                         "所选节点或其前置链路依赖 Xray-core，请先在 AppProxy 设置页配置或下载 xray.exe。",
                         "Selected node or its upstream chain requires Xray-core. Configure or download xray.exe in AppProxy Settings first."));
                 }
-                targetProxyName = targetProxy.Name;
+                targetProxyName = matchedGroup?.Name ?? targetProxy.Name;
             }
 
             RoutingRule? existing = latest.RoutingRules.FirstOrDefault(r =>
@@ -1429,13 +1484,41 @@ public sealed class NativeMessagingHostRunner : IDisposable
     {
         bool xrayAvailable = XrayCoreManager.ResolveXrayPath(_config.XrayCorePath, _baseDir) is not null;
         IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(_config.Proxies);
-        var sanitizedProxies = _config.Proxies.Select(p => new
+        var sanitizedProxies = new List<object>();
+        if (_config.StrategyGroups is { Count: > 0 })
+        {
+            ProxyStrategyGroupService.SyncGroupActiveNames(_config.StrategyGroups, _config.Proxies);
+            string groupLabel = AppLocalization.T("策略组", "Strategy Groups");
+            foreach (ProxyStrategyGroup g in _config.StrategyGroups)
+            {
+                IReadOnlyList<ProxyProfile> candidates = ProxyStrategyGroupService.GetCandidates(g, _config.Proxies);
+                sanitizedProxies.Add(new
+                {
+                    id = g.Id.ToString("D"),
+                    name = g.Name,
+                    group = groupLabel,
+                    protocol = g.ProtocolDisplay,
+                    endpoint = g.StatusDisplay,
+                    isStrategyGroup = true,
+                    requiresXray = candidates.Any(p => ProxyChainResolver.ChainRequiresXray(p, lookup)),
+                    hasChain = false,
+                    hasFailover = candidates.Count > 1,
+                    latencyMs = g.LastLatencyMs,
+                    exitIp = string.Empty,
+                    exitCountryCode = string.Empty,
+                    exitLocation = string.Empty
+                });
+            }
+        }
+
+        sanitizedProxies.AddRange(_config.Proxies.Select(p => (object)new
         {
             id = p.Id.ToString("D"),
             name = p.Name,
             group = p.GroupName ?? string.Empty,
             protocol = p.ProtocolDisplay,
             endpoint = p.EndpointDisplay,
+            isStrategyGroup = false,
             requiresXray = ProxyChainResolver.ChainRequiresXray(p, lookup),
             hasChain = p.UpstreamProxyId.HasValue && lookup.ContainsKey(p.UpstreamProxyId.Value),
             hasFailover = p.FailoverProxyId.HasValue && lookup.ContainsKey(p.FailoverProxyId.Value),
@@ -1443,7 +1526,7 @@ public sealed class NativeMessagingHostRunner : IDisposable
             exitIp = p.ExitIp ?? string.Empty,
             exitCountryCode = p.ExitCountryCode ?? string.Empty,
             exitLocation = p.ExitLocation ?? string.Empty
-        }).ToList();
+        }));
 
         return new
         {

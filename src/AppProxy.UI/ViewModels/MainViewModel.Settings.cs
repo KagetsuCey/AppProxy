@@ -801,6 +801,10 @@ public partial class MainViewModel
         Dictionary<Guid, string> lookup = Proxies
             .GroupBy(p => p.Id)
             .ToDictionary(g => g.Key, g => g.First().Name ?? string.Empty);
+        foreach (ProxyStrategyGroup sg in StrategyGroups)
+        {
+            lookup.TryAdd(sg.Id, $"⚡ {sg.Name}");
+        }
 
         foreach (RoutingRule rule in RoutingRules)
         {
@@ -1126,6 +1130,7 @@ public partial class MainViewModel
         try
         {
             _config.Proxies = Proxies.ToList();
+            _config.StrategyGroups = StrategyGroups.ToList();
             _config.RoutingRules = RoutingRules.ToList();
             _config.BypassGlobalTun = BypassGlobalTun;
             _config.PreferredOutboundInterface = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
@@ -1167,6 +1172,7 @@ public partial class MainViewModel
         try
         {
             _config.Proxies = Proxies.ToList();
+            _config.StrategyGroups = StrategyGroups.ToList();
             _config.RoutingRules = RoutingRules.ToList();
             _config.BypassGlobalTun = BypassGlobalTun;
             _config.PreferredOutboundInterface = string.IsNullOrWhiteSpace(PreferredOutboundInterface)

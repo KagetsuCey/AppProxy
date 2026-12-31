@@ -437,11 +437,23 @@ public partial class MainViewModel
         IsRefreshingProxyChoices = true;
         try
         {
-            var desired = new List<(Guid Id, string DisplayName, ProxyProfile? Proxy)>(Proxies.Count + 1)
+            var desired = new List<(Guid Id, string DisplayName, ProxyProfile? Proxy)>(Proxies.Count + StrategyGroups.Count + 1)
             {
                 (Guid.Empty, AppLocalization.T("直连 (Direct)", "Direct"), null)
             };
             var desiredIds = new HashSet<Guid> { Guid.Empty };
+
+            ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
+            foreach (ProxyStrategyGroup sg in StrategyGroups)
+            {
+                if (desiredIds.Add(sg.Id))
+                {
+                    string label = string.IsNullOrWhiteSpace(sg.ActiveProxyName)
+                        ? $"⚡ {sg.Name} [{sg.ProtocolDisplay}]"
+                        : $"⚡ {sg.Name} ({sg.ActiveProxyName})";
+                    desired.Add((sg.Id, label, null));
+                }
+            }
 
             foreach (ProxyProfile proxy in Proxies)
             {
@@ -1689,6 +1701,14 @@ public partial class MainViewModel
                     rule.TargetProxyName = string.Empty;
                 }
             }
+            foreach (ProxyStrategyGroup sg in StrategyGroups)
+            {
+                if (sg.SelectedProxyId == proxy.Id)
+                {
+                    sg.SelectedProxyId = null;
+                }
+            }
+            ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
         }
         finally
         {
@@ -1883,11 +1903,12 @@ public partial class MainViewModel
     private int CleanupRemovedProxyReferences()
     {
         var validIds = Proxies.Select(p => p.Id).ToHashSet();
+        var validGroupIds = StrategyGroups.Select(g => g.Id).ToHashSet();
         int clearedAppBindings = 0;
 
         foreach (AppProfile app in Apps)
         {
-            if (app.ProxyProfileId is Guid pid && !validIds.Contains(pid))
+            if (app.ProxyProfileId is Guid pid && !validIds.Contains(pid) && !validGroupIds.Contains(pid))
             {
                 app.ProxyProfileId = null;
                 clearedAppBindings++;
@@ -1895,7 +1916,7 @@ public partial class MainViewModel
 
             foreach (BrowserAccountProfile account in app.BrowserAccounts)
             {
-                if (account.ProxyProfileId is Guid apid && !validIds.Contains(apid))
+                if (account.ProxyProfileId is Guid apid && !validIds.Contains(apid) && !validGroupIds.Contains(apid))
                 {
                     account.ProxyProfileId = null;
                     clearedAppBindings++;
@@ -1923,19 +1944,28 @@ public partial class MainViewModel
             }
         }
 
-        if (SharedProxyNodeId != Guid.Empty && !validIds.Contains(SharedProxyNodeId))
+        if (SharedProxyNodeId != Guid.Empty && !validIds.Contains(SharedProxyNodeId) && !validGroupIds.Contains(SharedProxyNodeId))
         {
             SharedProxyNodeId = Guid.Empty;
         }
 
         foreach (RoutingRule rule in RoutingRules)
         {
-            if (rule.TargetProxyId is Guid tid && !validIds.Contains(tid))
+            if (rule.TargetProxyId is Guid tid && !validIds.Contains(tid) && !validGroupIds.Contains(tid))
             {
                 rule.TargetProxyId = null;
                 rule.TargetProxyName = string.Empty;
             }
         }
+
+        foreach (ProxyStrategyGroup sg in StrategyGroups)
+        {
+            if (sg.SelectedProxyId is Guid selId && !validIds.Contains(selId))
+            {
+                sg.SelectedProxyId = null;
+            }
+        }
+        ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
 
         return clearedAppBindings;
     }
@@ -2121,5 +2151,171 @@ public partial class MainViewModel
         StatusMessage = removeNodes
             ? AppLocalization.T($"已删除订阅「{subscription.Name}」及其关联节点", $"Deleted subscription \"{subscription.Name}\" and its nodes")
             : AppLocalization.T($"已删除订阅「{subscription.Name}」（已保留节点）", $"Deleted subscription \"{subscription.Name}\" (nodes kept)");
+    }
+
+    public void AddOrUpdateStrategyGroup(ProxyStrategyGroup edited)
+    {
+        ArgumentNullException.ThrowIfNull(edited);
+        ProxyStrategyGroup? existing = StrategyGroups.FirstOrDefault(g => g.Id == edited.Id);
+        if (existing is not null)
+        {
+            int idx = StrategyGroups.IndexOf(existing);
+            StrategyGroups[idx] = edited;
+        }
+        else
+        {
+            StrategyGroups.Add(edited);
+        }
+
+        ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
+        RefreshProxyChoices();
+        foreach (AppProfile app in Apps) SyncAppBoundProxyName(app);
+        SaveConfiguration();
+        SyncSharedProxyRoutingIfRunning();
+        StatusMessage = AppLocalization.T($"已保存策略组: {edited.Name}", $"Saved strategy group: {edited.Name}");
+    }
+
+    public void DeleteStrategyGroup(ProxyStrategyGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        if (!StrategyGroups.Remove(group)) return;
+
+        CleanupRemovedProxyReferences();
+        foreach (AppProfile app in Apps) SyncAppBoundProxyName(app);
+        RefreshProxyChoices();
+        SaveConfiguration();
+        SyncSharedProxyRoutingIfRunning();
+        StatusMessage = AppLocalization.T($"已删除策略组: {group.Name}", $"Deleted strategy group: {group.Name}");
+    }
+
+    public async Task<StrategyProbeResult> ProbeStrategyGroupAsync(
+        ProxyStrategyGroup group,
+        CancellationToken ct = default,
+        Func<ProxyProfile, CancellationToken, Task<int?>>? customProbeAsync = null)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        group.IsProbing = true;
+        try
+        {
+            string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+                ? null
+                : PreferredOutboundInterface;
+            StrategyProbeResult result = await ProxyStrategyGroupService.ProbeAndSelectAsync(
+                group,
+                Proxies.ToList(),
+                TestProbeHost,
+                TestProbePort,
+                BypassGlobalTun,
+                preferredNic,
+                XrayCorePath,
+                ct,
+                customProbeAsync);
+
+            RefreshProxyChoices();
+            foreach (AppProfile app in Apps) SyncAppBoundProxyName(app);
+            SaveConfiguration();
+            if (result.Changed)
+            {
+                SyncSharedProxyRoutingIfRunning();
+            }
+            StatusMessage = AppLocalization.T(
+                $"策略组「{group.Name}」: {result.Summary}",
+                $"Strategy group \"{group.Name}\": {result.Summary}");
+            return result;
+        }
+        finally
+        {
+            group.IsProbing = false;
+        }
+    }
+
+    public async Task<string> ProbeAllStrategyGroupsAsync(CancellationToken ct = default)
+    {
+        if (StrategyGroups.Count == 0)
+        {
+            return AppLocalization.T("暂无策略组", "No strategy groups");
+        }
+
+        int probed = 0;
+        foreach (ProxyStrategyGroup group in StrategyGroups.ToList())
+        {
+            if (ct.IsCancellationRequested) break;
+            if (group.IsProbing) continue;
+            await ProbeStrategyGroupAsync(group, ct);
+            probed++;
+        }
+        string msg = AppLocalization.T($"已完成 {probed} 个策略组优选", $"Probed {probed} strategy group(s)");
+        StatusMessage = msg;
+        return msg;
+    }
+
+    private void StartBackgroundScheduler()
+    {
+        _startupSchedulerTimer?.Stop();
+        _startupSchedulerTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(6)
+        };
+        _startupSchedulerTimer.Tick += async (_, _) =>
+        {
+            _startupSchedulerTimer?.Stop();
+            await RunScheduledAutoUpdatesAsync(isStartup: true);
+        };
+        _startupSchedulerTimer.Start();
+
+        _schedulerTimer?.Stop();
+        _schedulerTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMinutes(5)
+        };
+        _schedulerTimer.Tick += async (_, _) => await RunScheduledAutoUpdatesAsync(isStartup: false);
+        _schedulerTimer.Start();
+    }
+
+    internal async Task RunScheduledAutoUpdatesAsync(bool isStartup, CancellationToken ct = default)
+    {
+        if (Interlocked.CompareExchange(ref _scheduledWorkRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            DateTime nowUtc = DateTime.UtcNow;
+            var dueSubs = Subscriptions
+                .Where(s => !s.IsUpdating && s.IsDueForAutoUpdate(nowUtc, isStartup))
+                .ToList();
+            foreach (ProxySubscription sub in dueSubs)
+            {
+                if (ct.IsCancellationRequested) break;
+                try
+                {
+                    await AddOrUpdateAndFetchSubscriptionAsync(sub, ct);
+                }
+                catch
+                {
+                }
+            }
+
+            nowUtc = DateTime.UtcNow;
+            var dueGroups = StrategyGroups
+                .Where(g => !g.IsProbing && g.IsDueForProbe(nowUtc))
+                .ToList();
+            foreach (ProxyStrategyGroup group in dueGroups)
+            {
+                if (ct.IsCancellationRequested) break;
+                try
+                {
+                    await ProbeStrategyGroupAsync(group, ct);
+                }
+                catch
+                {
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _scheduledWorkRunning, 0);
+        }
     }
 }

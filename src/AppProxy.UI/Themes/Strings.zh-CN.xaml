@@ -167,6 +167,22 @@
     <sys:String x:Key="Str_Sub_GroupLabel">导入分组（可选）</sys:String>
     <sys:String x:Key="Str_Sub_ProxyLabel">拉取代理</sys:String>
     <sys:String x:Key="Str_Sub_AutoGroup">未指定分组时自动智能分组</sys:String>
+    <sys:String x:Key="Str_Sub_AutoUpdateLabel">自动更新</sys:String>
+    <sys:String x:Key="Str_Proxies_StrategyGroups">策略组</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Title">自动优选 / 故障转移策略组</sys:String>
+    <sys:String x:Key="Str_DlgStrat_FormAdd">添加策略组</sys:String>
+    <sys:String x:Key="Str_DlgStrat_FormEdit">编辑策略组</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Subtitle">策略组可作为虚拟节点被应用、共享端口、分流规则与浏览器扩展直接绑定，按周期测速自动优选或按顺序故障转移。</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Name">策略组名称</sys:String>
+    <sys:String x:Key="Str_DlgStrat_NamePlaceholder">例如：自动优选-香港 / AI备用</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Mode">策略模式</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Scope">节点范围</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Interval">测速周期（分钟，0=仅手动）</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Tolerance">防抖阈值（ms，仅 URLTest）</sys:String>
+    <sys:String x:Key="Str_DlgStrat_SaveBtn">保存</sys:String>
+    <sys:String x:Key="Str_DlgStrat_ProbeBtn">优选</sys:String>
+    <sys:String x:Key="Str_DlgStrat_ProbeAllBtn">全部优选</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Empty">暂无策略组。在上方创建后即可在应用、分流规则、共享端口与扩展中选择。</sys:String>
     <sys:String x:Key="Str_Sub_CancelEdit">取消编辑</sys:String>
     <sys:String x:Key="Str_Sub_AddAndFetch">添加并拉取订阅</sys:String>
     <sys:String x:Key="Str_Sub_SaveAndUpdate">保存并更新</sys:String>

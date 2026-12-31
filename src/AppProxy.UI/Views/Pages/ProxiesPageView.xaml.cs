@@ -442,6 +442,14 @@ public partial class ProxiesPageView : UserControl
         ViewModel?.CopyProxyExitIp(proxy);
     }
 
+    private void OnManageStrategyGroupsClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+        var dlg = new StrategyGroupsDialog(vm);
+        if (OwnerWindow is { } owner) dlg.Owner = owner;
+        dlg.ShowDialog();
+    }
+
     private void OnManageSubscriptionsClick(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm) return;

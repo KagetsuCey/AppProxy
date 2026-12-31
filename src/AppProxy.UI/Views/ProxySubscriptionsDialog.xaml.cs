@@ -9,6 +9,8 @@ using Wpf.Ui.Controls;
 
 namespace AppProxy.UI.Views;
 
+public sealed record AutoUpdateIntervalChoice(int? Value, string DisplayName);
+
 public partial class ProxySubscriptionsDialog : FluentWindow
 {
     private readonly MainViewModel _viewModel;
@@ -24,6 +26,16 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         GroupCombo.ItemsSource = _viewModel.GetExistingProxyGroupNames();
         FetchProxyCombo.ItemsSource = _viewModel.XrayDownloadProxyChoices;
         FetchProxyCombo.SelectedValue = Guid.Empty;
+        AutoUpdateCombo.ItemsSource = new AutoUpdateIntervalChoice[]
+        {
+            new(null, AppLocalization.T("手动更新", "Manual")),
+            new(0, AppLocalization.T("启动时更新", "On startup")),
+            new(6, AppLocalization.T("每 6 小时", "Every 6h")),
+            new(12, AppLocalization.T("每 12 小时", "Every 12h")),
+            new(24, AppLocalization.T("每 24 小时", "Every 24h")),
+            new(72, AppLocalization.T("每 3 天", "Every 3d"))
+        };
+        AutoUpdateCombo.SelectedIndex = 0;
         SubscriptionsListView.ItemsSource = _viewModel.Subscriptions;
         _viewModel.Subscriptions.CollectionChanged += OnSubscriptionsChanged;
         Closed += (_, _) =>
@@ -70,6 +82,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         Guid? fetchProxyId = FetchProxyCombo.SelectedValue is Guid id && id != Guid.Empty ? id : null;
         string groupName = ProxyAutoGrouper.NormalizeGroupName(GroupCombo.Text);
         bool autoGroup = AutoGroupCheckBox.IsChecked == true;
+        int? updateIntervalHours = (AutoUpdateCombo.SelectedItem as AutoUpdateIntervalChoice)?.Value;
         string name = NameBox.Text.Trim();
 
         ProxySubscription target = _editing ?? new ProxySubscription();
@@ -78,6 +91,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         target.GroupName = groupName;
         target.AutoGroupNodes = autoGroup;
         target.FetchProxyId = fetchProxyId;
+        target.UpdateIntervalHours = updateIntervalHours;
 
         _isBusy = true;
         SetBusy(true, AppLocalization.T($"正在拉取订阅 {uri.Host}...", $"Fetching subscription from {uri.Host}..."));
@@ -159,6 +173,9 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         GroupCombo.Text = sub.GroupName;
         AutoGroupCheckBox.IsChecked = sub.AutoGroupNodes;
         FetchProxyCombo.SelectedValue = sub.FetchProxyId ?? Guid.Empty;
+        AutoUpdateCombo.SelectedItem = (AutoUpdateCombo.ItemsSource as IEnumerable<AutoUpdateIntervalChoice>)?
+            .FirstOrDefault(c => c.Value == sub.UpdateIntervalHours)
+            ?? (AutoUpdateCombo.ItemsSource as IEnumerable<AutoUpdateIntervalChoice>)?.FirstOrDefault();
         SubmitButton.Content = UiLocalizationManager.GetString("Str_Sub_SaveAndUpdate", "保存并更新");
         CancelEditButton.Visibility = Visibility.Visible;
         FeedbackBorder.Visibility = Visibility.Collapsed;
@@ -194,6 +211,7 @@ public partial class ProxySubscriptionsDialog : FluentWindow
         GroupCombo.Text = string.Empty;
         AutoGroupCheckBox.IsChecked = true;
         FetchProxyCombo.SelectedValue = Guid.Empty;
+        AutoUpdateCombo.SelectedIndex = 0;
         SubmitButton.Content = UiLocalizationManager.GetString("Str_Sub_AddAndFetch", "添加并拉取订阅");
         CancelEditButton.Visibility = Visibility.Collapsed;
         GroupCombo.ItemsSource = _viewModel.GetExistingProxyGroupNames();

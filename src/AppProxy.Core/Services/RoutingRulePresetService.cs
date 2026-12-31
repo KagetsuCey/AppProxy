@@ -489,12 +489,19 @@ public static class RoutingRulePresetService
 
             Guid targetId = rule.TargetProxyId.Value;
             if (result.ContainsKey(targetId)) continue;
-            if (!lookup.TryGetValue(targetId, out ProxyProfile? found)) continue;
+
+            ProxyProfile? found = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                targetId, config.Proxies, config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+            if (found is null) continue;
 
             _ = ProxyChainResolver.ResolveUpstreamChain(found, lookup, out string? chainError);
             if (!string.IsNullOrEmpty(chainError)) continue;
 
-            IReadOnlyList<ProxyProfile> candidates = ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
+            IReadOnlyList<ProxyProfile> candidates = matchedGroup is not null
+                ? ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(matchedGroup, config.Proxies)
+                : ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
+            if (candidates.Count == 0) continue;
+
             var clonedCandidates = candidates.Select(p => p.Clone()).ToList();
             var upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
             foreach (ProxyProfile candidate in candidates)
@@ -506,7 +513,7 @@ public static class RoutingRulePresetService
                 }
             }
 
-            ProxyProfile primaryClone = found.Clone();
+            ProxyProfile primaryClone = clonedCandidates[0];
             upstreamChainsById.TryGetValue(primaryClone.Id, out IReadOnlyList<ProxyProfile>? primaryHops);
 
             result[targetId] = new BrowserProxyRuleTarget(

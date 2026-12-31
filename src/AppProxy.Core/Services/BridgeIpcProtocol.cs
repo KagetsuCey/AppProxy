@@ -200,12 +200,28 @@ public sealed class BridgeLaunchRequest
         string? xrayCorePath,
         string? baseDir = null,
         IEnumerable<RoutingRule>? routingRules = null,
-        IEnumerable<ProxyProfile>? allProxies = null)
+        IEnumerable<ProxyProfile>? allProxies = null,
+        IEnumerable<ProxyStrategyGroup>? strategyGroups = null)
     {
         ArgumentNullException.ThrowIfNull(app);
-        IReadOnlyDictionary<Guid, ProxyProfile>? proxyLookup = allProxies is not null
-            ? ProxyChainResolver.BuildLookup(allProxies)
+        IReadOnlyList<ProxyProfile>? proxyList = allProxies as IReadOnlyList<ProxyProfile> ?? allProxies?.ToList();
+        IReadOnlyList<ProxyStrategyGroup>? groupList = strategyGroups as IReadOnlyList<ProxyStrategyGroup> ?? strategyGroups?.ToList();
+        IReadOnlyDictionary<Guid, ProxyProfile>? proxyLookup = proxyList is not null
+            ? ProxyChainResolver.BuildLookup(proxyList)
             : null;
+
+        BridgeProxyConfig? BuildBridgeProxy(Guid targetId)
+        {
+            if (proxyList is null) return null;
+            ProxyProfile? effective = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                targetId, proxyList, groupList, out ProxyStrategyGroup? matchedGroup);
+            if (matchedGroup is not null)
+            {
+                IReadOnlyList<ProxyProfile> ordered = ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(matchedGroup, proxyList);
+                return ordered.Count > 0 ? BridgeProxyConfig.FromCandidates(ordered, proxyLookup) : null;
+            }
+            return effective is not null ? BridgeProxyConfig.FromProfile(effective, proxyLookup) : null;
+        }
 
         List<RoutingRule>? enabledRules = routingRules?
             .Where(r => r is not null && r.Enabled && !string.IsNullOrWhiteSpace(r.Pattern))
@@ -217,18 +233,31 @@ public sealed class BridgeLaunchRequest
         }
 
         Dictionary<Guid, BridgeProxyConfig>? ruleTargetProxies = null;
-        if (enabledRules is not null && proxyLookup is not null)
+        if (enabledRules is not null && proxyList is not null)
         {
             foreach (RoutingRule rule in enabledRules)
             {
                 if (rule.Action != RoutingAction.Proxy || rule.TargetProxyId is not Guid tid) continue;
                 if (ruleTargetProxies is not null && ruleTargetProxies.ContainsKey(tid)) continue;
-                if (proxyLookup.TryGetValue(tid, out ProxyProfile? targetProxy))
+                BridgeProxyConfig? targetCfg = BuildBridgeProxy(tid);
+                if (targetCfg is not null)
                 {
                     ruleTargetProxies ??= new Dictionary<Guid, BridgeProxyConfig>();
-                    ruleTargetProxies[tid] = BridgeProxyConfig.FromProfile(targetProxy, proxyLookup);
+                    ruleTargetProxies[tid] = targetCfg;
                 }
             }
+        }
+
+        Guid? boundId = account is not null ? account.ProxyProfileId : app.ProxyProfileId;
+        BridgeProxyConfig? primaryBridgeProxy = null;
+        if (boundId is Guid bId && proxyList is not null && groupList is { Count: > 0 } &&
+            groupList.Any(g => g.Id == bId))
+        {
+            primaryBridgeProxy = BuildBridgeProxy(bId);
+        }
+        else if (proxy is not null)
+        {
+            primaryBridgeProxy = BridgeProxyConfig.FromProfile(proxy, proxyLookup);
         }
 
         string appDisplayName = string.IsNullOrWhiteSpace(app.Name)
@@ -276,7 +305,7 @@ public sealed class BridgeLaunchRequest
                 PreferredOutboundInterface = preferredOutboundInterface,
                 XrayCorePath = xrayCorePath,
                 Language = AppLocalization.CurrentLanguage,
-                Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null,
+                Proxy = primaryBridgeProxy,
                 RuleTargetProxies = ruleTargetProxies
             };
         }
@@ -320,7 +349,7 @@ public sealed class BridgeLaunchRequest
             PreferredOutboundInterface = preferredOutboundInterface,
             XrayCorePath = xrayCorePath,
             Language = AppLocalization.CurrentLanguage,
-            Proxy = proxy is not null ? BridgeProxyConfig.FromProfile(proxy, proxyLookup) : null,
+            Proxy = primaryBridgeProxy,
             RuleTargetProxies = ruleTargetProxies
         };
     }
@@ -431,6 +460,49 @@ public sealed class BridgeProxyConfig
 
     [JsonPropertyName("failoverTimeoutSeconds")]
     public int FailoverTimeoutSeconds { get; set; } = 5;
+
+    public static BridgeProxyConfig FromCandidates(
+        IReadOnlyList<ProxyProfile> candidates,
+        IReadOnlyDictionary<Guid, ProxyProfile>? allProxies = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        if (candidates.Count == 0)
+        {
+            throw new ArgumentException("At least one proxy candidate is required.", nameof(candidates));
+        }
+
+        BridgeProxyConfig dto = FromProfileSingle(candidates[0]);
+        if (allProxies is not null)
+        {
+            IReadOnlyList<ProxyProfile> primaryChain = ProxyChainResolver.ResolveUpstreamChain(candidates[0], allProxies, out _);
+            if (primaryChain.Count > 1)
+            {
+                dto.UpstreamChain = primaryChain.Take(primaryChain.Count - 1).Select(FromProfileSingle).ToList();
+            }
+        }
+
+        if (candidates.Count > 1)
+        {
+            BridgeProxyConfig? tail = null;
+            for (int i = candidates.Count - 1; i >= 1; i--)
+            {
+                BridgeProxyConfig backupDto = FromProfileSingle(candidates[i]);
+                if (allProxies is not null)
+                {
+                    IReadOnlyList<ProxyProfile> backupChain = ProxyChainResolver.ResolveUpstreamChain(candidates[i], allProxies, out _);
+                    if (backupChain.Count > 1)
+                    {
+                        backupDto.UpstreamChain = backupChain.Take(backupChain.Count - 1).Select(FromProfileSingle).ToList();
+                    }
+                }
+                backupDto.FailoverProxy = tail;
+                tail = backupDto;
+            }
+            dto.FailoverProxy = tail;
+        }
+
+        return dto;
+    }
 
     public static BridgeProxyConfig FromProfile(
         ProxyProfile profile,

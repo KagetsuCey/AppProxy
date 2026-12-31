@@ -189,6 +189,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly DispatcherTimer _uiFlushTimer;
     private FileSystemWatcher? _configWatcher;
     private DispatcherTimer? _configReloadDebounceTimer;
+    private DispatcherTimer? _schedulerTimer;
+    private DispatcherTimer? _startupSchedulerTimer;
+    private int _scheduledWorkRunning;
     private string? _lastKnownConfigHash;
     private bool _pendingConfigReloadAfterBatch;
     private AppConfig _config;
@@ -196,6 +199,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<ProxyProfile> Proxies { get; } = new();
     public ObservableCollection<ProxySubscription> Subscriptions { get; } = new();
+    public ObservableCollection<ProxyStrategyGroup> StrategyGroups { get; } = new();
     public ObservableCollection<ProxyChoiceItem> ProxyChoices { get; } = new();
     public ObservableCollection<ProxyGroupFilterItem> ProxyGroupFilterChoices { get; } = new();
     public ObservableCollection<ProxyChoiceItem> XrayDownloadProxyChoices { get; } = new();
@@ -352,6 +356,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             Subscriptions.Add(sub);
         }
+        foreach (var sg in _config.StrategyGroups ?? [])
+        {
+            StrategyGroups.Add(sg);
+        }
+        ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
         XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
         RulesDownloadProxyId = _config.RulesDownloadProxyId ?? Guid.Empty;
         SharedProxyAutoStart = _config.SharedProxyAutoStart;
@@ -426,6 +435,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (startBridgeDiscovery && SharedProxyAutoStart)
         {
             StartSharedProxyCore(showErrorInStatus: false);
+        }
+        if (startBridgeDiscovery && ShouldAutoSyncNativeMessagingRegistration())
+        {
+            StartBackgroundScheduler();
         }
         _ = RefreshXrayCoreStatusAsync();
 
@@ -538,6 +551,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (RoutingRule rule in RoutingRules)
         {
             rule.NotifyLocalizationChanged();
+        }
+        foreach (ProxyStrategyGroup sg in StrategyGroups)
+        {
+            sg.NotifyLocalizationChanged();
         }
         RefreshCnRulesStatus();
         RefreshNativeHostStatus();
@@ -680,6 +697,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _config.Proxies = Proxies.ToList();
         _config.Subscriptions = Subscriptions.ToList();
+        _config.StrategyGroups = StrategyGroups.ToList();
         _config.IsProxiesGroupedView = IsProxiesGroupedView;
         _config.ProxyAutoGroupRule = ProxyAutoGroupRule;
         _config.CollapsedProxyGroups = _collapsedProxyGroups.OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -887,6 +905,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             EncryptCredentialsWithDpapi = fresh.EncryptCredentialsWithDpapi;
             _config.Proxies = Proxies.ToList();
             _config.Subscriptions = fresh.Subscriptions ?? [];
+            StrategyGroups.Clear();
+            foreach (ProxyStrategyGroup sg in fresh.StrategyGroups ?? [])
+            {
+                StrategyGroups.Add(sg);
+            }
+            ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
+            _config.StrategyGroups = StrategyGroups.ToList();
             _config.RoutingRules = fresh.RoutingRules ?? [];
             _config.CnRulesLastUpdatedUtc = fresh.CnRulesLastUpdatedUtc;
             _config.EncryptCredentialsWithDpapi = fresh.EncryptCredentialsWithDpapi;
@@ -945,6 +970,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (ProxyProfile proxy in _observedProxies) proxy.PropertyChanged -= OnProxyItemPropertyChanged;
         _observedProxies.Clear();
         _uiFlushTimer.Stop();
+        _schedulerTimer?.Stop();
+        _schedulerTimer = null;
+        _startupSchedulerTimer?.Stop();
+        _startupSchedulerTimer = null;
         _configReloadDebounceTimer?.Stop();
         _configReloadDebounceTimer = null;
         if (_configWatcher is not null)

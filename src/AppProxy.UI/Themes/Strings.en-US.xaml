@@ -167,6 +167,22 @@
     <sys:String x:Key="Str_Sub_GroupLabel">Target Group (optional)</sys:String>
     <sys:String x:Key="Str_Sub_ProxyLabel">Fetch Proxy</sys:String>
     <sys:String x:Key="Str_Sub_AutoGroup">Auto-group nodes when group is blank</sys:String>
+    <sys:String x:Key="Str_Sub_AutoUpdateLabel">Auto Update</sys:String>
+    <sys:String x:Key="Str_Proxies_StrategyGroups">Strategy Groups</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Title">Auto / Fallback Strategy Groups</sys:String>
+    <sys:String x:Key="Str_DlgStrat_FormAdd">Add Strategy Group</sys:String>
+    <sys:String x:Key="Str_DlgStrat_FormEdit">Edit Strategy Group</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Subtitle">Bind strategy groups like regular nodes in apps, shared proxy, routing rules, and browser extensions for periodic URLTest or ordered Fallback selection.</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Name">Group Name</sys:String>
+    <sys:String x:Key="Str_DlgStrat_NamePlaceholder">e.g. Auto-HK / AI-Fallback</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Mode">Mode</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Scope">Node Scope</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Interval">Interval (min, 0 = manual)</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Tolerance">Tolerance (ms, URLTest)</sys:String>
+    <sys:String x:Key="Str_DlgStrat_SaveBtn">Save</sys:String>
+    <sys:String x:Key="Str_DlgStrat_ProbeBtn">Probe</sys:String>
+    <sys:String x:Key="Str_DlgStrat_ProbeAllBtn">Probe All</sys:String>
+    <sys:String x:Key="Str_DlgStrat_Empty">No strategy groups yet. Create one above to use it in apps, rules, shared proxy, and extensions.</sys:String>
     <sys:String x:Key="Str_Sub_CancelEdit">Cancel Edit</sys:String>
     <sys:String x:Key="Str_Sub_AddAndFetch">Add &amp; Fetch</sys:String>
     <sys:String x:Key="Str_Sub_SaveAndUpdate">Save &amp; Update</sys:String>

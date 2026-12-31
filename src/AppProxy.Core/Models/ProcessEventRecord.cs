@@ -21,6 +21,7 @@ public sealed class AppConfig
 {
     public List<ProxyProfile> Proxies { get; set; } = new();
     public List<ProxySubscription> Subscriptions { get; set; } = new();
+    public List<ProxyStrategyGroup> StrategyGroups { get; set; } = new();
     public bool IsProxiesGroupedView { get; set; }
     public string ProxyAutoGroupRule { get; set; } = "Smart";
     public List<string> CollapsedProxyGroups { get; set; } = new();

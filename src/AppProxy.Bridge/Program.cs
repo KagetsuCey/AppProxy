@@ -171,7 +171,11 @@ internal static class Program
 
                 Guid? effectiveProxyId = account is not null ? account.ProxyProfileId : app.ProxyProfileId;
                 ProxyProfile? proxy = effectiveProxyId.HasValue
-                    ? cfg.Proxies.FirstOrDefault(p => p.Id == effectiveProxyId.Value)
+                    ? ProxyStrategyGroupService.ResolveEffectiveProxy(
+                        effectiveProxyId.Value,
+                        cfg.Proxies,
+                        cfg.StrategyGroups,
+                        out _)
                     : null;
 
                 request = BridgeLaunchRequest.FromAppProfile(
@@ -182,7 +186,8 @@ internal static class Program
                     cfg.PreferredOutboundInterface,
                     cfg.XrayCorePath,
                     routingRules: cfg.RoutingRules,
-                    allProxies: cfg.Proxies);
+                    allProxies: cfg.Proxies,
+                    strategyGroups: cfg.StrategyGroups);
             }
             else if (launchFromStdin)
             {

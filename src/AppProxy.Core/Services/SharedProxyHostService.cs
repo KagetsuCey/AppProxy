@@ -239,7 +239,8 @@ public sealed class SharedProxyHostService : IDisposable
         if (settings.ProxyNodeId.HasValue)
         {
             IReadOnlyDictionary<Guid, ProxyProfile> lookup = ProxyChainResolver.BuildLookup(config.Proxies);
-            ProxyProfile? proxy = lookup.GetValueOrDefault(settings.ProxyNodeId.Value);
+            ProxyProfile? proxy = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                settings.ProxyNodeId.Value, config.Proxies, config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
             if (proxy is not null)
             {
                 _ = ProxyChainResolver.ResolveUpstreamChain(proxy, lookup, out string? chainError);
@@ -256,6 +257,12 @@ public sealed class SharedProxyHostService : IDisposable
                         "Selected node or its upstream chain requires Xray-core. Configure or download xray.exe first."));
                 }
             }
+            else if (matchedGroup is not null)
+            {
+                throw new InvalidOperationException(AppLocalization.T(
+                    $"策略组「{matchedGroup.Name}」内暂无可用节点。",
+                    $"Strategy group \"{matchedGroup.Name}\" has no available nodes."));
+            }
         }
     }
 
@@ -267,25 +274,32 @@ public sealed class SharedProxyHostService : IDisposable
         IReadOnlyList<ProxyProfile>? upstreamHops = null;
         Dictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsById = null;
 
-        if (settings.ProxyNodeId.HasValue && lookup.TryGetValue(settings.ProxyNodeId.Value, out ProxyProfile? found))
+        if (settings.ProxyNodeId.HasValue)
         {
-            proxy = found.Clone();
-            IReadOnlyList<ProxyProfile> candidates = ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
-            failoverCandidates = candidates.Select(p => p.Clone()).ToList();
-
-            upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
-            foreach (ProxyProfile candidate in candidates)
+            ProxyProfile? found = ProxyStrategyGroupService.ResolveEffectiveProxy(
+                settings.ProxyNodeId.Value, config.Proxies, config.StrategyGroups, out ProxyStrategyGroup? matchedGroup);
+            if (found is not null)
             {
-                IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(candidate, lookup, out _);
-                if (chain.Count > 1)
+                IReadOnlyList<ProxyProfile> candidates = matchedGroup is not null
+                    ? ProxyStrategyGroupService.ResolveOrderedFailoverCandidates(matchedGroup, config.Proxies)
+                    : ProxyChainResolver.ResolveFailoverCandidates(found, lookup);
+                failoverCandidates = candidates.Select(p => p.Clone()).ToList();
+                proxy = failoverCandidates[0];
+
+                upstreamChainsById = new Dictionary<Guid, IReadOnlyList<ProxyProfile>>();
+                foreach (ProxyProfile candidate in candidates)
                 {
-                    upstreamChainsById[candidate.Id] = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                    IReadOnlyList<ProxyProfile> chain = ProxyChainResolver.ResolveUpstreamChain(candidate, lookup, out _);
+                    if (chain.Count > 1)
+                    {
+                        upstreamChainsById[candidate.Id] = chain.Take(chain.Count - 1).Select(p => p.Clone()).ToList();
+                    }
                 }
-            }
 
-            if (upstreamChainsById.TryGetValue(proxy.Id, out IReadOnlyList<ProxyProfile>? primaryHops))
-            {
-                upstreamHops = primaryHops;
+                if (upstreamChainsById.TryGetValue(proxy.Id, out IReadOnlyList<ProxyProfile>? primaryHops))
+                {
+                    upstreamHops = primaryHops;
+                }
             }
         }
 

@@ -1059,6 +1059,11 @@
                            Style="{StaticResource PageSubtitleTextStyle}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:Button Content="{DynamicResource Str_Proxies_StrategyGroups}"
+                           Icon="{ui:SymbolIcon Flash24}"
+                           Appearance="Secondary"
+                           Margin="0,0,8,0"
+                           Click="OnManageStrategyGroupsClick" />
                 <ui:Button Content="{DynamicResource Str_Proxies_Subscriptions}"
                            Icon="{ui:SymbolIcon CloudSync24}"
                            Appearance="Secondary"
