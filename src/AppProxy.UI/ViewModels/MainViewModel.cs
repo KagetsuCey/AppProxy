@@ -187,6 +187,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly ConfigService _configService;
     private readonly AppLauncherService _launcher;
     private readonly DispatcherTimer _uiFlushTimer;
+    private readonly CancellationTokenSource _disposeCts = new();
     private FileSystemWatcher? _configWatcher;
     private DispatcherTimer? _configReloadDebounceTimer;
     private DispatcherTimer? _schedulerTimer;
@@ -443,7 +444,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
         RefreshAutoStartStatus();
-        RefreshUpdateDisplayText();
         RefreshNativeHostStatus();
         RefreshUpdateDisplayText();
         RefreshSharedProxyDisplayText();
@@ -959,6 +959,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             SyncAppBoundProxyName(app);
         }
         RefreshProxyChoices();
+        SyncRoutingRuleProxyNames();
         RefreshProxyViewAfterCollectionChange();
         RefreshCnRulesStatus();
         SyncSharedProxyRoutingIfRunning();
@@ -995,7 +996,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        try { _disposeCts.Cancel(); } catch { }
         CancelProxyBatch();
+        CancelDownloadXrayCore();
         CancelDownloadCnRules();
         PhysicalNetworkSelector.NetworkChanged -= OnPhysicalNetworkChanged;
         Proxies.CollectionChanged -= OnProxiesCollectionChanged;
@@ -1016,5 +1019,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         _sharedProxyService.Dispose();
         _launcher.Dispose();
+        _disposeCts.Dispose();
     }
 }

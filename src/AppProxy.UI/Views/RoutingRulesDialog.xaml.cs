@@ -305,7 +305,10 @@ public partial class RoutingRulesDialog : FluentWindow
                     "Rules file exceeds safety size limit (max 4 MB)."));
             }
             string content = File.ReadAllText(dialog.FileName);
-            var (parsed, parseSkipped) = RoutingRulePresetService.ImportRules(content, _vm.Proxies.ToList());
+            var (parsed, parseSkipped) = RoutingRulePresetService.ImportRules(
+                content,
+                _vm.Proxies.ToList(),
+                _vm.StrategyGroups.ToList());
             var (added, dupSkipped) = _vm.ImportRoutingRules(parsed);
             UpdateEmptyState();
             System.Windows.MessageBox.Show(
@@ -343,6 +346,10 @@ public partial class RoutingRulesDialog : FluentWindow
             Dictionary<Guid, string> proxyNames = _vm.Proxies
                 .GroupBy(p => p.Id)
                 .ToDictionary(g => g.Key, g => g.First().Name ?? string.Empty);
+            foreach (ProxyStrategyGroup sg in _vm.StrategyGroups)
+            {
+                proxyNames.TryAdd(sg.Id, sg.Name ?? string.Empty);
+            }
             string json = RoutingRulePresetService.ExportToJson(_vm.RoutingRules, proxyNames);
             File.WriteAllText(dialog.FileName, json);
             System.Windows.MessageBox.Show(

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AppProxy.Core.Models;
@@ -25,6 +26,9 @@ public sealed record RoutingRulePreset(
 
 public static class RoutingRulePresetService
 {
+    public const int MaxImportBytes = 4 * 1024 * 1024;
+    public const int MaxImportedRules = 20_000;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -212,25 +216,33 @@ public static class RoutingRulePresetService
 
     public static (List<RoutingRule> Rules, int SkippedCount) ImportRules(
         string? content,
-        IReadOnlyList<ProxyProfile>? availableProxies = null)
+        IReadOnlyList<ProxyProfile>? availableProxies = null,
+        IReadOnlyList<ProxyStrategyGroup>? availableStrategyGroups = null)
     {
         if (string.IsNullOrWhiteSpace(content))
         {
             return ([], 0);
         }
 
+        if (Encoding.UTF8.GetByteCount(content) > MaxImportBytes)
+        {
+            throw new InvalidDataException(
+                AppLocalization.T("规则内容体积超出安全上限（最大 4 MB）。", "Routing rules content exceeds safety size limit (max 4 MB)."));
+        }
+
         string trimmed = content.Trim();
         if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
         {
-            return ImportFromJson(trimmed, availableProxies);
+            return ImportFromJson(trimmed, availableProxies, availableStrategyGroups);
         }
 
-        return ImportFromTextLines(trimmed, availableProxies);
+        return ImportFromTextLines(trimmed, availableProxies, availableStrategyGroups);
     }
 
     private static (List<RoutingRule> Rules, int SkippedCount) ImportFromJson(
         string json,
-        IReadOnlyList<ProxyProfile>? availableProxies)
+        IReadOnlyList<ProxyProfile>? availableProxies,
+        IReadOnlyList<ProxyStrategyGroup>? availableStrategyGroups)
     {
         List<ExportRuleDto>? dtos = null;
         try
@@ -257,6 +269,12 @@ public static class RoutingRulePresetService
             return ([], 0);
         }
 
+        if (dtos.Count > MaxImportedRules)
+        {
+            throw new InvalidDataException(
+                AppLocalization.T($"导入规则数量超出安全上限（最多 {MaxImportedRules} 条）。", $"Imported rule count exceeds safety limit (max {MaxImportedRules})."));
+        }
+
         var rules = new List<RoutingRule>(dtos.Count);
         int skipped = 0;
         foreach (ExportRuleDto? dto in dtos)
@@ -271,7 +289,8 @@ public static class RoutingRulePresetService
                 dto.Action,
                 dto.TargetProxyId,
                 dto.TargetProxyName,
-                availableProxies);
+                availableProxies,
+                availableStrategyGroups);
 
             rules.Add(new RoutingRule
             {
@@ -290,7 +309,8 @@ public static class RoutingRulePresetService
 
     private static (List<RoutingRule> Rules, int SkippedCount) ImportFromTextLines(
         string text,
-        IReadOnlyList<ProxyProfile>? availableProxies)
+        IReadOnlyList<ProxyProfile>? availableProxies,
+        IReadOnlyList<ProxyStrategyGroup>? availableStrategyGroups)
     {
         var rules = new List<RoutingRule>();
         int skipped = 0;
@@ -362,11 +382,11 @@ public static class RoutingRulePresetService
                 {
                     action = RoutingAction.Proxy;
                 }
-                else if (TryFindProxyByName(availableProxies, rawAction, out ProxyProfile? matchedProxy))
+                else if (TryFindTargetByName(availableProxies, availableStrategyGroups, rawAction, out Guid matchedId, out string matchedName))
                 {
                     action = RoutingAction.Proxy;
-                    targetProxyId = matchedProxy.Id;
-                    targetProxyName = matchedProxy.Name;
+                    targetProxyId = matchedId;
+                    targetProxyName = matchedName;
                 }
                 else
                 {
@@ -388,10 +408,10 @@ public static class RoutingRulePresetService
                     }
                     if (action == RoutingAction.Proxy &&
                         !targetProxyId.HasValue &&
-                        TryFindProxyByName(availableProxies, extra, out ProxyProfile? matchedProxy))
+                        TryFindTargetByName(availableProxies, availableStrategyGroups, extra, out Guid matchedId, out string matchedName))
                     {
-                        targetProxyId = matchedProxy.Id;
-                        targetProxyName = matchedProxy.Name;
+                        targetProxyId = matchedId;
+                        targetProxyName = matchedName;
                         continue;
                     }
                     extraParts.Add(extra);
@@ -402,6 +422,12 @@ public static class RoutingRulePresetService
                         ? string.Join(", ", extraParts)
                         : $"{comment}, {string.Join(", ", extraParts)}";
                 }
+            }
+
+            if (rules.Count >= MaxImportedRules)
+            {
+                throw new InvalidDataException(
+                    AppLocalization.T($"导入规则数量超出安全上限（最多 {MaxImportedRules} 条）。", $"Imported rule count exceeds safety limit (max {MaxImportedRules})."));
             }
 
             rules.Add(new RoutingRule
@@ -423,51 +449,80 @@ public static class RoutingRulePresetService
         RoutingAction action,
         Guid? rawId,
         string? rawName,
-        IReadOnlyList<ProxyProfile>? availableProxies)
+        IReadOnlyList<ProxyProfile>? availableProxies,
+        IReadOnlyList<ProxyStrategyGroup>? availableStrategyGroups)
     {
         if (action != RoutingAction.Proxy)
         {
             return (null, string.Empty);
         }
 
-        if (availableProxies is null || availableProxies.Count == 0)
+        bool hasProxies = availableProxies is { Count: > 0 };
+        bool hasGroups = availableStrategyGroups is { Count: > 0 };
+        if (!hasProxies && !hasGroups)
         {
             return (rawId, rawName ?? string.Empty);
         }
 
         if (rawId is Guid id)
         {
-            ProxyProfile? byId = availableProxies.FirstOrDefault(p => p.Id == id);
+            ProxyProfile? byId = availableProxies?.FirstOrDefault(p => p.Id == id);
             if (byId is not null)
             {
                 return (byId.Id, byId.Name);
             }
+            ProxyStrategyGroup? groupById = availableStrategyGroups?.FirstOrDefault(g => g.Id == id);
+            if (groupById is not null)
+            {
+                return (groupById.Id, $"⚡ {groupById.Name}");
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(rawName) &&
-            TryFindProxyByName(availableProxies, rawName.Trim(), out ProxyProfile? byName))
+            TryFindTargetByName(availableProxies, availableStrategyGroups, rawName.Trim(), out Guid matchedId, out string matchedName))
         {
-            return (byName.Id, byName.Name);
+            return (matchedId, matchedName);
         }
 
         return (null, string.Empty);
     }
 
-    private static bool TryFindProxyByName(
+    private static bool TryFindTargetByName(
         IReadOnlyList<ProxyProfile>? availableProxies,
+        IReadOnlyList<ProxyStrategyGroup>? availableStrategyGroups,
         string name,
-        out ProxyProfile matched)
+        out Guid matchedId,
+        out string matchedName)
     {
-        matched = null!;
-        if (availableProxies is null || string.IsNullOrWhiteSpace(name))
+        matchedId = Guid.Empty;
+        matchedName = string.Empty;
+        if (string.IsNullOrWhiteSpace(name))
         {
             return false;
         }
-        ProxyProfile? found = availableProxies.FirstOrDefault(p =>
-            string.Equals(p.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
-        if (found is null) return false;
-        matched = found;
-        return true;
+
+        string trimmed = name.Trim();
+        ProxyProfile? foundProxy = availableProxies?.FirstOrDefault(p =>
+            string.Equals(p.Name?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+        if (foundProxy is not null)
+        {
+            matchedId = foundProxy.Id;
+            matchedName = foundProxy.Name ?? string.Empty;
+            return true;
+        }
+
+        string normalizedGroupName = trimmed.TrimStart('⚡', ' ');
+        ProxyStrategyGroup? foundGroup = availableStrategyGroups?.FirstOrDefault(g =>
+            string.Equals(g.Name?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(g.Name?.Trim(), normalizedGroupName, StringComparison.OrdinalIgnoreCase));
+        if (foundGroup is not null)
+        {
+            matchedId = foundGroup.Id;
+            matchedName = $"⚡ {foundGroup.Name}";
+            return true;
+        }
+
+        return false;
     }
 
     public static Dictionary<Guid, BrowserProxyRuleTarget> BuildBrowserRuleTargets(AppConfig config)

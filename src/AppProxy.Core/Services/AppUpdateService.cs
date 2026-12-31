@@ -909,7 +909,14 @@ try {
         }
 
         $backupFile = $null
-        $renamedOld = $null
+        $entry = [pscustomobject]@{
+            Dest = $dest
+            Backup = $null
+            RenamedOld = $null
+            Touched = $false
+        }
+        $applied.Add($entry)
+
         if (Test-Path -LiteralPath $dest) {
             $backupFile = Join-Path $rollbackRoot $relWin
             $backupParent = Split-Path -Path $backupFile -Parent
@@ -917,20 +924,21 @@ try {
                 New-Item -ItemType Directory -Path $backupParent -Force | Out-Null
             }
             Copy-Item -LiteralPath $dest -Destination $backupFile -Force
+            $entry.Backup = $backupFile
             try {
                 Remove-Item -LiteralPath $dest -Force
+                $entry.Touched = $true
             } catch {
                 $renamedOld = "$dest.$stamp$($cfg.oldSuffix)"
                 Move-Item -LiteralPath $dest -Destination $renamedOld -Force
+                $entry.RenamedOld = $renamedOld
+                $entry.Touched = $true
             }
+        } else {
+            $entry.Touched = $true
         }
 
         Move-Item -LiteralPath $src -Destination $dest -Force
-        $applied.Add([pscustomobject]@{
-            Dest = $dest
-            Backup = $backupFile
-            RenamedOld = $renamedOld
-        })
     }
 
     if (Test-Path -LiteralPath $cfg.stagingDir) {
@@ -945,6 +953,7 @@ catch {
     $errMsg = $_.Exception.Message
     for ($i = $applied.Count - 1; $i -ge 0; $i--) {
         $entry = $applied[$i]
+        if (-not $entry.Touched) { continue }
         try {
             if (Test-Path -LiteralPath $entry.Dest) {
                 Remove-Item -LiteralPath $entry.Dest -Force -ErrorAction SilentlyContinue
@@ -957,8 +966,19 @@ catch {
         } catch { }
     }
     try {
+        $errParent = Split-Path -Path $cfg.errorLogPath -Parent
+        if ($errParent -and -not (Test-Path -LiteralPath $errParent)) {
+            New-Item -ItemType Directory -Path $errParent -Force | Out-Null
+        }
         Set-Content -LiteralPath $cfg.errorLogPath -Value $errMsg -Encoding UTF8
     } catch { }
+    if (Test-Path -LiteralPath $cfg.stagingDir) {
+        Remove-Item -LiteralPath $cfg.stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $rollbackRoot) {
+        Remove-Item -LiteralPath $rollbackRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue
     $exitCode = 1
 }
 finally {
@@ -1023,7 +1043,8 @@ exit $exitCode
         string fullSetup = Path.GetFullPath(setupExePath);
         string updatesDir = Path.GetFullPath(Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName))
             .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!fullSetup.StartsWith(updatesDir, StringComparison.OrdinalIgnoreCase) ||
+        if (setupExePath.IndexOf(':', 2) >= 0 ||
+            !fullSetup.StartsWith(updatesDir, StringComparison.OrdinalIgnoreCase) ||
             !fullSetup.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(AppLocalization.T(

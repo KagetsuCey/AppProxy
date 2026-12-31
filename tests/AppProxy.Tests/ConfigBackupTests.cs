@@ -141,4 +141,76 @@ public class ConfigBackupTests
         Assert.Equal(@"C:\Safe\xray.exe", target.XrayCorePath);
         Assert.Equal("badusername", target.SharedProxyUsername);
     }
+
+    [Fact]
+    public void ConfigBackupService_ApplyRestore_SanitizesDanglingReferencesAndInvalidPatternsInBothModes()
+    {
+        Guid missingProxyId = Guid.NewGuid();
+        var validProxy = new ProxyProfile { Name = "Valid", Protocol = ProxyProtocol.Socks5, Host = "203.0.113.10", Port = 1080 };
+        var danglingProxy = new ProxyProfile
+        {
+            Name = "WithDangling",
+            Protocol = ProxyProtocol.Socks5,
+            Host = "203.0.113.11",
+            Port = 1080,
+            UpstreamProxyId = missingProxyId,
+            FailoverProxyId = missingProxyId
+        };
+        var sg = new ProxyStrategyGroup { Name = "Auto", Mode = ProxyStrategyMode.UrlTest, SelectedProxyId = missingProxyId };
+        var sub = new ProxySubscription { Name = "Sub", Url = "https://example.com/sub", FetchProxyId = missingProxyId };
+        var app = new AppProfile
+        {
+            Name = "App",
+            ExePath = @"C:\Tools\app.exe",
+            ProxyProfileId = missingProxyId,
+            BrowserAccounts = [new BrowserAccountProfile { Name = "acc1", ProxyProfileId = missingProxyId }]
+        };
+        var validRule = new RoutingRule { Type = RoutingRuleType.DomainSuffix, Pattern = "openai.com", Action = RoutingAction.Proxy, TargetProxyId = missingProxyId, TargetProxyName = "Gone" };
+        var invalidRule = new RoutingRule { Type = RoutingRuleType.DomainSuffix, Pattern = "https://bad/path", Action = RoutingAction.Direct };
+        var directWithTarget = new RoutingRule { Type = RoutingRuleType.DomainExact, Pattern = "direct.example", Action = RoutingAction.Direct, TargetProxyId = validProxy.Id, TargetProxyName = "Valid" };
+
+        var imported = new AppConfig
+        {
+            TestProbeHost = "bad host\r\n",
+            Proxies = [validProxy, danglingProxy],
+            StrategyGroups = [sg],
+            Subscriptions = [sub],
+            Apps = [app],
+            RoutingRules = [validRule, invalidRule, directWithTarget],
+            SharedProxyNodeId = missingProxyId,
+            XrayDownloadProxyId = missingProxyId,
+            RulesDownloadProxyId = missingProxyId,
+            UpdateCheckProxyId = missingProxyId
+        };
+
+        // ReplaceAll mode
+        var replaced = new AppConfig();
+        ConfigBackupService.ApplyRestore(replaced, imported, ConfigRestoreMode.ReplaceAll);
+        Assert.Equal("www.gstatic.com", replaced.TestProbeHost);
+        Assert.All(replaced.Proxies, p => { Assert.Null(p.UpstreamProxyId); Assert.Null(p.FailoverProxyId); });
+        Assert.Null(replaced.Subscriptions[0].FetchProxyId);
+        Assert.Null(replaced.Apps[0].ProxyProfileId);
+        Assert.Null(replaced.Apps[0].BrowserAccounts[0].ProxyProfileId);
+        Assert.Equal(2, replaced.RoutingRules.Count);
+        Assert.Null(replaced.RoutingRules[0].TargetProxyId);
+        Assert.Equal(string.Empty, replaced.RoutingRules[0].TargetProxyName);
+        Assert.Null(replaced.RoutingRules[1].TargetProxyId);
+        Assert.Null(replaced.SharedProxyNodeId);
+        Assert.Null(replaced.XrayDownloadProxyId);
+        Assert.Null(replaced.RulesDownloadProxyId);
+        Assert.Null(replaced.UpdateCheckProxyId);
+        Assert.Equal(validProxy.Id, replaced.StrategyGroups[0].SelectedProxyId);
+
+        // Merge mode
+        var merged = new AppConfig { TestProbeHost = "bad\thost" };
+        ConfigBackupService.ApplyRestore(merged, imported, ConfigRestoreMode.Merge);
+        Assert.Equal("www.gstatic.com", merged.TestProbeHost);
+        Assert.All(merged.Proxies, p => { Assert.Null(p.UpstreamProxyId); Assert.Null(p.FailoverProxyId); });
+        Assert.Null(merged.Subscriptions[0].FetchProxyId);
+        Assert.Null(merged.Apps[0].ProxyProfileId);
+        Assert.Null(merged.Apps[0].BrowserAccounts[0].ProxyProfileId);
+        Assert.Equal(2, merged.RoutingRules.Count);
+        Assert.Null(merged.RoutingRules[0].TargetProxyId);
+        Assert.Null(merged.RoutingRules[1].TargetProxyId);
+    }
 }

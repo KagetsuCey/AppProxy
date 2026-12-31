@@ -826,4 +826,37 @@ public class TrafficRoutingTests
             }
             finally { dlg.Close(); }
         }, seedEmptyConfig: true, prefix: "AppProxy_RuleTargetCleanup_");
+
+    [Fact]
+    public void RoutingRulePresetService_StrategyGroupRoundTripAndSizeGuard()
+    {
+        var group = new ProxyStrategyGroup { Name = "Auto-US", Mode = ProxyStrategyMode.UrlTest };
+        var rule = new RoutingRule
+        {
+            Type = RoutingRuleType.DomainSuffix,
+            Pattern = "openai.com",
+            Action = RoutingAction.Proxy,
+            TargetProxyId = group.Id,
+            TargetProxyName = $"⚡ {group.Name}"
+        };
+
+        var names = new Dictionary<Guid, string> { [group.Id] = group.Name };
+        string json = RoutingRulePresetService.ExportToJson([rule], names);
+
+        var (importedJson, skippedJson) = RoutingRulePresetService.ImportRules(json, [], [group]);
+        Assert.Equal(0, skippedJson);
+        Assert.Single(importedJson);
+        Assert.Equal(group.Id, importedJson[0].TargetProxyId);
+        Assert.Equal($"⚡ {group.Name}", importedJson[0].TargetProxyName);
+
+        const string textLine = "DOMAIN-SUFFIX,chatgpt.com,Auto-US";
+        var (importedText, skippedText) = RoutingRulePresetService.ImportRules(textLine, [], [group]);
+        Assert.Equal(0, skippedText);
+        Assert.Single(importedText);
+        Assert.Equal(group.Id, importedText[0].TargetProxyId);
+        Assert.Equal($"⚡ {group.Name}", importedText[0].TargetProxyName);
+
+        string oversized = new string('a', RoutingRulePresetService.MaxImportBytes + 16);
+        Assert.Throws<InvalidDataException>(() => RoutingRulePresetService.ImportRules(oversized));
+    }
 }

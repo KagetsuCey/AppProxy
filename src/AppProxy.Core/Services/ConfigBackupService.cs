@@ -311,18 +311,7 @@ public static class ConfigBackupService
             // Never accept an executable path from a cross-machine backup file.
             target.XrayCorePath = localXray;
 
-            var validProxyIds = target.Proxies.Select(p => p.Id).ToHashSet();
-            foreach (ProxyProfile p in target.Proxies)
-            {
-                if (p.UpstreamProxyId is Guid uid && !validProxyIds.Contains(uid))
-                {
-                    p.UpstreamProxyId = null;
-                }
-                if (p.FailoverProxyId is Guid fid && !validProxyIds.Contains(fid))
-                {
-                    p.FailoverProxyId = null;
-                }
-            }
+            SanitizeRestoredReferences(target);
 
             proxiesAdded = target.Proxies.Count;
             subsAdded = target.Subscriptions.Count;
@@ -386,6 +375,8 @@ public static class ConfigBackupService
                     rulesAdded++;
                 }
             }
+
+            SanitizeRestoredReferences(target);
         }
 
         return new ConfigRestoreStats(
@@ -395,6 +386,118 @@ public static class ConfigBackupService
             rulesAdded,
             groupsAdded,
             preRestoreBackupPath);
+    }
+
+    private static void SanitizeRestoredReferences(AppConfig target)
+    {
+        if (string.IsNullOrWhiteSpace(target.TestProbeHost) ||
+            target.TestProbeHost.Trim().Length > 253 ||
+            target.TestProbeHost.Trim().Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
+        {
+            target.TestProbeHost = "www.gstatic.com";
+        }
+        else
+        {
+            target.TestProbeHost = target.TestProbeHost.Trim();
+        }
+
+        target.Proxies = target.Proxies.Where(p => p is not null).ToList();
+        target.Subscriptions = target.Subscriptions.Where(s => s is not null).ToList();
+        target.StrategyGroups = target.StrategyGroups.Where(g => g is not null).ToList();
+        target.Apps = target.Apps.Where(a => a is not null).ToList();
+
+        var sanitizedRules = new List<RoutingRule>(target.RoutingRules.Count);
+        foreach (RoutingRule? r in target.RoutingRules)
+        {
+            if (r is null || !RoutingRule.ValidatePattern(r.Type, r.Pattern, out string normalized, out _))
+            {
+                continue;
+            }
+            r.Pattern = normalized;
+            if (r.Action != RoutingAction.Proxy)
+            {
+                r.TargetProxyId = null;
+                r.TargetProxyName = string.Empty;
+            }
+            sanitizedRules.Add(r);
+        }
+        target.RoutingRules = sanitizedRules;
+
+        var validProxyIds = target.Proxies.Select(p => p.Id).ToHashSet();
+        var validGroupIds = target.StrategyGroups.Select(g => g.Id).ToHashSet();
+
+        foreach (ProxyProfile p in target.Proxies)
+        {
+            if (p.UpstreamProxyId is Guid uid && !validProxyIds.Contains(uid))
+            {
+                p.UpstreamProxyId = null;
+            }
+            if (p.FailoverProxyId is Guid fid && !validProxyIds.Contains(fid))
+            {
+                p.FailoverProxyId = null;
+            }
+        }
+
+        foreach (ProxySubscription s in target.Subscriptions)
+        {
+            if (s.FetchProxyId is Guid sid && !validProxyIds.Contains(sid))
+            {
+                s.FetchProxyId = null;
+            }
+        }
+
+        foreach (AppProfile a in target.Apps)
+        {
+            if (a.ProxyProfileId is Guid pid && !validProxyIds.Contains(pid) && !validGroupIds.Contains(pid))
+            {
+                a.ProxyProfileId = null;
+            }
+            if (a.BrowserAccounts is not null)
+            {
+                foreach (BrowserAccountProfile acc in a.BrowserAccounts)
+                {
+                    if (acc?.ProxyProfileId is Guid apid && !validProxyIds.Contains(apid) && !validGroupIds.Contains(apid))
+                    {
+                        acc.ProxyProfileId = null;
+                    }
+                }
+            }
+        }
+
+        foreach (RoutingRule r in target.RoutingRules)
+        {
+            if (r.TargetProxyId is Guid tid && !validProxyIds.Contains(tid) && !validGroupIds.Contains(tid))
+            {
+                r.TargetProxyId = null;
+                r.TargetProxyName = string.Empty;
+            }
+        }
+
+        if (target.SharedProxyNodeId is Guid sharedId && !validProxyIds.Contains(sharedId) && !validGroupIds.Contains(sharedId))
+        {
+            target.SharedProxyNodeId = null;
+        }
+        if (target.XrayDownloadProxyId is Guid xrayId && !validProxyIds.Contains(xrayId) && !validGroupIds.Contains(xrayId))
+        {
+            target.XrayDownloadProxyId = null;
+        }
+        if (target.RulesDownloadProxyId is Guid rulesId && !validProxyIds.Contains(rulesId) && !validGroupIds.Contains(rulesId))
+        {
+            target.RulesDownloadProxyId = null;
+        }
+        if (target.UpdateCheckProxyId is Guid updId && !validProxyIds.Contains(updId) && !validGroupIds.Contains(updId))
+        {
+            target.UpdateCheckProxyId = null;
+        }
+
+        foreach (ProxyStrategyGroup sg in target.StrategyGroups)
+        {
+            if (sg.SelectedProxyId is Guid selId && !validProxyIds.Contains(selId))
+            {
+                sg.SelectedProxyId = null;
+            }
+        }
+        ProxyStrategyGroupService.SyncGroupActiveNames(target.StrategyGroups, target.Proxies);
     }
 
     private static string SanitizeUsername(string? raw)

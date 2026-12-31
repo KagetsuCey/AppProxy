@@ -177,10 +177,15 @@ public partial class MainViewModel
     private Guid _updateCheckProxyId = Guid.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBusy))]
     private bool _isCheckingUpdates;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBusy))]
     private bool _isDownloadingUpdate;
+
+    [ObservableProperty]
+    private double _updateDownloadProgressPercent;
 
     [ObservableProperty]
     private string _updateCheckState = "Idle";
@@ -204,10 +209,14 @@ public partial class MainViewModel
     private bool _hasDownloadedUpdate;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBusy))]
     private bool _isApplyingUpdate;
+
+    public bool IsUpdateBusy => IsCheckingUpdates || IsDownloadingUpdate || IsApplyingUpdate;
 
     private AppUpdateCheckResult? _lastUpdateResult;
     private string _lastDownloadedSha256 = string.Empty;
+    private string _lastDownloadedVersionTag = string.Empty;
     private bool _lastDownloadIsPortable;
     private string _lastUpdateRollbackError = string.Empty;
 
@@ -1412,7 +1421,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task CheckForUpdatesAsync()
     {
-        if (IsCheckingUpdates || IsDownloadingUpdate) return;
+        if (IsUpdateBusy) return;
         IsCheckingUpdates = true;
         UpdateHeadline = AppLocalization.T("正在检查 GitHub Release 最新版本...", "Checking GitHub Releases...");
         try
@@ -1429,6 +1438,15 @@ public partial class MainViewModel
                 bypassGlobalTun: BypassGlobalTun,
                 preferredOutboundInterface: preferredNic,
                 existingXrayCorePath: XrayCorePath);
+            if (!_lastUpdateResult.IsUpdateAvailable ||
+                (!string.IsNullOrEmpty(_lastDownloadedVersionTag) &&
+                 !string.Equals(_lastDownloadedVersionTag, _lastUpdateResult.LatestVersion, StringComparison.OrdinalIgnoreCase)))
+            {
+                HasDownloadedUpdate = false;
+                LastDownloadedUpdatePath = string.Empty;
+                _lastDownloadedSha256 = string.Empty;
+                _lastDownloadedVersionTag = string.Empty;
+            }
             RefreshUpdateDisplayText();
             StatusMessage = UpdateHeadline;
         }
@@ -1448,7 +1466,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task DownloadAndVerifyUpdateAsync()
     {
-        if (_lastUpdateResult is null || IsDownloadingUpdate) return;
+        if (_lastUpdateResult is null || IsUpdateBusy) return;
         AppUpdateCheckResult res = _lastUpdateResult;
         string? assetUrl = res.IsPortableInstall ? res.PortableZipUrl : res.SetupExeUrl;
         string? assetName = res.IsPortableInstall ? res.PortableZipName : res.SetupExeName;
@@ -1464,6 +1482,7 @@ public partial class MainViewModel
         }
 
         IsDownloadingUpdate = true;
+        UpdateDownloadProgressPercent = 0;
         try
         {
             ProxyProfile? proxy = UpdateCheckProxyId != Guid.Empty
@@ -1474,9 +1493,16 @@ public partial class MainViewModel
                 : PreferredOutboundInterface;
             var progress = new Progress<XrayDownloadProgress>(p =>
             {
-                UpdateHeadline = p.TotalBytes is > 0
-                    ? $"{p.Stage} ({p.BytesReceived * 100 / p.TotalBytes.Value}%)"
-                    : p.Stage;
+                if (p.TotalBytes is > 0)
+                {
+                    double pct = Math.Clamp((double)p.BytesReceived * 100.0 / p.TotalBytes.Value, 0, 100);
+                    UpdateDownloadProgressPercent = pct;
+                    UpdateHeadline = $"{p.Stage} ({pct:F0}%)";
+                }
+                else
+                {
+                    UpdateHeadline = p.Stage;
+                }
             });
             AppUpdateDownloadResult dl = await AppUpdateService.DownloadAndVerifyAssetAsync(
                 assetUrl,
@@ -1487,8 +1513,10 @@ public partial class MainViewModel
                 preferredOutboundInterface: preferredNic,
                 existingXrayCorePath: XrayCorePath,
                 progress: progress);
+            UpdateDownloadProgressPercent = 100;
             LastDownloadedUpdatePath = dl.FilePath;
             _lastDownloadedSha256 = dl.ActualSha256;
+            _lastDownloadedVersionTag = res.LatestVersion;
             _lastDownloadIsPortable = res.IsPortableInstall;
             HasDownloadedUpdate = true;
             RefreshUpdateDisplayText();
@@ -1511,7 +1539,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task ApplyDownloadedUpdateAsync()
     {
-        if (IsApplyingUpdate || IsDownloadingUpdate || string.IsNullOrWhiteSpace(LastDownloadedUpdatePath) || !File.Exists(LastDownloadedUpdatePath))
+        if (IsUpdateBusy || string.IsNullOrWhiteSpace(LastDownloadedUpdatePath) || !File.Exists(LastDownloadedUpdatePath))
         {
             return;
         }

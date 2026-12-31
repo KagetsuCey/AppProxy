@@ -1615,7 +1615,6 @@ public partial class MainViewModel
         var selected = GetSelectedProxies();
         if (selected.Count == 0) return 0;
 
-        var removedIds = selected.Select(p => p.Id).ToHashSet();
         _suppressProxyCollectionRefresh = true;
         try
         {
@@ -1625,30 +1624,10 @@ public partial class MainViewModel
                 Proxies.Remove(proxy);
             }
 
+            CleanupRemovedProxyReferences();
             foreach (AppProfile app in Apps)
             {
-                bool changed = false;
-                if (app.ProxyProfileId.HasValue && removedIds.Contains(app.ProxyProfileId.Value))
-                {
-                    app.ProxyProfileId = null;
-                    changed = true;
-                }
-                foreach (BrowserAccountProfile account in app.BrowserAccounts)
-                {
-                    if (account.ProxyProfileId.HasValue && removedIds.Contains(account.ProxyProfileId.Value))
-                    {
-                        account.ProxyProfileId = null;
-                        changed = true;
-                    }
-                }
-                if (changed)
-                {
-                    SyncAppBoundProxyName(app);
-                }
-            }
-            if (SharedProxyNodeId != Guid.Empty && removedIds.Contains(SharedProxyNodeId))
-            {
-                SharedProxyNodeId = Guid.Empty;
+                SyncAppBoundProxyName(app);
             }
         }
         finally
@@ -1672,47 +1651,11 @@ public partial class MainViewModel
         try
         {
             Proxies.Remove(proxy);
-            foreach (var app in Apps)
+            CleanupRemovedProxyReferences();
+            foreach (AppProfile app in Apps)
             {
-                bool changed = false;
-                if (app.ProxyProfileId == proxy.Id)
-                {
-                    app.ProxyProfileId = null;
-                    changed = true;
-                }
-                foreach (BrowserAccountProfile account in app.BrowserAccounts)
-                {
-                    if (account.ProxyProfileId == proxy.Id)
-                    {
-                        account.ProxyProfileId = null;
-                        changed = true;
-                    }
-                }
-                if (changed)
-                {
-                    SyncAppBoundProxyName(app);
-                }
+                SyncAppBoundProxyName(app);
             }
-            if (SharedProxyNodeId == proxy.Id)
-            {
-                SharedProxyNodeId = Guid.Empty;
-            }
-            foreach (RoutingRule rule in RoutingRules)
-            {
-                if (rule.TargetProxyId == proxy.Id)
-                {
-                    rule.TargetProxyId = null;
-                    rule.TargetProxyName = string.Empty;
-                }
-            }
-            foreach (ProxyStrategyGroup sg in StrategyGroups)
-            {
-                if (sg.SelectedProxyId == proxy.Id)
-                {
-                    sg.SelectedProxyId = null;
-                }
-            }
-            ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
         }
         finally
         {
@@ -1951,6 +1894,18 @@ public partial class MainViewModel
         if (SharedProxyNodeId != Guid.Empty && !validIds.Contains(SharedProxyNodeId) && !validGroupIds.Contains(SharedProxyNodeId))
         {
             SharedProxyNodeId = Guid.Empty;
+        }
+        if (XrayDownloadProxyId != Guid.Empty && !validIds.Contains(XrayDownloadProxyId) && !validGroupIds.Contains(XrayDownloadProxyId))
+        {
+            XrayDownloadProxyId = Guid.Empty;
+        }
+        if (RulesDownloadProxyId != Guid.Empty && !validIds.Contains(RulesDownloadProxyId) && !validGroupIds.Contains(RulesDownloadProxyId))
+        {
+            RulesDownloadProxyId = Guid.Empty;
+        }
+        if (UpdateCheckProxyId != Guid.Empty && !validIds.Contains(UpdateCheckProxyId) && !validGroupIds.Contains(UpdateCheckProxyId))
+        {
+            UpdateCheckProxyId = Guid.Empty;
         }
 
         foreach (RoutingRule rule in RoutingRules)
@@ -2263,7 +2218,7 @@ public partial class MainViewModel
         _startupSchedulerTimer.Tick += async (_, _) =>
         {
             _startupSchedulerTimer?.Stop();
-            await RunScheduledAutoUpdatesAsync(isStartup: true);
+            await RunScheduledAutoUpdatesAsync(isStartup: true, _disposeCts.Token);
         };
         _startupSchedulerTimer.Start();
 
@@ -2272,7 +2227,7 @@ public partial class MainViewModel
         {
             Interval = TimeSpan.FromMinutes(5)
         };
-        _schedulerTimer.Tick += async (_, _) => await RunScheduledAutoUpdatesAsync(isStartup: false);
+        _schedulerTimer.Tick += async (_, _) => await RunScheduledAutoUpdatesAsync(isStartup: false, _disposeCts.Token);
         _schedulerTimer.Start();
     }
 

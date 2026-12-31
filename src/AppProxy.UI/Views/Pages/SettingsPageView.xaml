@@ -1198,7 +1198,18 @@
                                        Icon="{ui:SymbolIcon ArrowSync24}"
                                        Appearance="Primary"
                                        Margin="0,0,8,4"
-                                       Command="{Binding CheckForUpdatesCommand}" />
+                                       Command="{Binding CheckForUpdatesCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="IsEnabled" Value="True" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsUpdateBusy}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
                             <ui:Button Content="{DynamicResource Str_Settings_UpdateDownloadBtn}"
                                        Icon="{ui:SymbolIcon ArrowDownload24}"
                                        Appearance="Secondary"
@@ -1207,9 +1218,13 @@
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
                                         <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="IsEnabled" Value="True" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding HasAvailableUpdate}" Value="True">
                                                 <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsUpdateBusy}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -1223,9 +1238,13 @@
                                 <ui:Button.Style>
                                     <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
                                         <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="IsEnabled" Value="True" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding HasDownloadedUpdate}" Value="True">
                                                 <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsUpdateBusy}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -1253,6 +1272,23 @@
                                        Margin="0,0,0,4"
                                        Command="{Binding OpenUpdateReleasePageCommand}" />
                         </WrapPanel>
+
+                        <ProgressBar Height="6"
+                                     Margin="52,6,0,0"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding UpdateDownloadProgressPercent, Mode=OneWay}">
+                            <ProgressBar.Style>
+                                <Style TargetType="ProgressBar">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDownloadingUpdate}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ProgressBar.Style>
+                        </ProgressBar>
 
                         <Border Margin="52,10,0,0" CornerRadius="8" Padding="12,9" BorderThickness="1"
                                 BorderBrush="{DynamicResource SubtleDividerBrush}"

@@ -287,6 +287,67 @@ public class AutoStartAndUpdateTests
     }
 
     [Fact]
+    public async Task PortableUpdaterScript_RollsBackAllFilesIncludingFailingItemOnError()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_Rollback_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string uiPath = Path.Combine(tempDir, "AppProxy.UI.exe");
+            string bridgePath = Path.Combine(tempDir, "AppProxy.Bridge.exe");
+            File.WriteAllText(uiPath, "orig-ui");
+            File.WriteAllText(bridgePath, "orig-bridge");
+
+            string zipPath = Path.Combine(tempDir, "update.zip");
+            using (ZipArchive arc = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                AddTextEntry(arc, "AppProxy/AppProxy.UI.exe", "new-ui");
+                AddTextEntry(arc, "AppProxy/AppProxy.Bridge.exe", "new-bridge");
+            }
+
+            PortableUpdateStagingResult staged = AppUpdateService.StagePortableUpdateFromZip(zipPath, tempDir);
+            // Delete the second staged file so Move-Item throws AFTER the second destination file is removed.
+            File.Delete(Path.Combine(staged.StagingDir, "AppProxy.Bridge.exe"));
+
+            PortableUpdaterLaunchInfo info = AppUpdateService.PreparePortableUpdaterScript(
+                staged, parentPid: 0, baseDir: tempDir, launchNewExe: false);
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-ExecutionPolicy");
+            psi.ArgumentList.Add("Bypass");
+            psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(info.ScriptPath);
+            psi.ArgumentList.Add("-ConfigPath");
+            psi.ArgumentList.Add(info.ConfigPath);
+
+            using Process proc = Process.Start(psi)!;
+            await proc.WaitForExitAsync();
+            Assert.NotEqual(0, proc.ExitCode);
+
+            Assert.Equal("orig-ui", File.ReadAllText(uiPath));
+            Assert.Equal("orig-bridge", File.ReadAllText(bridgePath));
+
+            string? err = AppUpdateService.ReadAndClearLastUpdateError(tempDir);
+            Assert.False(string.IsNullOrWhiteSpace(err));
+            Assert.False(Directory.Exists(info.StagingDir));
+            Assert.False(Directory.Exists(info.RollbackDir));
+            Assert.False(File.Exists(info.ConfigPath));
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
     public void AppUpdateService_LaunchInstallerUpdate_RejectsPathOutsideUpdatesDir()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_Inst_{Guid.NewGuid():N}");
