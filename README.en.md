@@ -1,11 +1,63 @@
+<div align="center">
+
+<img src="src/AppProxy.UI/Assets/AppProxy.png" alt="AppProxy Logo" width="96" />
+
 # AppProxy
 
-[简体中文](README.md) | **English**
+**Lightweight Windows per-app proxy launcher & multi-account network isolator — route apps, browser accounts, and containers independently without global TUN**
+
+[简体中文](README.md) | **English** · [Screenshots](#screenshots) · [Comparison](#comparison) · [Quick Start](#quick-start) · [Support](#support--sponsorship) · [Latest Release](https://github.com/KagetsuCey/AppProxy/releases/latest)
+
+[![Latest Release](https://img.shields.io/github/v/release/KagetsuCey/AppProxy?style=flat-square&color=0078D4)](https://github.com/KagetsuCey/AppProxy/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/KagetsuCey/AppProxy/total?style=flat-square&color=107C10)](https://github.com/KagetsuCey/AppProxy/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/KagetsuCey/AppProxy/releases/latest)
+[![Runtime](https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![License](https://img.shields.io/badge/License-MITNC--1.0-orange?style=flat-square)](LICENSE)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/star_destroyer)
+[![Afdian Sponsor](https://img.shields.io/badge/Afdian-Sponsor-946CE6?style=flat-square)](https://afdian.com/a/star_destroyer)
+
+</div>
 
 Windows Fluent WPF application-level proxy injection launcher. When launching an application, AppProxy spawns an isolated background bridge process (`AppProxy.Bridge.exe`), starts the target suspended, and injects a native x86/x64 Hook DLL via Early-Bird APC to transparently redirect TCP, UDP, Fake-IP DNS, and child process traffic through the assigned proxy node.
 
 - **Native Support**: `SOCKS5` (RFC 1929 authentication & `UDP ASSOCIATE`), `HTTP` / `HTTPS CONNECT` (TCP only)
 - **Optional Managed `xray-core`**: `VLESS` (REALITY / TLS / Vision / `XUDP`), `Trojan` (TLS / REALITY), `VMess` (AEAD / TLS), `Shadowsocks / SS-2022` (with optional UDP over TCP `UoT`)
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/apps.png" alt="Apps & multi-account browser isolation" /><br />
+      <sub><b>Apps</b>: Per-process proxy binding, multi-account browser isolation & separate profile directories</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/proxies.png" alt="Proxy nodes, protocol grouping, latency & exit IP detection" /><br />
+      <sub><b>Proxies</b>: Managed Xray-core, auto-grouping, batch latency probing & exit IP detection</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/monitor.png" alt="Live traffic monitor & active bridge hot-switching" /><br />
+      <sub><b>Monitor</b>: Live connections, traffic stats, injection & Fake-IP logs, hot-switch active bridges</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/extension.png" alt="Browser extension companion via Native Messaging" width="260" /><br />
+      <sub><b>Extension Companion</b>: Native Messaging without DLL injection, Bypass CN & WebRTC protection</sub>
+    </td>
+  </tr>
+</table>
+
+## Comparison
+
+| Feature | **AppProxy** | Proxifier | Global TUN Clients<br>(Clash / sing-box, etc.) | Browser Proxy Extensions<br>(SwitchyOmega, etc.) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Cost & Source** | Free to use · Source-available (`MITNC-1.0`) | Commercial (~$39.95) | Mostly free & open-source | Mostly free & open-source |
+| **Routing Granularity** | **Per-process + child trees + browser accounts + Firefox containers + shared port** | Process / domain / IP rules | Virtual NIC / rule-based routing | Browser tabs / domains only |
+| **Driver / Privileges** | **No network driver, runs without admin by default** | Installs driver / higher privileges | Requires `Wintun` virtual adapter & admin rights | No driver or admin rights |
+| **Coexists with Global TUN** | **Yes (built-in `BypassGlobalTun` physical adapter binding)** | Prone to loops or conflicts | Manual route exclusions needed | Depends on host networking |
+| **Protocols & Failover** | Native `SOCKS5`/`HTTP(S)` + optional managed `xray-core` + up to 4-hop chaining & failover | Mostly `SOCKS` / `HTTPS` chaining | Multi-protocol support | `HTTP` / `SOCKS` only |
+| **Privacy & Leak Protection** | Fake-IP DNS, 4-layer system proxy isolation, WebRTC guard, Fail-Closed, optional DPAPI encryption | Remote DNS | Depends on core & DNS rules | Limited by browser APIs |
 
 ## Key Features
 
@@ -111,6 +163,27 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.1
 
 - **UDP Forwarding**: `SOCKS5` uses `UDP ASSOCIATE`; `VLESS` uses Xray `XUDP`; `Trojan` and `VMess` natively carry UDP over encrypted TCP streams; `Shadowsocks` forwards UDP over TCP when `UoT` is enabled (compatible with `BypassGlobalTun`). `HTTP` / `HTTPS` proxy TCP only; `BlockPublicUdp` takes precedence over `EnableUdpProxy`.
 - **Windows Injection Boundaries**: Microsoft Store / UWP (AppContainer) apps under `\WindowsApps\` and PPL-protected processes block user-mode injection; targets declaring an elevation manifest require running AppProxy as Administrator.
+
+## Support & Sponsorship
+
+AppProxy is **free to use, source-available, ad-free, and free of nag popups**. If it saves you time configuring global routes or paying for commercial tools, consider buying the author a coffee — your support helps fund ongoing maintenance, browser store listings, and future code-signing expenses:
+
+<div align="center">
+
+[![Support AppProxy on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20Me%20a%20Coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/star_destroyer)
+[![Support AppProxy on Afdian](https://img.shields.io/badge/Afdian-Support%20AppProxy-946CE6?style=for-the-badge)](https://afdian.com/a/star_destroyer)
+
+- **Ko-fi (International — PayPal / Cards)**: [https://ko-fi.com/star_destroyer](https://ko-fi.com/star_destroyer)
+- **Afdian (WeChat Pay / Alipay, monthly or one-time)**: [https://afdian.com/a/star_destroyer](https://afdian.com/a/star_destroyer)
+
+<br />
+
+<img src="docs/images/wechat.png" alt="WeChat Appreciation Code" width="220" /><br />
+<sub>WeChat Appreciation Code</sub>
+
+</div>
+
+> Giving the repo a **Star**, reporting issues, or sharing AppProxy with others helps just as much. If you would like to be listed in the sponsors section, feel free to leave your GitHub handle or nickname on Afdian.
 
 ## License
 

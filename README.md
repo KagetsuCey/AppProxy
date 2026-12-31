@@ -1,11 +1,63 @@
+<div align="center">
+
+<img src="src/AppProxy.UI/Assets/AppProxy.png" alt="AppProxy Logo" width="96" />
+
 # AppProxy
 
-**简体中文** | [English](README.en.md)
+**Windows 轻量应用级代理启动器与多账户网络隔离引擎 — 不开全局 TUN，按进程、按浏览器账户、按容器精准分流**
+
+**简体中文** | [English](README.en.md) · [界面预览](#界面预览) · [方案对比](#方案对比) · [快速使用](#快速使用) · [赞助支持](#赞助支持) · [下载最新版](https://github.com/KagetsuCey/AppProxy/releases/latest)
+
+[![Latest Release](https://img.shields.io/github/v/release/KagetsuCey/AppProxy?style=flat-square&color=0078D4)](https://github.com/KagetsuCey/AppProxy/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/KagetsuCey/AppProxy/total?style=flat-square&color=107C10)](https://github.com/KagetsuCey/AppProxy/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/KagetsuCey/AppProxy/releases/latest)
+[![Runtime](https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![License](https://img.shields.io/badge/License-MITNC--1.0-orange?style=flat-square)](LICENSE)
+[![Afdian Sponsor](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E6%94%AF%E6%8C%81%E9%A1%B9%E7%9B%AE-946CE6?style=flat-square)](https://afdian.com/a/star_destroyer)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/star_destroyer)
+
+</div>
 
 Windows Fluent WPF 应用级代理注入启动工具。启动应用时拉起独立的后台桥接进程（`AppProxy.Bridge.exe`），挂起主线程并通过 Early-Bird APC 注入原生 x86/x64 Hook DLL，将 TCP、UDP、Fake-IP DNS 及派生子进程流量透明转发到指定代理节点。
 
 - **原生支持**：`SOCKS5`（含 RFC 1929 认证与 `UDP ASSOCIATE`）、`HTTP` / `HTTPS CONNECT`（仅 TCP）
 - **可选托管 `xray-core`**：`VLESS`（REALITY / TLS / Vision / `XUDP`）、`Trojan`（TLS / REALITY）、`VMess`（AEAD / TLS）、`Shadowsocks / SS-2022`（含可选 UDP over TCP `UoT`）
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/apps.png" alt="应用管理与多账户浏览器隔离" /><br />
+      <sub><b>应用管理</b>：单进程代理绑定、浏览器多账户隔离与独立配置目录</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/proxies.png" alt="代理节点、协议分组与测速/出口识别" /><br />
+      <sub><b>代理节点</b>：托管 Xray-core、自动分组、批量测速与落地出口识别</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/monitor.png" alt="实时流量监控与运行中热切换" /><br />
+      <sub><b>实时监控</b>：连接/流量统计、注入与 Fake-IP 事件日志、活跃桥接热切换</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/extension.png" alt="浏览器扩展伴侣 Native Messaging" width="260" /><br />
+      <sub><b>浏览器扩展伴侣</b>：Native Messaging 免注入连接、Bypass CN 与 WebRTC 防护</sub>
+    </td>
+  </tr>
+</table>
+
+## 方案对比
+
+| 维度 | **AppProxy** | Proxifier | 全局 TUN 客户端<br>（Clash / sing-box 等） | 纯浏览器代理扩展<br>（SwitchyOmega 等） |
+| :--- | :--- | :--- | :--- | :--- |
+| **费用与源码** | 免费使用 · 源码公开（`MITNC-1.0`） | 商业收费（约 $39.95） | 多免费开源 | 多免费开源 |
+| **分流粒度** | **单进程 + 子进程 + 浏览器多账户 + Firefox 容器 + 共享端口** | 进程 / 域名 / IP 规则 | 系统网卡级 / 规则分流 | 仅浏览器标签页 / 域名 |
+| **驱动 / 权限要求** | **免装网络驱动，默认免管理员运行** | 需安装驱动 / 较高权限 | 需安装 `Wintun` 等虚拟网卡与管理员权限 | 无需驱动 / 权限 |
+| **与现有全局 TUN 共存** | **支持（内置 `BypassGlobalTun` 物理网卡穿透）** | 易产生路由环路或冲突 | 需手动配置路由排除 | 依赖宿主机网络 |
+| **协议与容错能力** | 原生 `SOCKS5`/`HTTP(S)` + 可选托管 `xray-core` + 最多 4 跳链式与主备 Failover | 主要支持 `SOCKS` / `HTTPS` 链式 | 多协议支持 | 仅 `HTTP` / `SOCKS` |
+| **隐私与防泄露** | Fake-IP DNS、四层系统代理隔离、WebRTC 保护、Fail-Closed、可选 DPAPI 加密 | 远程 DNS | 取决于内核与 DNS 规则 | 受限于浏览器 API |
 
 ## 核心特性
 
@@ -111,6 +163,27 @@ powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.1
 
 - **UDP 转发**：`SOCKS5` 使用 `UDP ASSOCIATE`；`VLESS` 使用 Xray `XUDP`；`Trojan` 与 `VMess` 原生经加密 TCP 流承载 UDP；`Shadowsocks` 启用 `UoT` 后经 TCP 隧道转发 UDP（兼容 `BypassGlobalTun`）。`HTTP` / `HTTPS` 仅代理 TCP；`BlockPublicUdp` 优先于 `EnableUdpProxy`。
 - **Windows 注入边界**：`\WindowsApps\` 下的 Microsoft Store/UWP（AppContainer）与 PPL 受保护进程会拦截用户态注入；声明提权清单的目标应用需以管理员身份运行 AppProxy。
+
+## 赞助支持
+
+AppProxy 坚持**免费使用、源码公开、无广告、无弹窗催捐**。如果这个项目帮你省去了折腾全局路由或购买商业软件的成本，欢迎通过以下方式请作者喝杯咖啡——你的支持将用于持续维护更新、浏览器扩展商店上架以及后续代码签名等相关费用：
+
+<div align="center">
+
+[![前往爱发电支持 AppProxy](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E6%94%AF%E6%8C%81%20AppProxy-946CE6?style=for-the-badge)](https://afdian.com/a/star_destroyer)
+[![Support AppProxy on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20Me%20a%20Coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/star_destroyer)
+
+- **爱发电（国内推荐，支持微信 / 支付宝，月度发电或一次性打赏）**：[https://afdian.com/a/star_destroyer](https://afdian.com/a/star_destroyer)
+- **Ko-fi（海外推荐，支持 PayPal / 国际银行卡）**：[https://ko-fi.com/star_destroyer](https://ko-fi.com/star_destroyer)
+
+<br />
+
+<img src="docs/images/wechat.png" alt="微信赞赏码" width="220" /><br />
+<sub>微信赞赏码</sub>
+
+</div>
+
+> 哪怕只是点一个 **Star**、提交 Issue 反馈问题，或把 AppProxy 分享给有需要的朋友，也是对项目非常大的鼓励。如赞助后希望出现在致谢名单中，可在爱发电留言附上你的 GitHub ID 或昵称。
 
 ## 许可协议
 
