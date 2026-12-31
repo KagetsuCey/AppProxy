@@ -511,6 +511,15 @@
     <!-- System Tray & DPAPI -->
     <sys:String x:Key="Str_Settings_TrayTitle">关闭窗口时最小化到系统托盘</sys:String>
     <sys:String x:Key="Str_Settings_TrayDesc">点击主窗口关闭按钮后驻留于任务栏通知区域，支持右键快速启动应用与切换共享代理；重复启动 AppProxy 会自动唤起已有实例。</sys:String>
+    <sys:String x:Key="Str_Settings_AutoStartTitle">开机自动启动（静默托盘）</sys:String>
+    <sys:String x:Key="Str_Settings_AutoStartDesc">在当前用户注册表 (HKCU\...\Run) 添加启动项，登录 Windows 后自动以 --minimized 静默驻留托盘。</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateTitle">应用更新与版本检查</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateDesc">检查 GitHub Release 新版本（同步提示 Xray-core 更新），下载更新包时强制核对 SHA256SUMS.txt，并在便携版升级前提醒残留 Bridge 进程。</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateProxy">检查/下载代理</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateCheckBtn">检查更新</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateDownloadBtn">下载并校验</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateOpenFolder">打开下载目录</sys:String>
+    <sys:String x:Key="Str_Settings_UpdateOpenRelease">打开发布页</sys:String>
     <sys:String x:Key="Str_Settings_DpapiTitle">使用 Windows DPAPI 加密敏感凭据</sys:String>
     <sys:String x:Key="Str_Settings_DpapiDesc">对 data\config.json 中的代理密码、UUID、公钥、订阅链接及共享代理密码启用当前用户 (CurrentUser) DPAPI 加密。开启后文件仅限本机当前 Windows 账户解密。</sys:String>
     <sys:String x:Key="Str_DlgExport_EncryptDpapi">DPAPI 加密敏感凭据（仅本机当前用户可解密）</sys:String>

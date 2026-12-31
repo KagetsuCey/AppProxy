@@ -1,0 +1,155 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using AppProxy.Core.Services;
+using AppProxy.UI.Views.Pages;
+using Xunit;
+
+namespace AppProxy.Tests;
+
+public class AutoStartAndUpdateTests
+{
+    private sealed class FakeRunStore : IAutoStartRegistryStore
+    {
+        public Dictionary<string, string> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? GetValue(string valueName) => Values.TryGetValue(valueName, out string? v) ? v : null;
+        public void SetValue(string valueName, string value) => Values[valueName] = value;
+        public void DeleteValue(string valueName) => Values.Remove(valueName);
+    }
+
+    [Fact]
+    public void AutoStartService_EnableSyncAndDisable_UseFakeStore()
+    {
+        var store = new FakeRunStore();
+        AutoStartStatus initial = AutoStartService.GetStatus(@"C:\Old\AppProxy.UI.exe", true, store);
+        Assert.False(initial.IsEnabled);
+
+        AutoStartStatus enabled = AutoStartService.SetEnabled(true, @"C:\Old\AppProxy.UI.exe", true, store);
+        Assert.True(enabled.IsEnabled);
+        Assert.True(enabled.IsPathCurrent);
+        Assert.Equal("\"C:\\Old\\AppProxy.UI.exe\" --minimized", store.Values[AutoStartService.ValueName]);
+
+        // Simulate portable folder moved
+        Assert.True(AutoStartService.SyncPathIfMoved(@"C:\New\AppProxy.UI.exe", true, store));
+        Assert.Equal("\"C:\\New\\AppProxy.UI.exe\" --minimized", store.Values[AutoStartService.ValueName]);
+        Assert.False(AutoStartService.SyncPathIfMoved(@"C:\New\AppProxy.UI.exe", true, store));
+
+        AutoStartStatus disabled = AutoStartService.SetEnabled(false, @"C:\New\AppProxy.UI.exe", true, store);
+        Assert.False(disabled.IsEnabled);
+        Assert.DoesNotContain(AutoStartService.ValueName, store.Values.Keys);
+    }
+
+    [Fact]
+    public void AppUpdateService_CompareVersionsAndParseChecksums()
+    {
+        Assert.True(AppUpdateService.CompareSemanticVersions("v1.5.0", "v1.4.1") > 0);
+        Assert.True(AppUpdateService.CompareSemanticVersions("v1.4.1", "1.4.1") == 0);
+        Assert.True(AppUpdateService.CompareSemanticVersions("v2.0.0-beta.1", "v2.0.0") < 0);
+        Assert.True(AppUpdateService.CompareSemanticVersions("v25.2.0", "Xray 25.1.30 (Xray, Penetrates Everything.)") > 0);
+
+        const string sampleHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        string sums = $"{sampleHash}  AppProxy-v1.5.0-win-x64-portable.zip\n";
+        Assert.True(AppUpdateService.TryParseSha256ForFile(sums, "AppProxy-v1.5.0-win-x64-portable.zip", out string parsed));
+        Assert.Equal(sampleHash, parsed);
+        Assert.False(AppUpdateService.TryParseSha256ForFile(sums, "other.zip", out _));
+    }
+
+    [Fact]
+    public async Task AppUpdateService_ChecksReleaseAndEnforcesSha256Verification()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"AppProxy_Upd_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        byte[] payload = Encoding.UTF8.GetBytes("mock-portable-zip-bytes");
+        string goodHash = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        string badHash = new string('f', 64);
+
+        string releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = "v9.9.9",
+            html_url = "https://github.com/KagetsuCey/AppProxy/releases/tag/v9.9.9",
+            body = "notes",
+            assets = new[]
+            {
+                new { name = "AppProxy-v9.9.9-win-x64-portable.zip", browser_download_url = $"http://127.0.0.1:{port}/app.zip" },
+                new { name = "SHA256SUMS.txt", browser_download_url = $"http://127.0.0.1:{port}/sums-good.txt" }
+            }
+        });
+
+        Task server = Task.Run(async () =>
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                using TcpClient c = await listener.AcceptTcpClientAsync(cts.Token);
+                using NetworkStream ns = c.GetStream();
+                byte[] buf = new byte[4096];
+                int n = await ns.ReadAsync(buf, cts.Token);
+                string req = Encoding.ASCII.GetString(buf, 0, n);
+                byte[] body;
+                string contentType = "text/plain";
+                if (req.Contains("/release", StringComparison.Ordinal))
+                {
+                    body = Encoding.UTF8.GetBytes(releaseJson);
+                    contentType = "application/json";
+                }
+                else if (req.Contains("/app.zip", StringComparison.Ordinal))
+                {
+                    body = payload;
+                    contentType = "application/octet-stream";
+                }
+                else if (req.Contains("/sums-bad.txt", StringComparison.Ordinal))
+                {
+                    body = Encoding.UTF8.GetBytes($"{badHash}  AppProxy-v9.9.9-win-x64-portable.zip\n");
+                }
+                else
+                {
+                    body = Encoding.UTF8.GetBytes($"{goodHash}  AppProxy-v9.9.9-win-x64-portable.zip\n");
+                }
+
+                string hdr = $"HTTP/1.1 200 OK\r\nContent-Type: {contentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+                await ns.WriteAsync(Encoding.ASCII.GetBytes(hdr), cts.Token);
+                await ns.WriteAsync(body, cts.Token);
+            }
+        }, cts.Token);
+
+        try
+        {
+            AppUpdateCheckResult check = await AppUpdateService.CheckForUpdatesFromApiAsync(
+                "v1.4.1", $"http://127.0.0.1:{port}/release", xrayReleaseApiUrl: null, baseDir: tempDir, ct: cts.Token);
+            Assert.True(check.IsUpdateAvailable);
+            Assert.Equal("v9.9.9", check.LatestVersion);
+            Assert.True(check.IsPortableInstall);
+
+            AppUpdateDownloadResult ok = await AppUpdateService.DownloadAndVerifyAssetAsync(
+                check.PortableZipUrl!, check.PortableZipName!, check.ChecksumsUrl!, baseDir: tempDir, ct: cts.Token);
+            Assert.True(ok.Verified);
+            Assert.True(File.Exists(ok.FilePath));
+
+            File.Delete(ok.FilePath);
+            InvalidDataException mismatchEx = await Assert.ThrowsAsync<InvalidDataException>(() => AppUpdateService.DownloadAndVerifyAssetAsync(
+                check.PortableZipUrl!, check.PortableZipName!, $"http://127.0.0.1:{port}/sums-bad.txt", baseDir: tempDir, ct: cts.Token));
+            Assert.Contains("SHA-256", mismatchEx.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(ok.FilePath));
+
+            await server;
+        }
+        finally
+        {
+            TestProcessHelper.DeleteDirSafe(tempDir);
+        }
+    }
+
+    [Fact]
+    public Task SettingsPageView_WithAutoStartAndUpdateCard_RendersWithoutBindingErrors() =>
+        WpfTestHost.RenderPageAsync(
+            () => new SettingsPageView(),
+            (_, view, _) => Assert.NotNull(view),
+            prefix: "AppProxy_UpdUi_");
+}

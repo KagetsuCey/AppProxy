@@ -63,7 +63,17 @@ public partial class App : Application
                 {
                 }
             };
-            mainWindow.Show();
+            bool startMinimized = e.Args.Any(a =>
+                string.Equals(a, AutoStartService.MinimizedArg, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "/minimized", StringComparison.OrdinalIgnoreCase));
+            if (startMinimized)
+            {
+                mainWindow.StartMinimizedToTray();
+            }
+            else
+            {
+                mainWindow.Show();
+            }
         }
         catch (Exception ex)
         {

@@ -171,6 +171,62 @@ public partial class MainViewModel
     private bool _minimizeToTrayOnClose = true;
 
     [ObservableProperty]
+    private bool _autoStartWithWindows;
+
+    [ObservableProperty]
+    private Guid _updateCheckProxyId = Guid.Empty;
+
+    [ObservableProperty]
+    private bool _isCheckingUpdates;
+
+    [ObservableProperty]
+    private bool _isDownloadingUpdate;
+
+    [ObservableProperty]
+    private string _updateCheckState = "Idle";
+
+    [ObservableProperty]
+    private string _updateBadgeText = string.Empty;
+
+    [ObservableProperty]
+    private string _updateHeadline = string.Empty;
+
+    [ObservableProperty]
+    private string _updateDetailText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasAvailableUpdate;
+
+    [ObservableProperty]
+    private string _lastDownloadedUpdatePath = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasDownloadedUpdate;
+
+    private AppUpdateCheckResult? _lastUpdateResult;
+
+    partial void OnUpdateCheckProxyIdChanged(Guid value)
+    {
+        if (!_isInitializing) SaveConfiguration();
+    }
+
+    partial void OnAutoStartWithWindowsChanged(bool value)
+    {
+        if (_isInitializing) return;
+        try
+        {
+            AutoStartService.SetEnabled(value);
+            StatusMessage = value
+                ? AppLocalization.T("已开启开机自启（启动后自动最小化至托盘）", "Enabled auto-start on Windows sign-in (starts minimized to tray)")
+                : AppLocalization.T("已关闭开机自启", "Disabled auto-start on Windows sign-in");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = AppLocalization.T($"更新开机自启失败: {ex.Message}", $"Failed to update auto-start: {ex.Message}");
+        }
+    }
+
+    [ObservableProperty]
     private bool _encryptCredentialsWithDpapi;
 
     partial void OnMinimizeToTrayOnCloseChanged(bool value)
@@ -1267,6 +1323,205 @@ public partial class MainViewModel
         catch (Exception ex)
         {
             StatusMessage = AppLocalization.T($"复制失败: {ex.Message}", $"Copy failed: {ex.Message}");
+        }
+    }
+
+    public void RefreshAutoStartStatus()
+    {
+        bool prevInit = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            AutoStartWithWindows = AutoStartService.GetStatus().IsEnabled;
+        }
+        catch
+        {
+            AutoStartWithWindows = false;
+        }
+        finally
+        {
+            _isInitializing = prevInit;
+        }
+    }
+
+    private void RefreshUpdateDisplayText()
+    {
+        if (_lastUpdateResult is null)
+        {
+            UpdateCheckState = "Idle";
+            UpdateBadgeText = AppVersionDisplay;
+            UpdateHeadline = AppLocalization.T(
+                $"当前版本：{AppVersionDisplay}（点击“检查更新”查询 GitHub 最新 Release）",
+                $"Current version: {AppVersionDisplay} (click Check Updates for the latest GitHub Release)");
+            UpdateDetailText = string.Empty;
+            HasAvailableUpdate = false;
+            return;
+        }
+
+        AppUpdateCheckResult res = _lastUpdateResult;
+        HasAvailableUpdate = res.IsUpdateAvailable;
+        if (res.IsUpdateAvailable)
+        {
+            UpdateCheckState = "UpdateAvailable";
+            UpdateBadgeText = res.LatestVersion;
+            UpdateHeadline = AppLocalization.T(
+                $"发现新版本 {res.LatestVersion}（当前 {res.CurrentVersion}）",
+                $"New version {res.LatestVersion} available (current {res.CurrentVersion})");
+        }
+        else
+        {
+            UpdateCheckState = "UpToDate";
+            UpdateBadgeText = AppLocalization.T("✓ 最新", "✓ Latest");
+            UpdateHeadline = AppLocalization.T(
+                $"当前已是最新版本（{res.CurrentVersion}）",
+                $"You are on the latest version ({res.CurrentVersion})");
+        }
+
+        var details = new List<string>();
+        if (res.IsXrayUpdateAvailable && !string.IsNullOrWhiteSpace(res.LatestXrayTag))
+        {
+            details.Add(AppLocalization.T(
+                $"检测到 Xray-core 新版本 {res.LatestXrayTag}（可在上方一键更新）",
+                $"Xray-core {res.LatestXrayTag} is available (update above)"));
+        }
+        if (res.IsPortableInstall && res.RunningBridgeCount > 0)
+        {
+            details.Add(AppLocalization.T(
+                $"提示：当前有 {res.RunningBridgeCount} 个运行中的 AppProxy.Bridge.exe，覆盖便携版前请先彻底退出。",
+                $"Notice: {res.RunningBridgeCount} AppProxy.Bridge.exe process(es) running; exit them before overwriting portable files."));
+        }
+        if (!string.IsNullOrWhiteSpace(LastDownloadedUpdatePath) && File.Exists(LastDownloadedUpdatePath))
+        {
+            details.Add(AppLocalization.T(
+                $"已校验下载：{LastDownloadedUpdatePath}",
+                $"Verified download: {LastDownloadedUpdatePath}"));
+        }
+        UpdateDetailText = string.Join("\n", details);
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        if (IsCheckingUpdates || IsDownloadingUpdate) return;
+        IsCheckingUpdates = true;
+        UpdateHeadline = AppLocalization.T("正在检查 GitHub Release 最新版本...", "Checking GitHub Releases...");
+        try
+        {
+            ProxyProfile? proxy = UpdateCheckProxyId != Guid.Empty
+                ? ProxyStrategyGroupService.ResolveEffectiveProxy(UpdateCheckProxyId, Proxies.ToList(), StrategyGroups.ToList(), out _)
+                : null;
+            string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+                ? null
+                : PreferredOutboundInterface;
+            _lastUpdateResult = await AppUpdateService.CheckForUpdatesAsync(
+                AppVersionDisplay,
+                proxy: proxy,
+                bypassGlobalTun: BypassGlobalTun,
+                preferredOutboundInterface: preferredNic,
+                existingXrayCorePath: XrayCorePath);
+            RefreshUpdateDisplayText();
+            StatusMessage = UpdateHeadline;
+        }
+        catch (Exception ex)
+        {
+            UpdateCheckState = "Error";
+            UpdateBadgeText = AppLocalization.T("检查失败", "Error");
+            UpdateHeadline = AppLocalization.T($"检查更新失败：{ex.Message}", $"Update check failed: {ex.Message}");
+            StatusMessage = UpdateHeadline;
+        }
+        finally
+        {
+            IsCheckingUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DownloadAndVerifyUpdateAsync()
+    {
+        if (_lastUpdateResult is null || IsDownloadingUpdate) return;
+        AppUpdateCheckResult res = _lastUpdateResult;
+        string? assetUrl = res.IsPortableInstall ? res.PortableZipUrl : res.SetupExeUrl;
+        string? assetName = res.IsPortableInstall ? res.PortableZipName : res.SetupExeName;
+        if (string.IsNullOrWhiteSpace(assetUrl) || string.IsNullOrWhiteSpace(assetName))
+        {
+            StatusMessage = AppLocalization.T("未在 Release 中找到匹配的更新包资源。", "No matching asset found in the release.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(res.ChecksumsUrl))
+        {
+            StatusMessage = AppLocalization.T("Release 缺少 SHA256SUMS.txt 校验文件，已拒绝下载。", "Release is missing SHA256SUMS.txt; download refused.");
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        try
+        {
+            ProxyProfile? proxy = UpdateCheckProxyId != Guid.Empty
+                ? ProxyStrategyGroupService.ResolveEffectiveProxy(UpdateCheckProxyId, Proxies.ToList(), StrategyGroups.ToList(), out _)
+                : null;
+            string? preferredNic = string.IsNullOrWhiteSpace(PreferredOutboundInterface)
+                ? null
+                : PreferredOutboundInterface;
+            var progress = new Progress<XrayDownloadProgress>(p =>
+            {
+                UpdateHeadline = p.TotalBytes is > 0
+                    ? $"{p.Stage} ({p.BytesReceived * 100 / p.TotalBytes.Value}%)"
+                    : p.Stage;
+            });
+            AppUpdateDownloadResult dl = await AppUpdateService.DownloadAndVerifyAssetAsync(
+                assetUrl,
+                assetName,
+                res.ChecksumsUrl,
+                proxy: proxy,
+                bypassGlobalTun: BypassGlobalTun,
+                preferredOutboundInterface: preferredNic,
+                existingXrayCorePath: XrayCorePath,
+                progress: progress);
+            LastDownloadedUpdatePath = dl.FilePath;
+            HasDownloadedUpdate = true;
+            RefreshUpdateDisplayText();
+            StatusMessage = AppLocalization.T(
+                $"更新包下载并校验 SHA-256 通过：{Path.GetFileName(dl.FilePath)}",
+                $"Downloaded and verified SHA-256: {Path.GetFileName(dl.FilePath)}");
+        }
+        catch (Exception ex)
+        {
+            UpdateCheckState = "Error";
+            UpdateHeadline = AppLocalization.T($"下载更新失败：{ex.Message}", $"Update download failed: {ex.Message}");
+            StatusMessage = UpdateHeadline;
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenUpdateReleasePage()
+    {
+        string url = _lastUpdateResult?.ReleaseUrl ?? "https://github.com/KagetsuCey/AppProxy/releases/latest";
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenDownloadedUpdateFolder()
+    {
+        try
+        {
+            string dir = Path.Combine(AppPaths.GetDataDirectory(), AppUpdateService.UpdatesFolderName);
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
         }
     }
 }

@@ -500,6 +500,10 @@ public partial class MainViewModel
         {
             RulesDownloadProxyId = Guid.Empty;
         }
+        if (!desiredIds.Contains(UpdateCheckProxyId))
+        {
+            UpdateCheckProxyId = Guid.Empty;
+        }
 
         SyncProxyChoices(XrayDownloadProxyChoices, desired, desiredIds);
     }

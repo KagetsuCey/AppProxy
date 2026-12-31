@@ -27,7 +27,23 @@ public partial class MainWindow : FluentWindow
 
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
-        if (Application.Current is not App || _trayService is not null)
+        if (Application.Current is not App)
+        {
+            return;
+        }
+        EnsureTrayInitialized();
+    }
+
+    public void StartMinimizedToTray()
+    {
+        EnsureTrayInitialized();
+        ShowInTaskbar = false;
+        Hide();
+    }
+
+    private void EnsureTrayInitialized()
+    {
+        if (_trayService is not null)
         {
             return;
         }

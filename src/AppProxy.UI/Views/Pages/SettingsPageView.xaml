@@ -46,34 +46,56 @@
 
                 <!-- Tray Residency Card -->
                 <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0"
-                                Width="38"
-                                Height="38"
-                                CornerRadius="9"
-                                Margin="0,0,14,0"
-                                BorderThickness="1"
-                                BorderBrush="{DynamicResource SemanticTealBorderBrush}"
-                                Background="{DynamicResource SemanticTealBgBrush}">
-                            <ui:SymbolIcon Symbol="Window24" FontSize="19" Foreground="{DynamicResource SemanticTealBrush}" />
-                        </Border>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                            <TextBlock Text="{DynamicResource Str_Settings_TrayTitle}" FontSize="15" FontWeight="SemiBold" />
-                            <TextBlock Text="{DynamicResource Str_Settings_TrayDesc}"
-                                       FontSize="12"
-                                       Margin="0,2,0,0"
-                                       TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
-                        <ui:ToggleSwitch Grid.Column="2"
-                                         IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}"
-                                         VerticalAlignment="Center" />
-                    </Grid>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticTealBorderBrush}"
+                                    Background="{DynamicResource SemanticTealBgBrush}">
+                                <ui:SymbolIcon Symbol="Window24" FontSize="19" Foreground="{DynamicResource SemanticTealBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock Text="{DynamicResource Str_Settings_TrayTitle}" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_TrayDesc}"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ui:ToggleSwitch Grid.Column="2"
+                                             IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}"
+                                             VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Margin="52,12,0,12" Background="{DynamicResource SubtleDividerBrush}" />
+
+                        <Grid Margin="52,0,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Text="{DynamicResource Str_Settings_AutoStartTitle}" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_AutoStartDesc}"
+                                           FontSize="11.5"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <ui:ToggleSwitch Grid.Column="1"
+                                             IsChecked="{Binding AutoStartWithWindows, Mode=TwoWay}"
+                                             VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
                 </Border>
 
                 <!-- Language Card -->
@@ -1113,6 +1135,115 @@
                                            FontFamily="Consolas"
                                            Margin="0,4,0,0"
                                            TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- App Updates Card -->
+                <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0"
+                                    Width="38"
+                                    Height="38"
+                                    CornerRadius="9"
+                                    Margin="0,0,14,0"
+                                    BorderThickness="1"
+                                    BorderBrush="{DynamicResource SemanticInfoBorderBrush}"
+                                    Background="{DynamicResource SemanticInfoBgBrush}">
+                                <ui:SymbolIcon Symbol="ArrowSync24" FontSize="19" Foreground="{DynamicResource SemanticInfoBrush}" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{DynamicResource Str_Settings_UpdateTitle}" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="{DynamicResource Str_Settings_UpdateDesc}"
+                                           FontSize="12"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="2" Padding="8,2.5" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center"
+                                    BorderBrush="{DynamicResource SemanticNeutralBorderBrush}"
+                                    Background="{DynamicResource SemanticNeutralBgBrush}">
+                                <TextBlock Text="{Binding UpdateBadgeText}" FontSize="11" FontWeight="Bold" />
+                            </Border>
+                        </Grid>
+
+                        <Grid Margin="52,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str_Settings_UpdateProxy}"
+                                       VerticalAlignment="Center"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <ComboBox Grid.Column="2"
+                                      Style="{StaticResource SearchableProxyComboBoxStyle}"
+                                      ItemsSource="{Binding XrayDownloadProxyChoices}"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Id"
+                                      SelectedValue="{Binding UpdateCheckProxyId, Mode=TwoWay}" />
+                        </Grid>
+
+                        <WrapPanel Margin="52,10,0,0" Orientation="Horizontal">
+                            <ui:Button Content="{DynamicResource Str_Settings_UpdateCheckBtn}"
+                                       Icon="{ui:SymbolIcon ArrowSync24}"
+                                       Appearance="Primary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding CheckForUpdatesCommand}" />
+                            <ui:Button Content="{DynamicResource Str_Settings_UpdateDownloadBtn}"
+                                       Icon="{ui:SymbolIcon ArrowDownload24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding DownloadAndVerifyUpdateCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasAvailableUpdate}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="{DynamicResource Str_Settings_UpdateOpenFolder}"
+                                       Icon="{ui:SymbolIcon FolderOpen24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,8,4"
+                                       Command="{Binding OpenDownloadedUpdateFolderCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasDownloadedUpdate}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
+                            <ui:Button Content="{DynamicResource Str_Settings_UpdateOpenRelease}"
+                                       Icon="{ui:SymbolIcon Open24}"
+                                       Appearance="Secondary"
+                                       Margin="0,0,0,4"
+                                       Command="{Binding OpenUpdateReleasePageCommand}" />
+                        </WrapPanel>
+
+                        <Border Margin="52,10,0,0" CornerRadius="8" Padding="12,9" BorderThickness="1"
+                                BorderBrush="{DynamicResource SubtleDividerBrush}"
+                                Background="{DynamicResource InputSurfaceBgBrush}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding UpdateHeadline}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding UpdateDetailText}" FontSize="11.5" Margin="0,3,0,0" TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Border>

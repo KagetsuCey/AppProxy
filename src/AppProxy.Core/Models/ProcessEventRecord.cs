@@ -46,6 +46,7 @@ public sealed class AppConfig
     public Guid? XrayDownloadProxyId { get; set; }
     public List<RoutingRule> RoutingRules { get; set; } = new();
     public Guid? RulesDownloadProxyId { get; set; }
+    public Guid? UpdateCheckProxyId { get; set; }
     public DateTime? CnRulesLastUpdatedUtc { get; set; }
     public bool SharedProxyAutoStart { get; set; }
     public int SharedProxyPort { get; set; } = 10808;

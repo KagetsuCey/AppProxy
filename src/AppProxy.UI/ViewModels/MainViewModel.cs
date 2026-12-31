@@ -363,6 +363,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ProxyStrategyGroupService.SyncGroupActiveNames(StrategyGroups, Proxies);
         XrayDownloadProxyId = _config.XrayDownloadProxyId ?? Guid.Empty;
         RulesDownloadProxyId = _config.RulesDownloadProxyId ?? Guid.Empty;
+        UpdateCheckProxyId = _config.UpdateCheckProxyId ?? Guid.Empty;
         SharedProxyAutoStart = _config.SharedProxyAutoStart;
         SharedProxyPort = _config.SharedProxyPort is >= 1024 and <= 65535 ? _config.SharedProxyPort : 10808;
         SharedProxyNodeId = _config.SharedProxyNodeId ?? Guid.Empty;
@@ -423,8 +424,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
             catch
             {
             }
+            try
+            {
+                AutoStartService.SyncPathIfMoved();
+            }
+            catch
+            {
+            }
         }
+        RefreshAutoStartStatus();
+        RefreshUpdateDisplayText();
         RefreshNativeHostStatus();
+        RefreshUpdateDisplayText();
         RefreshSharedProxyDisplayText();
         _lastKnownConfigHash = _configService.TryComputeFileHash();
         if (startBridgeDiscovery)
@@ -558,6 +569,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         RefreshCnRulesStatus();
         RefreshNativeHostStatus();
+        RefreshUpdateDisplayText();
         RefreshSharedProxyDisplayText();
         RefreshAppStats();
         RefreshProxyStatsAndSelection();
@@ -720,6 +732,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             : XrayCorePath.Trim();
         _config.XrayDownloadProxyId = XrayDownloadProxyId == Guid.Empty ? null : XrayDownloadProxyId;
         _config.RulesDownloadProxyId = RulesDownloadProxyId == Guid.Empty ? null : RulesDownloadProxyId;
+        _config.UpdateCheckProxyId = UpdateCheckProxyId == Guid.Empty ? null : UpdateCheckProxyId;
         _config.RoutingRules = RoutingRules.ToList();
         _config.SharedProxyAutoStart = SharedProxyAutoStart;
         _config.SharedProxyPort = SharedProxyPort;
