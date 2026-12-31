@@ -69,8 +69,9 @@ Windows Fluent WPF application-level proxy injection launcher. When launching an
 - **WPF Fluent UI & Portable Storage**:
   - **i18n**: Live Simplified Chinese / English / Follow System switching without restart (zero extra satellite language folders).
   - **Apps & Multi-Account Browsers**: Drag-and-drop `.exe` / `.lnk`, card/compact virtualized views, pin/filter/sort, max instance limits, mandatory multi-account browser isolation, and UI-free desktop shortcuts.
-  - **Proxies & Managed `xray-core`**: Subscription import/sync, batch import/export, grouping with 6 auto-group strategies, latency/exit-IP/UDP probing with progress and cancel; optional `xray.exe` configuration/download unlocks `VLESS` / `Trojan` / `VMess` / `Shadowsocks`.
-  - **Monitor & Portable Data**: Active connections, event logs, and active bridges tabs (supports hot-switching proxy nodes for running apps and stopping process trees), pause refresh, context-menu copy / filter-by-process, window bounds persistence, single-instance UI with foreground activation, and close-to-tray quick-launch menu; all user data lives under app-relative `data\` (with optional Windows DPAPI encryption for `config.json` and JSON exports).
+  - **Proxies & Managed `xray-core`**: Subscription import/sync with scheduled auto-refresh (on startup / hourly), URLTest / Fallback auto-selection strategy groups, batch import/export, grouping with 6 auto-group strategies, latency/exit-IP/UDP probing with progress and cancel; optional `xray.exe` configuration/download unlocks `VLESS` / `Trojan` / `VMess` / `Shadowsocks`.
+  - **Monitor, Self-Update & Encrypted Backup**: Active connections, event logs, and active bridges tabs (supports hot-switching proxy nodes for running apps and stopping process trees), pause refresh, context-menu copy / filter-by-process, window bounds persistence, single-instance UI with foreground activation, close-to-tray quick-launch menu, and Windows sign-in auto-start minimized to tray; built-in in-app update checker and installer (SHA-256 verified with safe portable rollback); all user data lives under app-relative `data\`, supporting optional Windows DPAPI encryption and cross-machine AES-256-GCM passphrase-encrypted backup/restore.
+  - **Enhanced Routing Rules**: Custom rules support per-rule target proxy or strategy group (`Rule → Target Proxy`, consistent across desktop injected apps, shared mixed proxy, and browser extensions), 4 built-in presets (AI / Dev / Streaming / AdBlock), and JSON / Clash-Surge text import/export.
   - **Proxy Chaining & Failover**: Nodes support optional upstream hop chaining (up to 4 hops, compatible with `SOCKS5`/`HTTP(S)` and `xray-core` `dialerProxy`) and primary/backup failover with cycle detection, timeout switching, and cooldown recovery.
   - **Browser Extension Companion (`extension/`, Native Messaging)**: Zero-injection Chromium MV3 and Firefox MV3 (with Multi-Account Containers) extensions that launch `AppProxy.Bridge.exe --native-host` on demand to reuse nodes, `Bypass CN`, `xray-core`, and global TUN bypass, with one-click current-site routing rules (`Direct` / `Proxy` / `Reject`), collapsible Subscription Details Panel (quota, expiry, single & batch refresh), and bidirectional Desktop ↔ Extension config hot-reload (see [extension/README.md](extension/README.md)).
   - **Shared Mixed Proxy (CLI / WSL / LAN)**: Optional HTTP CONNECT + SOCKS5 mixed proxy in **Settings** for Git, npm, pip, WSL, IDEs, or LAN devices—loopback no-auth by default or mandatory authentication when LAN access is enabled, with random password generation, detected LAN IPv4 display, remote-to-loopback SSRF (including DNS-rebinding) and LAN self-loop DoS defenses, and one-click PowerShell / Bash / WSL / Git command copy.
@@ -142,7 +143,7 @@ Targeted packaging or explicit version:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -PortableOnly
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.4.1
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version 1.5.0
 ```
 
 ### GitHub Actions CI & Automated Releases
