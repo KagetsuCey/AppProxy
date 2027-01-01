@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AppProxy Companion",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Connect Chrome / Edge / Brave to AppProxy via Native Messaging for VLESS/Trojan/VMess/SS, TUN bypass, Bypass CN, and WebRTC protection.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwEpU0dn6NGM+jNWgp/VDxjTgJtpP2mcr9IfiooGEWnrbxA1fNtk9Ezs0YuJQ4xpYKcrQopUwUh7TJ8Zm7ieKn15wEe26YdrGSb1MXu41nTXfaC1mopEeiIZVsbAWnWb5sIpbPmbZrAwfiLCvupBudKM4FDOHxILiCqQdOMXrJGNN2vBoMxD9ymj4Sut152sRVqdfPRHMy9pCnE1EScZgWIyDiC63utrTnE5aOSeHSamsci1+X5Owg1NP4TixEqu6lU/RF6EuQZESLrNASIkQ3WJ6mQ7esvSZIewK0VI9A3UbcqQ11uG0zv7dmdDJIrBdVF2O5lrr6RKf4oSTH1pnnQIDAQAB",
   "permissions": [
