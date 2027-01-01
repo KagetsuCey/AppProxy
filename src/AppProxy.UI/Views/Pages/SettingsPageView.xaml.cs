@@ -116,20 +116,31 @@ public partial class SettingsPageView : UserControl
         }
     }
 
-    private void OnBrowseXrayCoreClick(object sender, RoutedEventArgs e)
+    private async void OnBrowseXrayCoreClick(object sender, RoutedEventArgs e)
     {
+        var vm = DataContext as AppProxy.UI.ViewModels.MainViewModel ?? App.ViewModel;
+        if (vm.IsDownloadingXray) return;
+
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = AppLocalization.T("选择 Xray-core 可执行文件 (xray.exe)", "Select Xray-core executable (xray.exe)"),
+            Title = AppLocalization.T(
+                @"选择 Xray-core 可执行文件或压缩包（将自动导入至 data\cores\）",
+                @"Select Xray-core executable or archive (auto-imported to data\cores\)"),
             Filter = AppLocalization.T(
-                "xray.exe|xray.exe|可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
-                "xray.exe|xray.exe|Executables (*.exe)|*.exe|All Files (*.*)|*.*")
+                "xray.exe / Xray 压缩包|xray.exe;*.zip|可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+                "xray.exe / Xray archive|xray.exe;*.zip|Executables (*.exe)|*.exe|All Files (*.*)|*.*")
         };
         Window? owner = Window.GetWindow(this);
         bool? picked = owner is not null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
-        if (picked == true)
+        if (picked != true) return;
+
+        try
         {
-            App.ViewModel.XrayCorePath = dlg.FileName;
+            await vm.ImportXrayCoreFromFileAsync(dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            vm.StatusMessage = AppLocalization.T($"导入 Xray-core 失败: {ex.Message}", $"Failed to import Xray-core: {ex.Message}");
         }
     }
 

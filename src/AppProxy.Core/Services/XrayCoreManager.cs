@@ -20,7 +20,8 @@ public sealed record XrayDownloadProgress(
 public sealed record XrayDownloadResult(
     string ExePath,
     string VersionTag,
-    string DetectedVersion);
+    string DetectedVersion,
+    bool ReplacedWhileInUse = false);
 
 /// <summary>
 /// Resolves, validates, and optionally downloads the managed Xray-core binary (xray.exe).
@@ -30,6 +31,7 @@ public static class XrayCoreManager
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/XTLS/Xray-core/releases/latest";
     private const long MaxZipDownloadBytes = 128L * 1024 * 1024;
     private const long MaxExtractedExeBytes = 256L * 1024 * 1024;
+    private const int MaxZipEntries = 512;
 
     public static string? ResolveXrayPath(string? configuredPath, string? baseDir = null) =>
         AppPaths.ResolveXrayExePath(configuredPath, baseDir);
@@ -99,6 +101,132 @@ public static class XrayCoreManager
         }
     }
 
+    public static async Task<XrayDownloadResult> ImportLocalAsync(
+        string sourcePath,
+        string? baseDir = null,
+        CancellationToken ct = default,
+        Func<string, CancellationToken, Task<string?>>? versionDetector = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            throw new FileNotFoundException(
+                AppLocalization.T("找不到所选的 Xray-core 文件。", "Selected Xray-core file not found."),
+                sourcePath);
+        }
+        if (sourcePath.IndexOf(':', 2) >= 0)
+        {
+            throw new InvalidDataException(
+                AppLocalization.T("拒绝导入包含备用数据流 (ADS) 的文件路径。", "Refusing to import path containing an alternate data stream (ADS)."));
+        }
+        if (!File.Exists(sourcePath))
+        {
+            throw new FileNotFoundException(
+                AppLocalization.T("找不到所选的 Xray-core 文件。", "Selected Xray-core file not found."),
+                sourcePath);
+        }
+
+        string coresDir = AppPaths.GetCoresDirectory(baseDir);
+        Directory.CreateDirectory(coresDir);
+        string fullSource = Path.GetFullPath(sourcePath);
+        string fullTarget = Path.GetFullPath(AppPaths.GetDefaultXrayExePath(baseDir));
+        Func<string, CancellationToken, Task<string?>> detect = versionDetector ?? DetectVersionAsync;
+
+        if (string.Equals(fullSource, fullTarget, StringComparison.OrdinalIgnoreCase))
+        {
+            if (versionDetector is null && !PeArchitectureDetector.IsValidPeExecutable(fullTarget))
+            {
+                throw new InvalidOperationException(AppLocalization.T(
+                    "所选文件不是有效的 Windows PE 可执行文件 (xray.exe)。",
+                    "Selected file is not a valid Windows PE executable (xray.exe)."));
+            }
+            string? sameVer = await detect(fullTarget, ct);
+            if (string.IsNullOrWhiteSpace(sameVer))
+            {
+                throw new InvalidOperationException(AppLocalization.T(
+                    "所选的 xray.exe 无法正常执行版本检查。",
+                    "Selected xray.exe failed version check."));
+            }
+            return new XrayDownloadResult(fullTarget, string.Empty, sameVer, ReplacedWhileInUse: false);
+        }
+
+        string tempExePath = Path.Combine(coresDir, $"xray-import-{Guid.NewGuid():N}.exe");
+        try
+        {
+            if (fullSource.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                long zipSize = new FileInfo(fullSource).Length;
+                if (zipSize > MaxZipDownloadBytes)
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"Xray-core 压缩包大小异常 ({zipSize} bytes)，超出安全上限。",
+                        $"Xray-core archive size ({zipSize} bytes) exceeds safety limit."));
+                }
+
+                using ZipArchive archive = ZipFile.OpenRead(fullSource);
+                if (archive.Entries.Count > MaxZipEntries)
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"压缩包内条目数量 ({archive.Entries.Count}) 超出安全上限。",
+                        $"Archive entry count ({archive.Entries.Count}) exceeds safety limit."));
+                }
+                ZipArchiveEntry? exeEntry = archive.Entries.FirstOrDefault(e =>
+                    !string.IsNullOrEmpty(e.Name) &&
+                    string.Equals(e.Name, AppPaths.XrayExecutableName, StringComparison.OrdinalIgnoreCase));
+                if (exeEntry is null)
+                {
+                    throw new InvalidOperationException(AppLocalization.T(
+                        $"压缩包 {Path.GetFileName(fullSource)} 中未包含 xray.exe。",
+                        $"Archive {Path.GetFileName(fullSource)} does not contain xray.exe."));
+                }
+
+                if (exeEntry.Length > MaxExtractedExeBytes)
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"xray.exe 解压大小异常 ({exeEntry.Length} bytes)，超出安全上限。",
+                        $"Extracted xray.exe size ({exeEntry.Length} bytes) exceeds safety limit."));
+                }
+
+                await ExtractEntryBoundedAsync(exeEntry, tempExePath, MaxExtractedExeBytes, ct);
+            }
+            else
+            {
+                long exeSize = new FileInfo(fullSource).Length;
+                if (exeSize <= 0 || exeSize > MaxExtractedExeBytes)
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"xray.exe 文件大小异常 ({exeSize} bytes)，超出安全上限。",
+                        $"Selected xray.exe size ({exeSize} bytes) exceeds safety limit."));
+                }
+
+                await using var input = new FileStream(fullSource, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                await CopyStreamBoundedAsync(input, tempExePath, MaxExtractedExeBytes, ct);
+            }
+
+            if (versionDetector is null && !PeArchitectureDetector.IsValidPeExecutable(tempExePath))
+            {
+                throw new InvalidOperationException(AppLocalization.T(
+                    "所选文件不是有效的 Windows PE 可执行文件 (xray.exe)，已保留原有内核文件。",
+                    "Selected file is not a valid Windows PE executable (xray.exe); kept the existing binary."));
+            }
+
+            string? detected = await detect(tempExePath, ct);
+            if (string.IsNullOrWhiteSpace(detected))
+            {
+                throw new InvalidOperationException(AppLocalization.T(
+                    "所选文件不是有效的 xray.exe 或无法执行版本检查，已保留原有内核文件。",
+                    "Selected file is not a valid xray.exe or failed version check; kept the existing binary."));
+            }
+
+            CleanupStaleBinaries(baseDir);
+            bool replacedWhileInUse = ReplaceBinarySafely(tempExePath, fullTarget);
+            return new XrayDownloadResult(fullTarget, string.Empty, detected, replacedWhileInUse);
+        }
+        finally
+        {
+            try { if (File.Exists(tempExePath)) File.Delete(tempExePath); } catch { }
+        }
+    }
+
     public static Task<XrayDownloadResult> DownloadLatestAsync(
         string? baseDir = null,
         IProgress<XrayDownloadProgress>? progress = null,
@@ -148,7 +276,7 @@ public static class XrayCoreManager
                 if (existingXray is null)
                 {
                     throw new InvalidOperationException(AppLocalization.T(
-                        "所选代理节点为 VLESS 协议，需先存在可用的 xray.exe 才能使用该节点更新；首次下载请选择 SOCKS5 / HTTP / HTTPS 节点或直连。",
+                        "所选代理节点依赖 Xray-core（VLESS / Trojan / VMess / Shadowsocks），需先存在可用的 xray.exe 才能使用该节点更新；首次下载请选择 SOCKS5 / HTTP / HTTPS 节点或直连。",
                         "The selected proxy requires Xray-core; pick a SOCKS5 / HTTP / HTTPS node or Direct for the initial download."));
                 }
 
@@ -172,7 +300,7 @@ public static class XrayCoreManager
                 0,
                 null));
             string releaseJson = await ReadBoundedStringAsync(http, releaseApiUrl, MaxReleaseJsonBytes, isLoopbackApi, allowApiHost: true, ct);
-            (string versionTag, string downloadUrl, string? dgstUrl) = ParseReleaseAsset(releaseJson, assetName);
+            (string versionTag, string downloadUrl, string? dgstUrl, string? assetDigest) = ParseReleaseAsset(releaseJson, assetName);
             ValidateDownloadUrl(downloadUrl, isLoopbackApi);
             if (!string.IsNullOrWhiteSpace(dgstUrl))
             {
@@ -241,6 +369,20 @@ public static class XrayCoreManager
                         $"Xray-core SHA-256 verification failed (expected {expectedSha256}, actual {actualSha256})."));
                 }
             }
+            else if (!string.IsNullOrEmpty(assetDigest))
+            {
+                progress?.Report(new XrayDownloadProgress(
+                    AppLocalization.T("正在校验 Xray-core 压缩包 SHA-256...", "Verifying Xray-core archive SHA-256..."),
+                    0,
+                    null));
+                string actualSha256 = await ComputeFileSha256Async(tempZipPath, ct);
+                if (!string.Equals(actualSha256, assetDigest, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(AppLocalization.T(
+                        $"Xray-core 压缩包 SHA-256 校验失败（期望 {assetDigest}，实际 {actualSha256}）。",
+                        $"Xray-core SHA-256 verification failed (expected {assetDigest}, actual {actualSha256})."));
+                }
+            }
             else if (!isLoopbackApi)
             {
                 throw new InvalidDataException(AppLocalization.T(
@@ -293,8 +435,9 @@ public static class XrayCoreManager
                     "Downloaded xray.exe failed version check; kept the existing binary."));
             }
 
-            File.Move(tempExePath, targetExePath, overwrite: true);
-            return new XrayDownloadResult(targetExePath, versionTag, detected);
+            CleanupStaleBinaries(baseDir);
+            bool replacedWhileInUse = ReplaceBinarySafely(tempExePath, targetExePath);
+            return new XrayDownloadResult(targetExePath, versionTag, detected, replacedWhileInUse);
         }
         finally
         {
@@ -303,6 +446,114 @@ public static class XrayCoreManager
             try { if (File.Exists(tempZipPath)) File.Delete(tempZipPath); } catch { }
             try { if (File.Exists(tempExePath)) File.Delete(tempExePath); } catch { }
         }
+    }
+
+    public static void CleanupStaleBinaries(string? baseDir = null)
+    {
+        string coresDir = AppPaths.GetCoresDirectory(baseDir);
+        if (!Directory.Exists(coresDir))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(coresDir, "*" + AppUpdateService.OldFileSuffix, SearchOption.TopDirectoryOnly))
+            {
+                try { File.Delete(file); } catch { }
+            }
+
+            DateTime cutoffUtc = DateTime.UtcNow.AddMinutes(-10);
+            foreach (string pattern in new[] { "xray-download-*", "xray-import-*" })
+            {
+                foreach (string file in Directory.EnumerateFiles(coresDir, pattern, SearchOption.TopDirectoryOnly))
+                {
+                    try
+                    {
+                        if (File.GetLastWriteTimeUtc(file) <= cutoffUtc)
+                        {
+                            File.Delete(file);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    internal static bool ReplaceBinarySafely(
+        string sourceExePath,
+        string targetExePath,
+        Action<string, string>? finalMove = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourceExePath) || !File.Exists(sourceExePath))
+        {
+            throw new FileNotFoundException(
+                AppLocalization.T("找不到待替换的 xray.exe 临时文件。", "Staged xray.exe binary not found."),
+                sourceExePath);
+        }
+
+        if (finalMove is null)
+        {
+            try
+            {
+                File.Move(sourceExePath, targetExePath, overwrite: true);
+                return false;
+            }
+            catch (Exception ex) when (
+                (ex is UnauthorizedAccessException ||
+                 (ex is IOException && ex is not FileNotFoundException && ex is not DirectoryNotFoundException)) &&
+                File.Exists(targetExePath))
+            {
+                // Target xray.exe is likely locked by a running process; fall through to same-volume rename.
+            }
+        }
+        else if (!File.Exists(targetExePath))
+        {
+            finalMove(sourceExePath, targetExePath);
+            return false;
+        }
+
+        string oldPath = $"{targetExePath}.{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..6]}{AppUpdateService.OldFileSuffix}";
+        File.Move(targetExePath, oldPath, overwrite: false);
+        try
+        {
+            if (finalMove is not null)
+            {
+                finalMove(sourceExePath, targetExePath);
+            }
+            else
+            {
+                File.Move(sourceExePath, targetExePath, overwrite: false);
+            }
+        }
+        catch
+        {
+            try
+            {
+                if (!File.Exists(targetExePath) && File.Exists(oldPath))
+                {
+                    File.Move(oldPath, targetExePath, overwrite: false);
+                }
+            }
+            catch
+            {
+            }
+            throw;
+        }
+
+        try
+        {
+            File.Delete(oldPath);
+        }
+        catch
+        {
+        }
+
+        return File.Exists(oldPath);
     }
 
     private static bool IsLoopbackUrl(string url) =>
@@ -344,15 +595,41 @@ public static class XrayCoreManager
 
     internal static string? ParseSha256FromDgst(string dgstText)
     {
+        if (string.IsNullOrWhiteSpace(dgstText))
+        {
+            return null;
+        }
+
         foreach (string rawLine in dgstText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
             string line = rawLine.Trim();
-            if (!line.StartsWith("SHA256=", StringComparison.OrdinalIgnoreCase))
+            int delimIdx = line.IndexOf('=');
+            if (delimIdx < 0)
+            {
+                delimIdx = line.IndexOf(':');
+            }
+            if (delimIdx <= 0)
             {
                 continue;
             }
 
-            string hex = line["SHA256=".Length..].Trim();
+            string algo = line[..delimIdx].Trim();
+            int parenIdx = algo.IndexOf('(');
+            if (parenIdx > 0 && algo.EndsWith(')'))
+            {
+                algo = algo[..parenIdx].Trim();
+            }
+
+            bool isSha256 =
+                string.Equals(algo, "SHA2-256", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(algo, "SHA256", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(algo, "SHA-256", StringComparison.OrdinalIgnoreCase);
+            if (!isSha256)
+            {
+                continue;
+            }
+
+            string hex = line[(delimIdx + 1)..].Trim();
             if (hex.Length == 64 && hex.All(Uri.IsHexDigit))
             {
                 return hex.ToLowerInvariant();
@@ -376,6 +653,15 @@ public static class XrayCoreManager
         CancellationToken ct)
     {
         await using Stream input = entry.Open();
+        await CopyStreamBoundedAsync(input, destinationPath, maxBytes, ct);
+    }
+
+    private static async Task CopyStreamBoundedAsync(
+        Stream input,
+        string destinationPath,
+        long maxBytes,
+        CancellationToken ct)
+    {
         await using var output = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         byte[] buffer = new byte[81920];
         long total = 0;
@@ -387,14 +673,14 @@ public static class XrayCoreManager
             if (total > maxBytes)
             {
                 throw new InvalidDataException(AppLocalization.T(
-                    "xray.exe 解压体积超出安全上限，已中止。",
-                    "Extracted xray.exe exceeded safety size limit and was aborted."));
+                    "xray.exe 文件体积超出安全上限，已中止。",
+                    "xray.exe size exceeded safety limit and was aborted."));
             }
             await output.WriteAsync(buffer.AsMemory(0, read), ct);
         }
     }
 
-    private static (string VersionTag, string DownloadUrl, string? DgstUrl) ParseReleaseAsset(string releaseJson, string assetName)
+    private static (string VersionTag, string DownloadUrl, string? DgstUrl, string? AssetDigest) ParseReleaseAsset(string releaseJson, string assetName)
     {
         using JsonDocument doc = JsonDocument.Parse(releaseJson);
         JsonElement root = doc.RootElement;
@@ -404,6 +690,7 @@ public static class XrayCoreManager
 
         string? downloadUrl = null;
         string? dgstUrl = null;
+        string? assetDigest = null;
         string dgstName = assetName + ".dgst";
 
         if (root.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
@@ -417,6 +704,10 @@ public static class XrayCoreManager
                 if (string.Equals(name, assetName, StringComparison.OrdinalIgnoreCase))
                 {
                     downloadUrl = url;
+                    if (asset.TryGetProperty("digest", out JsonElement d) && d.ValueKind == JsonValueKind.String)
+                    {
+                        assetDigest = ParseSha256FromDgst(d.GetString() ?? string.Empty);
+                    }
                 }
                 else if (string.Equals(name, dgstName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -427,7 +718,7 @@ public static class XrayCoreManager
 
         if (!string.IsNullOrWhiteSpace(downloadUrl))
         {
-            return (versionTag, downloadUrl, dgstUrl);
+            return (versionTag, downloadUrl, dgstUrl, assetDigest);
         }
 
         throw new InvalidOperationException(AppLocalization.T(

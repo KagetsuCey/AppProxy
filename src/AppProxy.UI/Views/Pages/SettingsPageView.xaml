@@ -399,16 +399,49 @@
                             </Grid.ColumnDefinitions>
                             <ui:TextBox Grid.Column="0"
                                         Text="{Binding XrayCorePath, UpdateSourceTrigger=LostFocus}"
-                                        PlaceholderText="{DynamicResource Str_Settings_XrayPathPlaceholder}" />
+                                        PlaceholderText="{DynamicResource Str_Settings_XrayPathPlaceholder}">
+                                <ui:TextBox.Style>
+                                    <Style TargetType="ui:TextBox" BasedOn="{StaticResource {x:Type ui:TextBox}}">
+                                        <Setter Property="IsEnabled" Value="True" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:TextBox.Style>
+                            </ui:TextBox>
                             <ui:Button Grid.Column="2"
                                        Content="{DynamicResource Str_Common_Browse}"
                                        Icon="{ui:SymbolIcon FolderOpen24}"
                                        Appearance="Secondary"
-                                       Click="OnBrowseXrayCoreClick" />
+                                       Click="OnBrowseXrayCoreClick">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="IsEnabled" Value="True" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
                             <ui:Button Grid.Column="4"
                                        Content="{DynamicResource Str_Common_Clear}"
                                        Appearance="Secondary"
-                                       Command="{Binding ClearXrayCorePathCommand}" />
+                                       Command="{Binding ClearXrayCorePathCommand}">
+                                <ui:Button.Style>
+                                    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                        <Setter Property="IsEnabled" Value="True" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDownloadingXray}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:Button.Style>
+                            </ui:Button>
                         </Grid>
 
                         <Grid Margin="52,10,0,0">

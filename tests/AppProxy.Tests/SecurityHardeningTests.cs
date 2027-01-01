@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -136,8 +137,9 @@ public class SecurityHardeningTests
             await serveGoodForBadVer;
             Assert.Equal(originalBytes, await File.ReadAllBytesAsync(existingExe, cts.Token));
 
-            // 3. Matching SHA-256 and passing version check atomically replaces xray.exe
-            Task serveGood = ServeAsync(origin, releaseJson, archive, $"SHA256={goodSha}\n", cts.Token);
+            // 3. Matching OpenSSL 3.x SHA2-256= digest and passing version check atomically replaces xray.exe
+            string openSsl3Dgst = $"MD5= 0123456789abcdef0123456789abcdef\nSHA2-256= {goodSha}\n";
+            Task serveGood = ServeAsync(origin, releaseJson, archive, openSsl3Dgst, cts.Token);
             XrayDownloadResult result = await XrayCoreManager.DownloadFromReleaseApiAsync(
                 $"{originUrl}/release",
                 baseDir: dir.FullName,
@@ -151,6 +153,320 @@ public class SecurityHardeningTests
         finally
         {
             dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task XrayCoreManager_DownloadFromReleaseApiAsync_HotSwapsRunningInUseBinaryAndCleansUpAfterExit()
+    {
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("AppProxyXrayHotSwap_");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var origin = new TcpListener(IPAddress.Loopback, 0);
+        origin.Start();
+        Process? holder = null;
+        try
+        {
+            string coresDir = AppPaths.GetCoresDirectory(dir.FullName);
+            Directory.CreateDirectory(coresDir);
+            string targetExe = AppPaths.GetDefaultXrayExePath(dir.FullName);
+
+            // Copy cmd.exe so Windows holds an active SEC_IMAGE lock on data\cores\xray.exe.
+            string cmdSource = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            File.Copy(cmdSource, targetExe, overwrite: true);
+
+            holder = Process.Start(new ProcessStartInfo
+            {
+                FileName = targetExe,
+                Arguments = "/c more",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            Assert.NotNull(holder);
+            Assert.False(holder!.HasExited);
+
+            string assetName = Environment.Is64BitOperatingSystem ? "Xray-windows-64.zip" : "Xray-windows-32.zip";
+            byte[] newExeBytes = "new-hot-swapped-xray-binary"u8.ToArray();
+            byte[] archive = CreateZipWithXray(newExeBytes);
+            string goodSha = Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant();
+            string originUrl = $"http://127.0.0.1:{((IPEndPoint)origin.LocalEndpoint).Port}";
+            byte[] releaseJson = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                tag_name = "v2.1.0",
+                assets = new[]
+                {
+                    new { name = assetName, browser_download_url = $"{originUrl}/asset.zip" },
+                    new { name = assetName + ".dgst", browser_download_url = $"{originUrl}/asset.zip.dgst" }
+                }
+            });
+
+            Task serve = ServeAsync(origin, releaseJson, archive, $"SHA2-256= {goodSha}\n", cts.Token);
+            XrayDownloadResult result = await XrayCoreManager.DownloadFromReleaseApiAsync(
+                $"{originUrl}/release",
+                baseDir: dir.FullName,
+                ct: cts.Token,
+                bypassGlobalTun: false,
+                versionDetector: (_, _) => Task.FromResult<string?>("Xray 2.1.0"));
+            await serve;
+
+            Assert.True(result.ReplacedWhileInUse);
+            Assert.Equal("Xray 2.1.0", result.DetectedVersion);
+            Assert.Equal(newExeBytes, await File.ReadAllBytesAsync(targetExe, cts.Token));
+            Assert.NotEmpty(Directory.GetFiles(coresDir, "*" + AppUpdateService.OldFileSuffix));
+
+            holder.Kill(entireProcessTree: true);
+            await holder.WaitForExitAsync(cts.Token);
+            holder.Dispose();
+            holder = null;
+
+            AppUpdateService.CleanupStaleUpdateArtifacts(dir.FullName);
+            Assert.Empty(Directory.GetFiles(coresDir, "*" + AppUpdateService.OldFileSuffix));
+        }
+        finally
+        {
+            if (holder is not null)
+            {
+                try { if (!holder.HasExited) holder.Kill(entireProcessTree: true); } catch { }
+                try { holder.WaitForExit(3000); } catch { }
+                holder.Dispose();
+            }
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void XrayCoreManager_ReplaceBinarySafely_RollsBackOriginalFileOnMoveFailure()
+    {
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("AppProxyXrayRollback_");
+        try
+        {
+            string targetExe = Path.Combine(dir.FullName, "xray.exe");
+            string sourceExe = Path.Combine(dir.FullName, "xray-new.exe");
+            File.WriteAllText(targetExe, "orig-xray");
+            File.WriteAllText(sourceExe, "new-xray");
+
+            Assert.Throws<IOException>(() =>
+                XrayCoreManager.ReplaceBinarySafely(
+                    sourceExe,
+                    targetExe,
+                    finalMove: (_, _) => throw new IOException("simulated move failure")));
+
+            Assert.True(File.Exists(targetExe));
+            Assert.Equal("orig-xray", File.ReadAllText(targetExe));
+            Assert.Empty(Directory.GetFiles(dir.FullName, "*" + AppUpdateService.OldFileSuffix));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task XrayCoreManager_ImportLocalAsync_CopiesExeAndZipValidatesAndHotSwapsInUseBinary()
+    {
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("AppProxyXrayImport_");
+        DirectoryInfo srcDir = Directory.CreateTempSubdirectory("AppProxyXrayImportSrc_");
+        Process? holder = null;
+        try
+        {
+            string coresDir = AppPaths.GetCoresDirectory(dir.FullName);
+            string targetExe = AppPaths.GetDefaultXrayExePath(dir.FullName);
+
+            // 1. Standalone .exe import copies to data\cores\xray.exe and keeps source intact.
+            string externalExe = Path.Combine(srcDir.FullName, "xray.exe");
+            byte[] exeBytes = "imported-xray-exe-v1"u8.ToArray();
+            await File.WriteAllBytesAsync(externalExe, exeBytes);
+            XrayDownloadResult exeRes = await XrayCoreManager.ImportLocalAsync(
+                externalExe,
+                dir.FullName,
+                versionDetector: (_, _) => Task.FromResult<string?>("Xray 25.1.0"));
+            Assert.False(exeRes.ReplacedWhileInUse);
+            Assert.Equal(Path.GetFullPath(targetExe), exeRes.ExePath);
+            Assert.Equal("Xray 25.1.0", exeRes.DetectedVersion);
+            Assert.Equal(exeBytes, await File.ReadAllBytesAsync(targetExe));
+            Assert.True(File.Exists(externalExe));
+
+            // 2. Invalid binary fails version check and preserves existing data\cores\xray.exe.
+            string invalidExe = Path.Combine(srcDir.FullName, "bad.exe");
+            await File.WriteAllBytesAsync(invalidExe, "not-an-xray"u8.ToArray());
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                XrayCoreManager.ImportLocalAsync(
+                    invalidExe,
+                    dir.FullName,
+                    versionDetector: (_, _) => Task.FromResult<string?>(null)));
+            Assert.Equal(exeBytes, await File.ReadAllBytesAsync(targetExe));
+
+            // 3. Zip archive import extracts xray.exe into data\cores\xray.exe.
+            string zipPath = Path.Combine(srcDir.FullName, "Xray-windows-64.zip");
+            byte[] zipExeBytes = "imported-xray-zip-v2"u8.ToArray();
+            await File.WriteAllBytesAsync(zipPath, CreateZipWithXray(zipExeBytes));
+            XrayDownloadResult zipRes = await XrayCoreManager.ImportLocalAsync(
+                zipPath,
+                dir.FullName,
+                versionDetector: (_, _) => Task.FromResult<string?>("Xray 25.2.0"));
+            Assert.False(zipRes.ReplacedWhileInUse);
+            Assert.Equal(zipExeBytes, await File.ReadAllBytesAsync(targetExe));
+
+            // 4. Selecting data\cores\xray.exe itself validates in-place without rewriting.
+            XrayDownloadResult sameRes = await XrayCoreManager.ImportLocalAsync(
+                targetExe,
+                dir.FullName,
+                versionDetector: (_, _) => Task.FromResult<string?>("Xray 25.2.0"));
+            Assert.False(sameRes.ReplacedWhileInUse);
+            Assert.Equal(zipExeBytes, await File.ReadAllBytesAsync(targetExe));
+
+            // 5. Importing over a running in-use data\cores\xray.exe performs safe hot-swap and cleans up after exit.
+            File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), targetExe, overwrite: true);
+            holder = Process.Start(new ProcessStartInfo
+            {
+                FileName = targetExe,
+                Arguments = "/c more",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            Assert.NotNull(holder);
+            Assert.False(holder!.HasExited);
+
+            byte[] hotSwapBytes = "imported-xray-hotswap-v3"u8.ToArray();
+            string hotExe = Path.Combine(srcDir.FullName, "xray-v3.exe");
+            await File.WriteAllBytesAsync(hotExe, hotSwapBytes);
+            XrayDownloadResult hotRes = await XrayCoreManager.ImportLocalAsync(
+                hotExe,
+                dir.FullName,
+                versionDetector: (_, _) => Task.FromResult<string?>("Xray 25.3.0"));
+            Assert.True(hotRes.ReplacedWhileInUse);
+            Assert.Equal(hotSwapBytes, await File.ReadAllBytesAsync(targetExe));
+            Assert.NotEmpty(Directory.GetFiles(coresDir, "*" + AppUpdateService.OldFileSuffix));
+
+            holder.Kill(entireProcessTree: true);
+            await holder.WaitForExitAsync();
+            holder.Dispose();
+            holder = null;
+
+            AppUpdateService.CleanupStaleUpdateArtifacts(dir.FullName);
+            Assert.Empty(Directory.GetFiles(coresDir, "*" + AppUpdateService.OldFileSuffix));
+        }
+        finally
+        {
+            if (holder is not null)
+            {
+                try { if (!holder.HasExited) holder.Kill(entireProcessTree: true); } catch { }
+                try { holder.WaitForExit(3000); } catch { }
+                holder.Dispose();
+            }
+            dir.Delete(recursive: true);
+            srcDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task XrayCoreManager_ImportLocalAsync_RejectsNonPeAndAdsWithoutExecuting()
+    {
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("AppProxyXrayPeCheck_");
+        try
+        {
+            string cmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            Assert.True(PeArchitectureDetector.IsValidPeExecutable(cmdPath));
+            Assert.False(PeArchitectureDetector.IsValidPeExecutable(typeof(XrayCoreManager).Assembly.Location));
+
+            string fakeExe = Path.Combine(dir.FullName, "xray.exe");
+            await File.WriteAllTextAsync(fakeExe, "this is not a PE executable");
+            Assert.False(PeArchitectureDetector.IsValidPeExecutable(fakeExe));
+
+            // Default detector path rejects non-PE files before spawning a process.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                XrayCoreManager.ImportLocalAsync(fakeExe, dir.FullName));
+
+            // Alternate data stream paths must be rejected immediately.
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                XrayCoreManager.ImportLocalAsync(fakeExe + ":stream", dir.FullName));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task XrayCoreManager_DownloadFromReleaseApiAsync_FallsBackToGitHubAssetDigest()
+    {
+        DirectoryInfo dir = Directory.CreateTempSubdirectory("AppProxyXrayAssetDigest_");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var origin = new TcpListener(IPAddress.Loopback, 0);
+        origin.Start();
+        try
+        {
+            string assetName = Environment.Is64BitOperatingSystem ? "Xray-windows-64.zip" : "Xray-windows-32.zip";
+            byte[] exeBytes = "asset-digest-xray"u8.ToArray();
+            byte[] archive = CreateZipWithXray(exeBytes);
+            string goodSha = Convert.ToHexString(SHA256.HashData(archive)).ToLowerInvariant();
+            string badSha = new string('a', 64);
+            string originUrl = $"http://127.0.0.1:{((IPEndPoint)origin.LocalEndpoint).Port}";
+
+            byte[] badJson = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                tag_name = "v2.2.0",
+                assets = new[]
+                {
+                    new { name = assetName, browser_download_url = $"{originUrl}/asset.zip", digest = $"sha256:{badSha}" }
+                }
+            });
+            Task serveBad = ServeTwoAsync(origin, badJson, archive, cts.Token);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                XrayCoreManager.DownloadFromReleaseApiAsync(
+                    $"{originUrl}/release",
+                    baseDir: dir.FullName,
+                    ct: cts.Token,
+                    bypassGlobalTun: false,
+                    versionDetector: (_, _) => Task.FromResult<string?>("Xray 2.2.0")));
+            await serveBad;
+
+            byte[] goodJson = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                tag_name = "v2.2.0",
+                assets = new[]
+                {
+                    new { name = assetName, browser_download_url = $"{originUrl}/asset.zip", digest = $"sha256:{goodSha}" }
+                }
+            });
+            Task serveGood = ServeTwoAsync(origin, goodJson, archive, cts.Token);
+            XrayDownloadResult res = await XrayCoreManager.DownloadFromReleaseApiAsync(
+                $"{originUrl}/release",
+                baseDir: dir.FullName,
+                ct: cts.Token,
+                bypassGlobalTun: false,
+                versionDetector: (_, _) => Task.FromResult<string?>("Xray 2.2.0"));
+            await serveGood;
+            Assert.Equal("Xray 2.2.0", res.DetectedVersion);
+            Assert.Equal(exeBytes, await File.ReadAllBytesAsync(AppPaths.GetDefaultXrayExePath(dir.FullName), cts.Token));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    private static async Task ServeTwoAsync(TcpListener listener, byte[] releaseJson, byte[] archive, CancellationToken ct)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            using TcpClient client = await listener.AcceptTcpClientAsync(ct);
+            await using NetworkStream stream = client.GetStream();
+            byte[] buf = new byte[4096];
+            int n = await stream.ReadAsync(buf, ct);
+            string requestLine = Encoding.ASCII.GetString(buf, 0, n).Split("\r\n", 2)[0];
+            string path = requestLine.Split(' ').ElementAtOrDefault(1) ?? "/";
+            (string contentType, byte[] body) = path == "/release"
+                ? ("application/json", releaseJson)
+                : ("application/zip", archive);
+            string header = $"HTTP/1.1 200 OK\r\nContent-Type: {contentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(header), ct);
+            await stream.WriteAsync(body, ct);
         }
     }
 

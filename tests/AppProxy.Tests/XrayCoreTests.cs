@@ -896,6 +896,38 @@ public class XrayCoreTests
     private static Task RunOnSta(Action action) => WpfTestHost.RunAsync(action);
 
     [Fact]
+    public void XrayCoreManager_ParseSha256FromDgst_SupportsOpenSsl3AndLegacyFormatsAndRejectsInvalid()
+    {
+        const string digestUpper = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        const string digestLower = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        // OpenSSL 3.x multi-line XTLS/Xray-core .dgst format
+        string openSsl3 = $"""
+            MD5= 0123456789abcdef0123456789abcdef
+            SHA1= 0123456789abcdef0123456789abcdef01234567
+            SHA2-256= {digestUpper}
+            SHA2-512= {digestLower}{digestLower}
+            """;
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst(openSsl3));
+
+        // Legacy OpenSSL 1.1.x & alternative formats
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst($"SHA256= {digestUpper}\n"));
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst($"SHA256={digestLower}\n"));
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst($"SHA-256= {digestUpper}\n"));
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst($"SHA2-256(Xray-windows-64.zip)= {digestLower}\n"));
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst($"SHA256(Xray-windows-64.zip)= {digestUpper}\n"));
+        Assert.Equal(digestLower, XrayCoreManager.ParseSha256FromDgst($"sha256:{digestLower}\n"));
+
+        // Invalid / non-SHA-256 contents must fail closed
+        Assert.Null(XrayCoreManager.ParseSha256FromDgst(string.Empty));
+        Assert.Null(XrayCoreManager.ParseSha256FromDgst($"MD5= 0123456789abcdef0123456789abcdef\nSHA1= 0123456789abcdef0123456789abcdef01234567\nSHA2-512= {digestLower}{digestLower}\n"));
+        Assert.Null(XrayCoreManager.ParseSha256FromDgst($"SHA2-256= {digestLower[..63]}\n"));
+        Assert.Null(XrayCoreManager.ParseSha256FromDgst($"SHA2-256= {digestLower}0\n"));
+        Assert.Null(XrayCoreManager.ParseSha256FromDgst($"SHA2-256= {digestLower[..63]}g\n"));
+        Assert.Null(XrayCoreManager.ParseSha256FromDgst("garbage without delimiter"));
+    }
+
+    [Fact]
     public async Task XrayCoreManager_DownloadFromReleaseApiAsync_FailsClosedOnMalformedDgst()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "AppProxy_XrayDgstTest_" + Guid.NewGuid().ToString("N"));

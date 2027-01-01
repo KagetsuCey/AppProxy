@@ -615,7 +615,7 @@ public partial class MainViewModel
 
         ProxyProfile? selectedProxy = XrayDownloadProxyId == Guid.Empty
             ? null
-            : Proxies.FirstOrDefault(p => p.Id == XrayDownloadProxyId);
+            : ProxyStrategyGroupService.ResolveEffectiveProxy(XrayDownloadProxyId, Proxies.ToList(), StrategyGroups.ToList(), out _);
         IsDownloadingXray = true;
         XrayDownloadProgressPercent = 0;
         XrayDownloadStatusText = selectedProxy is null
@@ -662,8 +662,16 @@ public partial class MainViewModel
             SaveConfiguration();
             await RefreshXrayCoreStatusAsync();
             XrayDownloadProgressPercent = 100;
-            XrayDownloadStatusText = AppLocalization.T($"下载并验证成功: {res.DetectedVersion}", $"Downloaded and verified: {res.DetectedVersion}");
-            StatusMessage = AppLocalization.T($"Xray-core 下载完成 ({res.VersionTag})", $"Xray-core downloaded ({res.VersionTag})");
+            XrayDownloadStatusText = res.ReplacedWhileInUse
+                ? AppLocalization.T(
+                    $"下载并验证成功: {res.DetectedVersion}（检测到旧版内核正在运行，已完成无感热替换；已有连接不受影响，新建连接生效）",
+                    $"Downloaded and verified: {res.DetectedVersion} (in-use core safely hot-swapped; existing sessions keep running, new launches use the new version)")
+                : AppLocalization.T($"下载并验证成功: {res.DetectedVersion}", $"Downloaded and verified: {res.DetectedVersion}");
+            StatusMessage = res.ReplacedWhileInUse
+                ? AppLocalization.T(
+                    $"Xray-core 更新完成 ({res.VersionTag})，旧版内核已安全重命名替换",
+                    $"Xray-core updated ({res.VersionTag}); in-use binary safely hot-swapped")
+                : AppLocalization.T($"Xray-core 下载完成 ({res.VersionTag})", $"Xray-core downloaded ({res.VersionTag})");
         }
         catch (OperationCanceledException)
         {
@@ -680,6 +688,75 @@ public partial class MainViewModel
                     $"{err}\n\n如无法直连 GitHub，可在上方「下载代理」中选择已有节点后重试，也可手动下载 Xray-windows-64.zip，解压 xray.exe 后在上方浏览指定路径或放入 data\\cores\\xray.exe。",
                     $"{err}\n\nIf GitHub is unreachable directly, pick an existing proxy under \"Download Proxy\" above and retry, or manually extract xray.exe from Xray-windows-64.zip into data\\cores\\xray.exe."),
                 AppLocalization.T("Xray-core 下载失败", "Xray-core Download Failed"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _xrayDownloadCts?.Dispose();
+            _xrayDownloadCts = null;
+            IsDownloadingXray = false;
+        }
+    }
+
+    public async Task ImportXrayCoreFromFileAsync(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || IsDownloadingXray) return;
+
+        IsDownloadingXray = true;
+        XrayDownloadProgressPercent = 0;
+        XrayDownloadStatusText = AppLocalization.T(
+            @"正在校验并导入 Xray-core 到 data\cores\...",
+            @"Validating and importing Xray-core into data\cores\...");
+        _xrayDownloadCts = new CancellationTokenSource();
+        try
+        {
+            XrayDownloadResult res = await XrayCoreManager.ImportLocalAsync(sourcePath, ct: _xrayDownloadCts.Token);
+
+            _isInitializing = true;
+            try
+            {
+                XrayCorePath = string.Empty;
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
+
+            SaveConfiguration();
+            await RefreshXrayCoreStatusAsync();
+            XrayDownloadProgressPercent = 100;
+            XrayDownloadStatusText = res.ReplacedWhileInUse
+                ? AppLocalization.T(
+                    $@"已导入 data\cores\xray.exe: {res.DetectedVersion}（检测到旧版内核正在运行，已完成无感热替换；已有连接不受影响，新建连接生效）",
+                    $@"Imported to data\cores\xray.exe: {res.DetectedVersion} (in-use core safely hot-swapped; existing sessions keep running, new launches use the new version)")
+                : AppLocalization.T(
+                    $@"已导入 data\cores\xray.exe: {res.DetectedVersion}",
+                    $@"Imported to data\cores\xray.exe: {res.DetectedVersion}");
+            StatusMessage = res.ReplacedWhileInUse
+                ? AppLocalization.T(
+                    @"Xray-core 已导入 data\cores\，旧版内核已安全重命名替换",
+                    @"Xray-core imported into data\cores\; in-use binary safely hot-swapped")
+                : AppLocalization.T(
+                    $@"Xray-core 已导入 data\cores\xray.exe ({res.DetectedVersion})",
+                    $@"Xray-core imported into data\cores\xray.exe ({res.DetectedVersion})");
+        }
+        catch (OperationCanceledException)
+        {
+            XrayDownloadStatusText = AppLocalization.T("已取消导入 Xray-core", "Xray-core import canceled");
+            StatusMessage = XrayDownloadStatusText;
+        }
+        catch (Exception ex)
+        {
+            string err = AppLocalization.T($"导入 Xray-core 失败: {ex.Message}", $"Failed to import Xray-core: {ex.Message}");
+            XrayDownloadStatusText = err;
+            StatusMessage = err;
+            System.Windows.MessageBox.Show(
+                Application.Current?.MainWindow,
+                AppLocalization.T(
+                    $"{err}\n\n原有内核文件已保留不变。",
+                    $"{err}\n\nThe existing Xray-core binary was left unchanged."),
+                AppLocalization.T("Xray-core 导入失败", "Xray-core Import Failed"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -773,7 +850,7 @@ public partial class MainViewModel
 
         ProxyProfile? selectedProxy = RulesDownloadProxyId == Guid.Empty
             ? null
-            : Proxies.FirstOrDefault(p => p.Id == RulesDownloadProxyId);
+            : ProxyStrategyGroupService.ResolveEffectiveProxy(RulesDownloadProxyId, Proxies.ToList(), StrategyGroups.ToList(), out _);
         IsDownloadingCnRules = true;
         CnRulesDownloadProgressPercent = 0;
         CnRulesDownloadStatusText = selectedProxy is null

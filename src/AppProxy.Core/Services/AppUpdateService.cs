@@ -599,17 +599,17 @@ public static class AppUpdateService
     public static void CleanupStaleUpdateArtifacts(string? baseDir = null)
     {
         string root = AppPaths.ResolveBaseDirectory(baseDir);
-        foreach (string dir in new[]
+        foreach (var (dir, option) in new[]
                  {
-                     root,
-                     Path.Combine(root, AppPaths.NativeFolderName),
-                     Path.Combine(root, AppPaths.ExtensionFolderName)
+                     (root, SearchOption.TopDirectoryOnly),
+                     (Path.Combine(root, AppPaths.NativeFolderName), SearchOption.AllDirectories),
+                     (Path.Combine(root, AppPaths.ExtensionFolderName), SearchOption.AllDirectories)
                  })
         {
             if (!Directory.Exists(dir)) continue;
             try
             {
-                foreach (string file in Directory.EnumerateFiles(dir, "*" + OldFileSuffix, SearchOption.AllDirectories))
+                foreach (string file in Directory.EnumerateFiles(dir, "*" + OldFileSuffix, option))
                 {
                     try { File.Delete(file); } catch { }
                 }
@@ -618,6 +618,8 @@ public static class AppUpdateService
             {
             }
         }
+
+        XrayCoreManager.CleanupStaleBinaries(baseDir);
 
         string updatesDir = Path.Combine(AppPaths.GetDataDirectory(baseDir), UpdatesFolderName);
         if (!Directory.Exists(updatesDir)) return;

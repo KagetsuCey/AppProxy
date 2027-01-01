@@ -4,6 +4,41 @@ namespace AppProxy.Core.Services;
 
 public static class PeArchitectureDetector
 {
+    public static bool IsValidPeExecutable(string exePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+                return false;
+
+            using var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs);
+
+            if (fs.Length < 64) return false;
+            ushort dosMagic = br.ReadUInt16();
+            if (dosMagic != 0x5A4D) return false; // MZ
+
+            fs.Seek(0x3C, SeekOrigin.Begin);
+            int peOffset = br.ReadInt32();
+            if (peOffset <= 0 || peOffset + 24 > fs.Length) return false;
+
+            fs.Seek(peOffset, SeekOrigin.Begin);
+            uint peSig = br.ReadUInt32();
+            if (peSig != 0x00004550) return false; // PE\0\0
+
+            fs.Seek(peOffset + 22, SeekOrigin.Begin);
+            ushort characteristics = br.ReadUInt16();
+            const ushort IMAGE_FILE_EXECUTABLE_IMAGE = 0x0002;
+            const ushort IMAGE_FILE_DLL = 0x2000;
+            return (characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) != 0 &&
+                   (characteristics & IMAGE_FILE_DLL) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static string DetectArchitecture(string exePath)
     {
         try
