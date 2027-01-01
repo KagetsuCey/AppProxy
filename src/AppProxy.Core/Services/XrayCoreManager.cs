@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -32,9 +33,96 @@ public static class XrayCoreManager
     private const long MaxZipDownloadBytes = 128L * 1024 * 1024;
     private const long MaxExtractedExeBytes = 256L * 1024 * 1024;
     private const int MaxZipEntries = 512;
+    private static readonly ConcurrentDictionary<string, (DateTime LastWriteUtc, long Length, string Version)> VersionCache =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public static string? ResolveXrayPath(string? configuredPath, string? baseDir = null) =>
         AppPaths.ResolveXrayExePath(configuredPath, baseDir);
+
+    public static async Task<string?> DetectVersionCachedAsync(string? xrayExePath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(xrayExePath) || !File.Exists(xrayExePath))
+        {
+            return null;
+        }
+
+        string fullPath = Path.GetFullPath(xrayExePath);
+        FileInfo fi;
+        try
+        {
+            fi = new FileInfo(fullPath);
+            if (VersionCache.TryGetValue(fullPath, out var cached) &&
+                cached.LastWriteUtc == fi.LastWriteTimeUtc &&
+                cached.Length == fi.Length)
+            {
+                return cached.Version;
+            }
+        }
+        catch
+        {
+            return await DetectVersionAsync(fullPath, ct);
+        }
+
+        string? detected = await DetectVersionAsync(fullPath, ct);
+        if (!string.IsNullOrWhiteSpace(detected))
+        {
+            if (VersionCache.Count > 32)
+            {
+                VersionCache.Clear();
+            }
+            VersionCache[fullPath] = (fi.LastWriteTimeUtc, fi.Length, detected);
+        }
+        return detected;
+    }
+
+    internal static bool TryParseXrayVersion(string? versionLine, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(versionLine))
+        {
+            return false;
+        }
+
+        foreach (string rawToken in versionLine.Trim().Split([' ', '\t', '(', ')', ','], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string token = rawToken.TrimStart('v', 'V');
+            int dashIdx = token.IndexOf('-');
+            if (dashIdx > 0)
+            {
+                token = token[..dashIdx];
+            }
+
+            if (token.Length >= 3 && char.IsDigit(token[0]) && token.Contains('.') &&
+                Version.TryParse(token, out Version? parsed) && parsed is not null)
+            {
+                version = new Version(parsed.Major, parsed.Minor, Math.Max(0, parsed.Build));
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static XrayConfigSchemaMode ResolveSchemaMode(string? detectedVersionLine)
+    {
+        if (!TryParseXrayVersion(detectedVersionLine, out Version ver))
+        {
+            return XrayConfigSchemaMode.ModernFlat;
+        }
+
+        if (ver < new Version(25, 9, 15))
+        {
+            return XrayConfigSchemaMode.LegacyNested;
+        }
+
+        if (ver < new Version(26, 12, 0))
+        {
+            return XrayConfigSchemaMode.FlatLegacyMux;
+        }
+
+        return XrayConfigSchemaMode.ModernFlat;
+    }
 
     public static async Task<string?> DetectVersionAsync(string? xrayExePath, CancellationToken ct = default)
     {

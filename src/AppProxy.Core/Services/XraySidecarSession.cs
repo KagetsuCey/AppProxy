@@ -147,15 +147,62 @@ public sealed class XraySidecarSession : IDisposable
             throw new ArgumentException("At least one proxy is required.", nameof(proxies));
         }
 
+        string? detectedVersion = await XrayCoreManager.DetectVersionCachedAsync(xrayExePath, ct);
+        XrayConfigSchemaMode schemaMode = XrayCoreManager.ResolveSchemaMode(detectedVersion);
+
         try
         {
-            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp, upstreamChainsByProxyId);
+            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp, upstreamChainsByProxyId, schemaMode);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException && !ct.IsCancellationRequested)
         {
-            // Retry once with freshly allocated ephemeral loopback ports to absorb TOCTOU port conflicts.
-            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp, upstreamChainsByProxyId);
+            XrayConfigSchemaMode retrySchemaMode = ResolveFallbackSchemaMode(ex.Message, schemaMode);
+            if (retrySchemaMode == schemaMode && IsPermanentConfigError(ex.Message))
+            {
+                throw;
+            }
+            // Retry once with freshly allocated ephemeral loopback ports (or fallback schema for unrecognized Xray builds).
+            return await StartBatchAttemptAsync(xrayExePath, uniqueProxies, bypassGlobalTun, preferredOutboundInterface, ct, enableUdp, upstreamChainsByProxyId, retrySchemaMode);
         }
+    }
+
+    internal static XrayConfigSchemaMode ResolveFallbackSchemaMode(string? errorMessage, XrayConfigSchemaMode currentMode)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return currentMode;
+        }
+
+        if (errorMessage.Contains("settings.vnext", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("settings.servers", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("migrated to flat", StringComparison.OrdinalIgnoreCase))
+        {
+            return XrayConfigSchemaMode.ModernFlat;
+        }
+
+        if (errorMessage.Contains("vnext\" should have", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("vnext\" is empty", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("no vnext", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("servers\" is empty", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("no server", StringComparison.OrdinalIgnoreCase) ||
+            errorMessage.Contains("server address is not set", StringComparison.OrdinalIgnoreCase))
+        {
+            return XrayConfigSchemaMode.LegacyNested;
+        }
+
+        return currentMode;
+    }
+
+    internal static bool IsPermanentConfigError(string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return errorMessage.Contains("failed to load config", StringComparison.OrdinalIgnoreCase) ||
+               errorMessage.Contains("has been removed", StringComparison.OrdinalIgnoreCase) ||
+               errorMessage.Contains("failed to build outbound", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<XraySidecarSession> StartBatchAttemptAsync(
@@ -165,7 +212,8 @@ public sealed class XraySidecarSession : IDisposable
         string? preferredOutboundInterface,
         CancellationToken ct,
         bool enableUdp,
-        IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsByProxyId)
+        IReadOnlyDictionary<Guid, IReadOnlyList<ProxyProfile>>? upstreamChainsByProxyId,
+        XrayConfigSchemaMode schemaMode)
     {
         string socksUser = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
         string socksPass = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
@@ -221,7 +269,8 @@ public sealed class XraySidecarSession : IDisposable
                 physicalDialer?.Port,
                 physicalDialer?.Username,
                 physicalDialer?.Password,
-                enableUdp: enableUdp);
+                enableUdp: enableUdp,
+                schemaMode: schemaMode);
 
             jobHandle = CreateKillOnCloseJob();
 

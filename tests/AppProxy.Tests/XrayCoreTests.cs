@@ -169,10 +169,12 @@ public class XrayCoreTests
         JsonElement vlessOutbound = root.GetProperty("outbounds")[0];
         Assert.False(vlessOutbound.TryGetProperty("mux", out _));
         Assert.Equal("vless", vlessOutbound.GetProperty("protocol").GetString());
-        JsonElement vnext = vlessOutbound.GetProperty("settings").GetProperty("vnext")[0];
-        Assert.Equal("cat.vanitas.top", vnext.GetProperty("address").GetString());
-        Assert.Equal(8443, vnext.GetProperty("port").GetInt32());
-        Assert.Equal("xtls-rprx-vision", vnext.GetProperty("users")[0].GetProperty("flow").GetString());
+        JsonElement vlessSettings = vlessOutbound.GetProperty("settings");
+        Assert.False(vlessSettings.TryGetProperty("vnext", out _));
+        Assert.Equal("cat.vanitas.top", vlessSettings.GetProperty("address").GetString());
+        Assert.Equal(8443, vlessSettings.GetProperty("port").GetInt32());
+        Assert.Equal("6611d690-5e50-403e-9a90-e1877a69e350", vlessSettings.GetProperty("id").GetString());
+        Assert.Equal("xtls-rprx-vision", vlessSettings.GetProperty("flow").GetString());
 
         JsonElement stream = vlessOutbound.GetProperty("streamSettings");
         Assert.Equal("reality", stream.GetProperty("security").GetString());
@@ -187,7 +189,11 @@ public class XrayCoreTests
         JsonElement dialerOutbound = root.GetProperty("outbounds")[1];
         Assert.Equal("physical-direct", dialerOutbound.GetProperty("tag").GetString());
         Assert.Equal("socks", dialerOutbound.GetProperty("protocol").GetString());
-        Assert.Equal(20999, dialerOutbound.GetProperty("settings").GetProperty("servers")[0].GetProperty("port").GetInt32());
+        JsonElement dialerSettings = dialerOutbound.GetProperty("settings");
+        Assert.False(dialerSettings.TryGetProperty("servers", out _));
+        Assert.Equal(20999, dialerSettings.GetProperty("port").GetInt32());
+        Assert.Equal("du", dialerSettings.GetProperty("user").GetString());
+        Assert.Equal("dp", dialerSettings.GetProperty("pass").GetString());
 
         JsonElement rule = root.GetProperty("routing").GetProperty("rules")[0];
         Assert.Equal("socks-in-0", rule.GetProperty("inboundTag")[0].GetString());
@@ -239,23 +245,100 @@ public class XrayCoreTests
                 Assert.Equal("127.0.0.1", settings.GetProperty("ip").GetString());
 
                 JsonElement outbound = outbounds[i];
-                JsonElement mux = outbound.GetProperty("mux");
-                Assert.True(mux.GetProperty("enabled").GetBoolean());
-                Assert.Equal(-1, mux.GetProperty("concurrency").GetInt32());
-                Assert.Equal(16, mux.GetProperty("xudpConcurrency").GetInt32());
-                Assert.Equal("allow", mux.GetProperty("xudpProxyUDP443").GetString());
+                Assert.False(outbound.TryGetProperty("mux", out _));
+                JsonElement obSettings = outbound.GetProperty("settings");
+                Assert.False(obSettings.TryGetProperty("vnext", out _));
+                JsonElement multiplex = obSettings.GetProperty("multiplex");
+                Assert.False(multiplex.TryGetProperty("maxInnerConns", out _));
+                Assert.Equal(16, multiplex.GetProperty("xudpMaxInnerConns").GetInt32());
+                Assert.Equal("allow", multiplex.GetProperty("xudpProxyUDP443").GetString());
 
-                JsonElement user = outbound.GetProperty("settings").GetProperty("vnext")[0].GetProperty("users")[0];
-                Assert.Equal(flow, user.GetProperty("flow").GetString());
+                Assert.Equal(flow, obSettings.GetProperty("flow").GetString());
                 JsonElement sockopt = outbound.GetProperty("streamSettings").GetProperty("sockopt");
                 Assert.Equal("physical-direct", sockopt.GetProperty("dialerProxy").GetString());
             }
 
             JsonElement dialer = outbounds[inboundCount];
             Assert.Equal("physical-direct", dialer.GetProperty("tag").GetString());
-            JsonElement dialerServer = dialer.GetProperty("settings").GetProperty("servers")[0];
-            Assert.Equal(physicalDialerPort, dialerServer.GetProperty("port").GetInt32());
+            JsonElement dialerSettings = dialer.GetProperty("settings");
+            Assert.False(dialerSettings.TryGetProperty("servers", out _));
+            Assert.Equal(physicalDialerPort, dialerSettings.GetProperty("port").GetInt32());
         }
+    }
+
+    [Fact]
+    public void XrayConfigBuilder_SchemaModes_AndVersionResolution_SupportModernTransitionalAndLegacyXray()
+    {
+        Assert.Equal(XrayConfigSchemaMode.ModernFlat, XrayCoreManager.ResolveSchemaMode("Xray 26.12.31 (Xray, Penetrates Everything.) b1ed35b (go1.27.5 windows/amd64)"));
+        Assert.Equal(XrayConfigSchemaMode.ModernFlat, XrayCoreManager.ResolveSchemaMode("Xray 26.12.22 (Xray, Penetrates Everything.)"));
+        Assert.Equal(XrayConfigSchemaMode.FlatLegacyMux, XrayCoreManager.ResolveSchemaMode("Xray 26.11.9 (Xray, Penetrates Everything.)"));
+        Assert.Equal(XrayConfigSchemaMode.FlatLegacyMux, XrayCoreManager.ResolveSchemaMode("Xray 25.10.15 (Xray, Penetrates Everything.)"));
+        Assert.Equal(XrayConfigSchemaMode.LegacyNested, XrayCoreManager.ResolveSchemaMode("Xray 25.8.3 (Xray, Penetrates Everything.)"));
+        Assert.Equal(XrayConfigSchemaMode.LegacyNested, XrayCoreManager.ResolveSchemaMode("Xray 1.8.24 (Xray, Penetrates Everything.)"));
+        Assert.Equal(XrayConfigSchemaMode.ModernFlat, XrayCoreManager.ResolveSchemaMode(null));
+
+        var vlessTlsSafe = new ProxyProfile
+        {
+            Name = "SafeTls",
+            Protocol = ProxyProtocol.Vless,
+            Host = "safe.example",
+            Port = 443,
+            Vless = new VlessSettings { Uuid = Guid.NewGuid().ToString(), Security = "tls", AllowInsecure = false, Flow = "xtls-rprx-vision" }
+        };
+        var vlessTlsInsecure = new ProxyProfile
+        {
+            Name = "InsecureTls",
+            Protocol = ProxyProtocol.Vless,
+            Host = "insecure.example",
+            Port = 443,
+            Vless = new VlessSettings { Uuid = Guid.NewGuid().ToString(), Security = "tls", AllowInsecure = true }
+        };
+
+        using (JsonDocument doc = JsonDocument.Parse(XrayConfigBuilder.BuildSingleProxyConfigJson(
+                   20808, "u", "p", vlessTlsSafe, physicalDialerPort: 20999, enableUdp: true, schemaMode: XrayConfigSchemaMode.FlatLegacyMux)))
+        {
+            JsonElement ob = doc.RootElement.GetProperty("outbounds")[0];
+            Assert.False(ob.GetProperty("settings").TryGetProperty("vnext", out _));
+            Assert.False(ob.GetProperty("settings").TryGetProperty("multiplex", out _));
+            Assert.True(ob.GetProperty("mux").GetProperty("enabled").GetBoolean());
+            Assert.Equal(16, ob.GetProperty("mux").GetProperty("xudpConcurrency").GetInt32());
+            Assert.False(ob.GetProperty("streamSettings").GetProperty("tlsSettings").TryGetProperty("allowInsecure", out _));
+        }
+
+        using (JsonDocument doc = JsonDocument.Parse(XrayConfigBuilder.BuildSingleProxyConfigJson(
+                   20808, "u", "p", vlessTlsInsecure, physicalDialerPort: 20999, enableUdp: true, schemaMode: XrayConfigSchemaMode.LegacyNested)))
+        {
+            JsonElement ob = doc.RootElement.GetProperty("outbounds")[0];
+            Assert.Equal("insecure.example", ob.GetProperty("settings").GetProperty("vnext")[0].GetProperty("address").GetString());
+            Assert.True(ob.GetProperty("mux").GetProperty("enabled").GetBoolean());
+            Assert.True(ob.GetProperty("streamSettings").GetProperty("tlsSettings").GetProperty("allowInsecure").GetBoolean());
+            Assert.Equal(20999, doc.RootElement.GetProperty("outbounds")[1].GetProperty("settings").GetProperty("servers")[0].GetProperty("port").GetInt32());
+        }
+    }
+
+    [Fact]
+    public void XraySidecarSession_ResolveFallbackSchemaMode_HandlesModernAndLegacySchemaErrors()
+    {
+        Assert.Equal(XrayConfigSchemaMode.ModernFlat,
+            XraySidecarSession.ResolveFallbackSchemaMode("The feature VLESS outbound \"settings.vnext\" has been removed", XrayConfigSchemaMode.LegacyNested));
+        Assert.Equal(XrayConfigSchemaMode.ModernFlat,
+            XraySidecarSession.ResolveFallbackSchemaMode("The feature SOCKS outbound \"settings.servers\" has been removed", XrayConfigSchemaMode.LegacyNested));
+        Assert.Equal(XrayConfigSchemaMode.ModernFlat,
+            XraySidecarSession.ResolveFallbackSchemaMode("migrated to flat \"settings\"", XrayConfigSchemaMode.FlatLegacyMux));
+
+        Assert.Equal(XrayConfigSchemaMode.LegacyNested,
+            XraySidecarSession.ResolveFallbackSchemaMode("VLESS settings: \"vnext\" should have one and only one member", XrayConfigSchemaMode.ModernFlat));
+        Assert.Equal(XrayConfigSchemaMode.LegacyNested,
+            XraySidecarSession.ResolveFallbackSchemaMode("no vnext configured", XrayConfigSchemaMode.ModernFlat));
+        Assert.Equal(XrayConfigSchemaMode.LegacyNested,
+            XraySidecarSession.ResolveFallbackSchemaMode("no server configured", XrayConfigSchemaMode.ModernFlat));
+        Assert.Equal(XrayConfigSchemaMode.LegacyNested,
+            XraySidecarSession.ResolveFallbackSchemaMode("Trojan \"servers\" is empty", XrayConfigSchemaMode.ModernFlat));
+
+        Assert.True(XraySidecarSession.IsPermanentConfigError("Failed to start: failed to load config files"));
+        Assert.True(XraySidecarSession.IsPermanentConfigError("feature has been removed"));
+        Assert.True(XraySidecarSession.IsPermanentConfigError("failed to build outbound handler"));
+        Assert.False(XraySidecarSession.IsPermanentConfigError("address already in use"));
     }
 
     [Fact]

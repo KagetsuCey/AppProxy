@@ -5,6 +5,13 @@ using AppProxy.Core.Models;
 
 namespace AppProxy.Core.Services;
 
+public enum XrayConfigSchemaMode
+{
+    ModernFlat,    // Xray-core >= 26.12.0 (flat settings + settings.multiplex with xudpMaxInnerConns)
+    FlatLegacyMux, // Xray-core 25.9.15 .. 26.11.x (flat settings + top-level outbound.mux)
+    LegacyNested   // Xray-core < 25.9.15 (nested vnext/servers + top-level outbound.mux)
+}
+
 public sealed record XrayInboundMapping(
     int LocalPort,
     string InboundTag,
@@ -32,7 +39,8 @@ public static class XrayConfigBuilder
         int? physicalDialerPort = null,
         string? physicalDialerUser = null,
         string? physicalDialerPass = null,
-        bool enableUdp = false)
+        bool enableUdp = false,
+        XrayConfigSchemaMode schemaMode = XrayConfigSchemaMode.ModernFlat)
     {
         ArgumentNullException.ThrowIfNull(proxy);
         string outboundTag = proxy.Protocol switch
@@ -51,7 +59,8 @@ public static class XrayConfigBuilder
             physicalDialerPort,
             physicalDialerUser,
             physicalDialerPass,
-            enableUdp: enableUdp);
+            enableUdp: enableUdp,
+            schemaMode: schemaMode);
     }
 
     public static string BuildMultiProxyConfigJson(
@@ -61,7 +70,8 @@ public static class XrayConfigBuilder
         int? physicalDialerPort = null,
         string? physicalDialerUser = null,
         string? physicalDialerPass = null,
-        bool enableUdp = false)
+        bool enableUdp = false,
+        XrayConfigSchemaMode schemaMode = XrayConfigSchemaMode.ModernFlat)
     {
         ArgumentNullException.ThrowIfNull(mappings);
         if (mappings.Count == 0)
@@ -88,19 +98,19 @@ public static class XrayConfigBuilder
                     string hopTag = $"{m.OutboundTag}-hop-{hopIdx}";
                     if (hop.RequiresXrayCore)
                     {
-                        outbounds.Add(BuildOutbound(hopTag, hop, leafDialerTag, enableUdp: false));
+                        outbounds.Add(BuildOutbound(hopTag, hop, leafDialerTag, enableUdp: false, schemaMode));
                     }
                     else
                     {
-                        outbounds.Add(BuildNativeDialerOutbound(hopTag, hop, leafDialerTag));
+                        outbounds.Add(BuildNativeDialerOutbound(hopTag, hop, leafDialerTag, schemaMode));
                     }
                     leafDialerTag = hopTag;
                 }
             }
 
             outbounds.Add(m.Proxy.RequiresXrayCore
-                ? BuildOutbound(m.OutboundTag, m.Proxy, leafDialerTag, enableUdp)
-                : BuildNativeDialerOutbound(m.OutboundTag, m.Proxy, leafDialerTag));
+                ? BuildOutbound(m.OutboundTag, m.Proxy, leafDialerTag, enableUdp, schemaMode)
+                : BuildNativeDialerOutbound(m.OutboundTag, m.Proxy, leafDialerTag, schemaMode));
             rules.Add(new JsonObject
             {
                 ["type"] = "field",
@@ -115,7 +125,8 @@ public static class XrayConfigBuilder
                 physicalDialerTag,
                 physicalDialerPort!.Value,
                 physicalDialerUser,
-                physicalDialerPass));
+                physicalDialerPass,
+                schemaMode));
         }
 
         outbounds.Add(new JsonObject
@@ -180,17 +191,27 @@ public static class XrayConfigBuilder
         };
     }
 
-    private static JsonObject BuildOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag, bool enableUdp) =>
+    private static JsonObject BuildOutbound(
+        string tag,
+        ProxyProfile proxy,
+        string? dialerProxyTag,
+        bool enableUdp,
+        XrayConfigSchemaMode schemaMode) =>
         proxy.Protocol switch
         {
-            ProxyProtocol.Vless => BuildVlessOutbound(tag, proxy, dialerProxyTag, enableUdp),
-            ProxyProtocol.Trojan => BuildTrojanOutbound(tag, proxy, dialerProxyTag),
-            ProxyProtocol.Vmess => BuildVmessOutbound(tag, proxy, dialerProxyTag),
-            ProxyProtocol.Shadowsocks => BuildShadowsocksOutbound(tag, proxy, dialerProxyTag),
+            ProxyProtocol.Vless => BuildVlessOutbound(tag, proxy, dialerProxyTag, enableUdp, schemaMode),
+            ProxyProtocol.Trojan => BuildTrojanOutbound(tag, proxy, dialerProxyTag, schemaMode),
+            ProxyProtocol.Vmess => BuildVmessOutbound(tag, proxy, dialerProxyTag, schemaMode),
+            ProxyProtocol.Shadowsocks => BuildShadowsocksOutbound(tag, proxy, dialerProxyTag, schemaMode),
             _ => throw new InvalidOperationException($"Proxy '{proxy.Name}' ({proxy.Protocol}) does not use Xray-core.")
         };
 
-    private static JsonObject BuildVlessOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag, bool enableUdp)
+    private static JsonObject BuildVlessOutbound(
+        string tag,
+        ProxyProfile proxy,
+        string? dialerProxyTag,
+        bool enableUdp,
+        XrayConfigSchemaMode schemaMode)
     {
         if (proxy.Protocol != ProxyProtocol.Vless || proxy.Vless is null)
         {
@@ -203,15 +224,9 @@ public static class XrayConfigBuilder
             throw new InvalidOperationException(validationError);
         }
 
-        var userObj = new JsonObject
-        {
-            ["id"] = v.Uuid.Trim(),
-            ["encryption"] = string.IsNullOrWhiteSpace(v.Encryption) ? "none" : v.Encryption.Trim()
-        };
-        if (!string.IsNullOrWhiteSpace(v.Flow))
-        {
-            userObj["flow"] = v.Flow.Trim();
-        }
+        string uuid = v.Uuid.Trim();
+        string encryption = string.IsNullOrWhiteSpace(v.Encryption) ? "none" : v.Encryption.Trim();
+        string? flow = string.IsNullOrWhiteSpace(v.Flow) ? null : v.Flow.Trim();
 
         JsonObject streamSettings = BuildStreamSettings(
             proxy.Host,
@@ -231,11 +246,19 @@ public static class XrayConfigBuilder
             v.HeaderType,
             dialerProxyTag);
 
-        var outbound = new JsonObject
+        JsonObject settings;
+        if (schemaMode == XrayConfigSchemaMode.LegacyNested)
         {
-            ["tag"] = tag,
-            ["protocol"] = "vless",
-            ["settings"] = new JsonObject
+            var userObj = new JsonObject
+            {
+                ["id"] = uuid,
+                ["encryption"] = encryption
+            };
+            if (flow is not null)
+            {
+                userObj["flow"] = flow;
+            }
+            settings = new JsonObject
             {
                 ["vnext"] = new JsonArray
                 {
@@ -246,11 +269,41 @@ public static class XrayConfigBuilder
                         ["users"] = new JsonArray { userObj }
                     }
                 }
-            },
+            };
+        }
+        else
+        {
+            settings = new JsonObject
+            {
+                ["address"] = proxy.Host.Trim(),
+                ["port"] = proxy.Port,
+                ["id"] = uuid,
+                ["encryption"] = encryption
+            };
+            if (flow is not null)
+            {
+                settings["flow"] = flow;
+            }
+            if (enableUdp && schemaMode == XrayConfigSchemaMode.ModernFlat)
+            {
+                // Omit maxInnerConns to keep XUDP-only multiplexing without violating Xray 26.12+ validation.
+                settings["multiplex"] = new JsonObject
+                {
+                    ["xudpMaxInnerConns"] = 16,
+                    ["xudpProxyUDP443"] = "allow"
+                };
+            }
+        }
+
+        var outbound = new JsonObject
+        {
+            ["tag"] = tag,
+            ["protocol"] = "vless",
+            ["settings"] = settings,
             ["streamSettings"] = streamSettings
         };
 
-        if (enableUdp)
+        if (enableUdp && schemaMode != XrayConfigSchemaMode.ModernFlat)
         {
             outbound["mux"] = new JsonObject
             {
@@ -264,7 +317,11 @@ public static class XrayConfigBuilder
         return outbound;
     }
 
-    private static JsonObject BuildTrojanOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    private static JsonObject BuildTrojanOutbound(
+        string tag,
+        ProxyProfile proxy,
+        string? dialerProxyTag,
+        XrayConfigSchemaMode schemaMode)
     {
         if (proxy.Protocol != ProxyProtocol.Trojan || proxy.Trojan is null)
         {
@@ -277,15 +334,36 @@ public static class XrayConfigBuilder
             throw new InvalidOperationException(validationError);
         }
 
-        var serverObj = new JsonObject
+        JsonObject settings;
+        if (schemaMode == XrayConfigSchemaMode.LegacyNested)
         {
-            ["address"] = proxy.Host.Trim(),
-            ["port"] = proxy.Port,
-            ["password"] = t.Password
-        };
-        if (!string.IsNullOrWhiteSpace(t.Flow))
+            var serverObj = new JsonObject
+            {
+                ["address"] = proxy.Host.Trim(),
+                ["port"] = proxy.Port,
+                ["password"] = t.Password
+            };
+            if (!string.IsNullOrWhiteSpace(t.Flow))
+            {
+                serverObj["flow"] = t.Flow.Trim();
+            }
+            settings = new JsonObject
+            {
+                ["servers"] = new JsonArray { serverObj }
+            };
+        }
+        else
         {
-            serverObj["flow"] = t.Flow.Trim();
+            settings = new JsonObject
+            {
+                ["address"] = proxy.Host.Trim(),
+                ["port"] = proxy.Port,
+                ["password"] = t.Password
+            };
+            if (schemaMode == XrayConfigSchemaMode.FlatLegacyMux && !string.IsNullOrWhiteSpace(t.Flow))
+            {
+                settings["flow"] = t.Flow.Trim();
+            }
         }
 
         JsonObject streamSettings = BuildStreamSettings(
@@ -310,15 +388,16 @@ public static class XrayConfigBuilder
         {
             ["tag"] = tag,
             ["protocol"] = "trojan",
-            ["settings"] = new JsonObject
-            {
-                ["servers"] = new JsonArray { serverObj }
-            },
+            ["settings"] = settings,
             ["streamSettings"] = streamSettings
         };
     }
 
-    private static JsonObject BuildVmessOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    private static JsonObject BuildVmessOutbound(
+        string tag,
+        ProxyProfile proxy,
+        string? dialerProxyTag,
+        XrayConfigSchemaMode schemaMode)
     {
         if (proxy.Protocol != ProxyProtocol.Vmess || proxy.Vmess is null)
         {
@@ -331,12 +410,38 @@ public static class XrayConfigBuilder
             throw new InvalidOperationException(validationError);
         }
 
-        var userObj = new JsonObject
+        JsonObject settings;
+        if (schemaMode == XrayConfigSchemaMode.LegacyNested)
         {
-            ["id"] = v.Uuid.Trim(),
-            ["alterId"] = v.AlterId,
-            ["security"] = v.NormalizedCipher
-        };
+            var userObj = new JsonObject
+            {
+                ["id"] = v.Uuid.Trim(),
+                ["alterId"] = v.AlterId,
+                ["security"] = v.NormalizedCipher
+            };
+            settings = new JsonObject
+            {
+                ["vnext"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["address"] = proxy.Host.Trim(),
+                        ["port"] = proxy.Port,
+                        ["users"] = new JsonArray { userObj }
+                    }
+                }
+            };
+        }
+        else
+        {
+            settings = new JsonObject
+            {
+                ["address"] = proxy.Host.Trim(),
+                ["port"] = proxy.Port,
+                ["id"] = v.Uuid.Trim(),
+                ["security"] = v.NormalizedCipher
+            };
+        }
 
         JsonObject streamSettings = BuildStreamSettings(
             proxy.Host,
@@ -360,23 +465,16 @@ public static class XrayConfigBuilder
         {
             ["tag"] = tag,
             ["protocol"] = "vmess",
-            ["settings"] = new JsonObject
-            {
-                ["vnext"] = new JsonArray
-                {
-                    new JsonObject
-                    {
-                        ["address"] = proxy.Host.Trim(),
-                        ["port"] = proxy.Port,
-                        ["users"] = new JsonArray { userObj }
-                    }
-                }
-            },
+            ["settings"] = settings,
             ["streamSettings"] = streamSettings
         };
     }
 
-    private static JsonObject BuildShadowsocksOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    private static JsonObject BuildShadowsocksOutbound(
+        string tag,
+        ProxyProfile proxy,
+        string? dialerProxyTag,
+        XrayConfigSchemaMode schemaMode)
     {
         if (proxy.Protocol != ProxyProtocol.Shadowsocks || proxy.Shadowsocks is null)
         {
@@ -389,7 +487,7 @@ public static class XrayConfigBuilder
             throw new InvalidOperationException(validationError);
         }
 
-        var serverObj = new JsonObject
+        var entryObj = new JsonObject
         {
             ["address"] = proxy.Host.Trim(),
             ["port"] = proxy.Port,
@@ -398,18 +496,19 @@ public static class XrayConfigBuilder
         };
         if (s.Uot)
         {
-            serverObj["uot"] = true;
-            serverObj["UoTVersion"] = s.UotVersion > 0 ? s.UotVersion : 2;
+            entryObj["uot"] = true;
+            entryObj["UoTVersion"] = s.UotVersion > 0 ? s.UotVersion : 2;
         }
+
+        JsonObject settings = schemaMode == XrayConfigSchemaMode.LegacyNested
+            ? new JsonObject { ["servers"] = new JsonArray { entryObj } }
+            : entryObj;
 
         var outbound = new JsonObject
         {
             ["tag"] = tag,
             ["protocol"] = "shadowsocks",
-            ["settings"] = new JsonObject
-            {
-                ["servers"] = new JsonArray { serverObj }
-            }
+            ["settings"] = settings
         };
 
         if (!string.IsNullOrWhiteSpace(dialerProxyTag))
@@ -464,10 +563,11 @@ public static class XrayConfigBuilder
         }
         else if (security == "tls")
         {
-            var tlsObj = new JsonObject
+            var tlsObj = new JsonObject();
+            if (allowInsecure)
             {
-                ["allowInsecure"] = allowInsecure
-            };
+                tlsObj["allowInsecure"] = true;
+            }
             if (!string.IsNullOrWhiteSpace(sni))
             {
                 tlsObj["serverName"] = sni.Trim();
@@ -634,24 +734,48 @@ public static class XrayConfigBuilder
         }
     }
 
-    private static JsonObject BuildNativeDialerOutbound(string tag, ProxyProfile proxy, string? dialerProxyTag)
+    private static JsonObject BuildNativeDialerOutbound(
+        string tag,
+        ProxyProfile proxy,
+        string? dialerProxyTag,
+        XrayConfigSchemaMode schemaMode)
     {
-        var serverObj = new JsonObject
+        JsonObject settings;
+        if (schemaMode == XrayConfigSchemaMode.LegacyNested)
         {
-            ["address"] = proxy.Host.Trim(),
-            ["port"] = proxy.Port
-        };
-
-        if (!string.IsNullOrEmpty(proxy.Username))
-        {
-            serverObj["users"] = new JsonArray
+            var serverObj = new JsonObject
             {
-                new JsonObject
-                {
-                    ["user"] = proxy.Username,
-                    ["pass"] = proxy.Password ?? string.Empty
-                }
+                ["address"] = proxy.Host.Trim(),
+                ["port"] = proxy.Port
             };
+            if (!string.IsNullOrEmpty(proxy.Username))
+            {
+                serverObj["users"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["user"] = proxy.Username,
+                        ["pass"] = proxy.Password ?? string.Empty
+                    }
+                };
+            }
+            settings = new JsonObject
+            {
+                ["servers"] = new JsonArray { serverObj }
+            };
+        }
+        else
+        {
+            settings = new JsonObject
+            {
+                ["address"] = proxy.Host.Trim(),
+                ["port"] = proxy.Port
+            };
+            if (!string.IsNullOrEmpty(proxy.Username))
+            {
+                settings["user"] = proxy.Username;
+                settings["pass"] = proxy.Password ?? string.Empty;
+            }
         }
 
         string xrayProto = proxy.Protocol == ProxyProtocol.Socks5 ? "socks" : "http";
@@ -659,10 +783,7 @@ public static class XrayConfigBuilder
         {
             ["tag"] = tag,
             ["protocol"] = xrayProto,
-            ["settings"] = new JsonObject
-            {
-                ["servers"] = new JsonArray { serverObj }
-            }
+            ["settings"] = settings
         };
 
         JsonObject? streamSettings = null;
@@ -699,34 +820,56 @@ public static class XrayConfigBuilder
         return outbound;
     }
 
-    private static JsonObject BuildPhysicalDialerOutbound(string tag, int port, string? user, string? pass)
+    private static JsonObject BuildPhysicalDialerOutbound(
+        string tag,
+        int port,
+        string? user,
+        string? pass,
+        XrayConfigSchemaMode schemaMode)
     {
-        var serverObj = new JsonObject
+        JsonObject settings;
+        if (schemaMode == XrayConfigSchemaMode.LegacyNested)
         {
-            ["address"] = "127.0.0.1",
-            ["port"] = port
-        };
-
-        if (!string.IsNullOrEmpty(user))
-        {
-            serverObj["users"] = new JsonArray
+            var serverObj = new JsonObject
             {
-                new JsonObject
-                {
-                    ["user"] = user,
-                    ["pass"] = pass ?? string.Empty
-                }
+                ["address"] = "127.0.0.1",
+                ["port"] = port
             };
+            if (!string.IsNullOrEmpty(user))
+            {
+                serverObj["users"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["user"] = user,
+                        ["pass"] = pass ?? string.Empty
+                    }
+                };
+            }
+            settings = new JsonObject
+            {
+                ["servers"] = new JsonArray { serverObj }
+            };
+        }
+        else
+        {
+            settings = new JsonObject
+            {
+                ["address"] = "127.0.0.1",
+                ["port"] = port
+            };
+            if (!string.IsNullOrEmpty(user))
+            {
+                settings["user"] = user;
+                settings["pass"] = pass ?? string.Empty;
+            }
         }
 
         return new JsonObject
         {
             ["tag"] = tag,
             ["protocol"] = "socks",
-            ["settings"] = new JsonObject
-            {
-                ["servers"] = new JsonArray { serverObj }
-            }
+            ["settings"] = settings
         };
     }
 }

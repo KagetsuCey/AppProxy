@@ -152,7 +152,9 @@ public class XrayProtocolsTests
             Assert.Equal("trojan-out-0", ob.GetProperty("tag").GetString());
             Assert.Equal("trojan", ob.GetProperty("protocol").GetString());
             Assert.False(ob.TryGetProperty("mux", out _));
-            Assert.Equal("tr-pass", ob.GetProperty("settings").GetProperty("servers")[0].GetProperty("password").GetString());
+            Assert.False(ob.GetProperty("settings").TryGetProperty("servers", out _));
+            Assert.Equal("tr-pass", ob.GetProperty("settings").GetProperty("password").GetString());
+            Assert.False(ob.GetProperty("settings").TryGetProperty("flow", out _));
             Assert.Equal("physical-direct", ob.GetProperty("streamSettings").GetProperty("sockopt").GetProperty("dialerProxy").GetString());
         }
 
@@ -162,17 +164,26 @@ public class XrayProtocolsTests
             Assert.Equal("vmess-out-0", ob.GetProperty("tag").GetString());
             Assert.Equal("vmess", ob.GetProperty("protocol").GetString());
             Assert.False(ob.TryGetProperty("mux", out _));
-            Assert.Equal(2, ob.GetProperty("settings").GetProperty("vnext")[0].GetProperty("users")[0].GetProperty("alterId").GetInt32());
+            Assert.False(ob.GetProperty("settings").TryGetProperty("vnext", out _));
+            Assert.Equal(TestUuid, ob.GetProperty("settings").GetProperty("id").GetString());
+            Assert.Equal("auto", ob.GetProperty("settings").GetProperty("security").GetString());
             Assert.Equal("cdn.vm.example", ob.GetProperty("streamSettings").GetProperty("httpSettings").GetProperty("host")[0].GetString());
+        }
+
+        using (var legacyDoc = JsonDocument.Parse(XrayConfigBuilder.BuildSingleProxyConfigJson(20811, "u", "p", vmess, 30808, "du", "dp", enableUdp: true, schemaMode: XrayConfigSchemaMode.LegacyNested)))
+        {
+            var ob = legacyDoc.RootElement.GetProperty("outbounds")[0];
+            Assert.Equal(2, ob.GetProperty("settings").GetProperty("vnext")[0].GetProperty("users")[0].GetProperty("alterId").GetInt32());
         }
 
         using (var doc = JsonDocument.Parse(XrayConfigBuilder.BuildSingleProxyConfigJson(20812, "u", "p", ss, 30808, "du", "dp", enableUdp: true)))
         {
             var ob = doc.RootElement.GetProperty("outbounds")[0];
             Assert.Equal("ss-out-0", ob.GetProperty("tag").GetString());
-            var server = ob.GetProperty("settings").GetProperty("servers")[0];
-            Assert.True(server.GetProperty("uot").GetBoolean());
-            Assert.Equal(2, server.GetProperty("UoTVersion").GetInt32());
+            var settings = ob.GetProperty("settings");
+            Assert.False(settings.TryGetProperty("servers", out _));
+            Assert.True(settings.GetProperty("uot").GetBoolean());
+            Assert.Equal(2, settings.GetProperty("UoTVersion").GetInt32());
             Assert.Equal("physical-direct", ob.GetProperty("streamSettings").GetProperty("sockopt").GetProperty("dialerProxy").GetString());
         }
 
